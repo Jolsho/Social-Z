@@ -84,6 +84,38 @@ static void account_responses(void) {
     assert(memcmp(&parsed, &metadata, sizeof(metadata)) == 0);
 }
 
+static void blob_put_responses(void) {
+    uint8_t bytes[BLOB_PUT_RESPONSE_SIZE + 1];
+    const BlobPutStatus statuses[] = {BLOB_PUT_STORED, BLOB_PUT_REJECTED};
+    for (size_t i = 0; i < 2; i++) {
+        assert(marshal_blob_put_response(bytes, statuses[i]) == BLOB_PUT_RESPONSE_SIZE);
+        const uint8_t expected[] = {0, 1, 0, REQUEST_BLOB_PUT, 0, (uint8_t)statuses[i]};
+        assert(memcmp(bytes, expected, sizeof(expected)) == 0);
+        BlobPutStatus parsed = BLOB_PUT_REJECTED;
+        assert(parse_blob_put_response(&parsed, bytes, sizeof(expected)) == 0);
+        assert(parsed == statuses[i]);
+
+        // Partial or extra response bytes cannot change the caller's previous result.
+        for (size_t size = 0; size < sizeof(expected); size++) {
+            assert(parse_blob_put_response(&parsed, bytes, size) == -1);
+            assert(parsed == statuses[i]);
+        }
+        assert(parse_blob_put_response(&parsed, bytes, sizeof(bytes)) == -1);
+        const size_t fields[] = {1, 3, 5};
+        for (size_t field = 0; field < 3; field++) {
+            memcpy(bytes, expected, sizeof(expected));
+            bytes[fields[field]] = 0xff;
+            assert(parse_blob_put_response(&parsed, bytes, sizeof(expected)) == -1);
+            assert(parsed == statuses[i]);
+        }
+    }
+    bytes[0] = 0xaa;
+    assert(marshal_blob_put_response(bytes, (BlobPutStatus)2) == 0 && bytes[0] == 0xaa);
+    BlobPutStatus parsed = BLOB_PUT_REJECTED;
+    assert(parse_blob_put_response(&parsed, NULL, BLOB_PUT_RESPONSE_SIZE) == -1);
+    assert(parsed == BLOB_PUT_REJECTED);
+}
+
 static void request_prefixes(void) {
     uint8_t bytes[] = {0, 1, 0, REQUEST_ACCOUNT, 0, 1, 'a'};
     Request request;
@@ -107,5 +139,6 @@ int main(void) {
     account_requests();
     account_responses();
     request_prefixes();
+    blob_put_responses();
     return 0;
 }

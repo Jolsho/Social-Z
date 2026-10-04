@@ -15,6 +15,7 @@ typedef struct BlobRequest {
     Key owner;
     HashT label;
     HashT ciphertext_hash; // Used only by insertion.
+    uint64_t ciphertext_size; // Nonzero transfer length, used only by insertion.
     Signature signature;  // Used only by insertion and deletion.
 } BlobRequest;
 
@@ -24,6 +25,7 @@ struct Request;
 void blob_locator(HashT* out, const HashT* label, const Key* owner);
 
 // Mutation digest: label || kind:u16, plus ciphertext_hash for insertion.
+// Size frames the transfer; storage must verify both exact length and the signed hash.
 // Get and unknown kinds are not signable. Failed calls leave outputs unchanged.
 int blob_request_signing_hash(HashT* out, const struct Request* request);
 int sign_blob_request(struct Request* request, const SigningKey* key);

@@ -37,12 +37,20 @@ Every request starts with a big-endian version:u16 and RequestKind identifier:u1
 parse_request() dispatches account, blob, and hash-batch requests.
 Blob kinds are get=2, put=3, and delete=4; account remains 1.
 Get carries an owner public key and a client-chosen label.
-Delete adds a signature; put adds a ciphertext hash and signature.
-Put describes the insertion; ciphertext chunks and commit handling remain separate work.
+Delete adds a signature; put adds a ciphertext hash, nonzero size:u64, and signature.
+The size is big-endian and includes the complete encrypted envelope.
+Pass the fixed PUT header to parse_request(), then receive exactly that many raw ciphertext bytes.
+Host write boundaries do not add headers or change the stored ciphertext.
+The six-byte PUT reply contains version:u16, kind:u16, and status:u16.
+Status is BLOB_PUT_STORED or BLOB_PUT_REJECTED.
+STORED follows exact length/hash verification and completed storage.
+Rejection or interruption discards staging and preserves any previous blob.
+Client sending and node storage handlers still need to implement this contract.
 blob_locator() derives BLAKE3(label || owner).
 Deletion signs BLAKE3(label || operation:u16).
 Insertion signs BLAKE3(label || operation:u16 || ciphertext_hash).
 Operation uses big-endian encoding.
+The size field frames transfer; the existing signature continues to bind the whole ciphertext hash.
 Parsing validates structure; valid_blob_request() verifies mutation signatures separately.
 Get remains unsigned, and upload handlers must still verify the actual ciphertext hash before commit.
 Hash-batch kinds register permissions=5, publish vouchers=6, and revoke permissions=7.

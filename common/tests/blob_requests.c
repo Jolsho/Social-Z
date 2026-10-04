@@ -89,7 +89,7 @@ static void hashes_and_authority(Request* request, const KeyPair* keys) {
 
 static void request_bytes(const Request* insertion, const KeyPair* keys) {
     const RequestKind kinds[] = {REQUEST_BLOB_GET, REQUEST_BLOB_PUT, REQUEST_BLOB_DELETE};
-    const size_t sizes[] = {68, 164, 132};
+    const size_t sizes[] = {68, 172, 132};
     uint8_t bytes[BLOB_PUT_REQUEST_SIZE + 1];
 
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
@@ -104,7 +104,9 @@ static void request_bytes(const Request* insertion, const KeyPair* keys) {
         assert(memcmp(bytes + 36, request.data.blob.label.b, 32) == 0);
         if (request.kind == REQUEST_BLOB_PUT) {
             assert(memcmp(bytes + 68, request.data.blob.ciphertext_hash.b, 32) == 0);
-            assert(memcmp(bytes + 100, request.data.blob.signature.b, 64) == 0);
+            const uint8_t size_bytes[] = {1, 2, 3, 4, 5, 6, 7, 8};
+            assert(memcmp(bytes + 100, size_bytes, sizeof(size_bytes)) == 0);
+            assert(memcmp(bytes + 108, request.data.blob.signature.b, 64) == 0);
         } else if (request.kind == REQUEST_BLOB_DELETE) {
             assert(memcmp(bytes + 68, request.data.blob.signature.b, 64) == 0);
         }
@@ -117,6 +119,9 @@ static void request_bytes(const Request* insertion, const KeyPair* keys) {
         assert(memcmp(parsed.data.blob.owner.b, keys->pub.b, KEY_SIZE) == 0);
         if (request.kind != REQUEST_BLOB_PUT) {
             assert(sodium_is_zero(parsed.data.blob.ciphertext_hash.b, HASH_SIZE));
+            assert(parsed.data.blob.ciphertext_size == 0);
+        } else {
+            assert(parsed.data.blob.ciphertext_size == request.data.blob.ciphertext_size);
         }
         if (request.kind == REQUEST_BLOB_GET) {
             assert(sodium_is_zero(parsed.data.blob.signature.b, SIGNATURE_SIZE));
@@ -145,6 +150,16 @@ static void request_bytes(const Request* insertion, const KeyPair* keys) {
         }
     }
 
+    Request empty = *insertion;
+    empty.data.blob.ciphertext_size = 0;
+    bytes[0] = 0xaa;
+    assert(marshal_blob_request(bytes, &empty) == 0 && bytes[0] == 0xaa);
+    assert(marshal_blob_request(bytes, insertion) == BLOB_PUT_REQUEST_SIZE);
+    memset(bytes + 100, 0, 8);
+    Request unchanged = *insertion;
+    assert(parse_request(&unchanged, bytes, BLOB_PUT_REQUEST_SIZE) == -1);
+    assert(memcmp(&unchanged, insertion, sizeof(unchanged)) == 0);
+
     Request invalid = {.kind = REQUEST_ACCOUNT};
     bytes[0] = 0xaa;
     assert(marshal_blob_request(bytes, &invalid) == 0);
@@ -158,6 +173,7 @@ int main(void) {
     assert(crypto_sign_seed_keypair(keys.pub.b, keys.priv.b, seed) == 0);
     Request request = {.kind = REQUEST_BLOB_PUT};
     request.data.blob.owner = keys.pub;
+    request.data.blob.ciphertext_size = UINT64_C(0x0102030405060708);
     memset(request.data.blob.label.b, 0xaa, HASH_SIZE);
     memset(request.data.blob.ciphertext_hash.b, 0xbb, HASH_SIZE);
 

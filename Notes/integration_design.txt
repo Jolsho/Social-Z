@@ -29,7 +29,8 @@ CURRENT IMPLEMENTATION
     Account request and response metadata codecs are shared in common.
     parse_request handles account retrieval and blob get/put/delete request headers.
     Shared blob locators and mutation signature helpers are implemented.
-    Ciphertext upload framing, commit handling, and client/node blob operations remain unfinished.
+    Shared PUT size framing and stored/rejected reply codecs are implemented.
+    Client upload and node staging/commit handlers remain unfinished.
     Legacy post requests and the disabled post-feed response slot are removed.
     Feed-page storage/codecs and incremental package parsing/marshaling are implemented.
     Feed navigation is declared but awaits loading and scheduling decisions.
@@ -56,7 +57,11 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     This replaces the older identifier/index locator and complete-frame blob-signature proposals.
     Request kinds are account=1, blob get=2, blob put=3, and blob delete=4.
     Blob requests contain owner key and label; mutations add a signature, and put adds ciphertext hash.
-    These headers do not define how ciphertext chunks are uploaded or finalized.
+    PUT adds nonzero ciphertext_size:u64 before the signature, followed by exactly that many raw bytes.
+    Host write boundaries add no wire fields; parse_request receives only the fixed header.
+    Verify the exact length and signed hash before storage; discard staging on rejection/interruption.
+    Reply is version:u16, kind:u16, status:u16; status is STORED=0 or REJECTED=1.
+    STORED confirms storage, while request_end only completes the outgoing body.
 
 
 AGREED: HOST BOUNDARY AND OWNERSHIP
@@ -145,7 +150,7 @@ ENCRYPTION AND TRANSFER CHUNKS
     The client framing codec encrypts/decrypts complete chunks in caller-owned buffers.
     The caller derives final from the declared whole-blob size; the codec verifies the final tag.
     The incremental encrypted reader assembles split fields/chunks in caller-owned scratch storage.
-    Package and feed-page operations use the incremental reader; upload finalization remains open.
+    Package and feed-page operations use the incremental reader; upload handlers remain unwired.
 
 
 PERMISSIONS AND VOUCHERS
@@ -225,7 +230,6 @@ OPEN DECISIONS
     The client chooses request_hash; determine conventions for stable labels and ciphertext-addressed packages.
     How are those selectors chosen, and how does a client discover the latest content?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
-    What are insertion chunk framing, expected size, commit, cancellation, and finalization rules?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
     Which old owner-update revision rules remain useful under generic blob operations?
     What are username normalization, uniqueness, registration, recovery, and home-node lookup rules?

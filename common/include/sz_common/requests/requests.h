@@ -19,7 +19,8 @@ extern "C" {
 #define HASH_BATCH_REQUEST_BASE_SIZE (HASH_BATCH_HEADER_SIZE + SIGNATURE_SIZE)
 #define BLOB_GET_REQUEST_SIZE (REQUEST_HEADER_SIZE + KEY_SIZE + HASH_SIZE)
 #define BLOB_DELETE_REQUEST_SIZE (BLOB_GET_REQUEST_SIZE + SIGNATURE_SIZE)
-#define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE)
+#define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE + 8)
+#define BLOB_PUT_RESPONSE_SIZE 6
 
 typedef enum RequestKind {
     REQUEST_ACCOUNT = 1,
@@ -45,8 +46,9 @@ typedef struct Request {
  * Account replies carry metadata followed by encrypted blob transfer chunks.
  * BLOB_GET: owner:32, label:32.
  * BLOB_DELETE: owner:32, label:32, signature:64.
- * BLOB_PUT: owner:32, label:32, ciphertext_hash:32, signature:64.
- * PUT declares insertion; ciphertext transfer and commit are separate work.
+ * BLOB_PUT: owner:32, label:32, ciphertext_hash:32, ciphertext_size:u64, signature:64.
+ * The PUT header is followed by exactly ciphertext_size raw bytes in the same logical request.
+ * Host write boundaries do not add wire fields; ciphertext_size must be nonzero.
  * NEW_PERMISSIONS / REVOKE_PERMISSIONS: owner:32, count:u32, hashes:32 each, signature:64.
  * PUBLISH_VOUCHERS: owner:32, count:u32, expires:u64, hashes:32 each, signature:64.
  * Voucher expiry is one UTC timestamp in seconds for the complete batch, encoded big-endian.
@@ -57,13 +59,27 @@ typedef struct AccountResponseMetadata {
     uint32_t size;
 } AccountResponseMetadata;
 
+typedef enum BlobPutStatus {
+    BLOB_PUT_STORED = 0,
+    BLOB_PUT_REJECTED = 1,
+} BlobPutStatus;
+
+// Reply: version:u16=1, kind:u16=BLOB_PUT, status:u16, all big-endian.
+// STORED confirms exact length/hash validation and completed storage, not transport receipt.
+// REJECTED leaves the previous blob unchanged. Interrupted uploads discard staging.
+// The host routes the complete reply to the originating request context.
+size_t marshal_blob_put_response(uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status);
+// Reject unknown status, prefix, truncation, or trailing bytes; leave status unchanged on error.
+int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t size);
+
 size_t account_username_size(const char* username);
 
 // Marshal into caller-owned storage of the declared size; no allocation or sending.
 size_t marshal_account_request( uint8_t out[6 + ACCOUNT_USERNAME_MAX], const char* username);
 
 // Supply storage for the selected kind (at most BLOB_PUT_REQUEST_SIZE).
-// Returns bytes written, or zero for an unsupported kind. Does not sign or allocate.
+// Returns bytes written, or zero for an unsupported kind or zero PUT size.
+// Does not sign or allocate.
 // Arguments must be valid and output must not overlap the request.
 size_t marshal_blob_request(uint8_t* out, const Request* request);
 
@@ -72,7 +88,8 @@ size_t marshal_blob_request(uint8_t* out, const Request* request);
 // Returns bytes written, or zero for unsupported kind or unrepresentable size.
 size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 
-// Dispatch a complete request by its prefix and copy its fields into caller storage.
+// Dispatch a complete request header by its prefix and copy its fields into caller storage.
+// For PUT, pass only the fixed header; transfer the following ciphertext separately.
 // Usernames are NUL-terminated. Failures leave output unchanged.
 // Input must not overlap output or its hash storage; no input pointers are retained.
 // Parsing checks structure only; verify mutation signatures separately.

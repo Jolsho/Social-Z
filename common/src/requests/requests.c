@@ -61,6 +61,9 @@ size_t marshal_blob_request(uint8_t* out, const Request* request) {
         size = BLOB_GET_REQUEST_SIZE;
         break;
     case REQUEST_BLOB_PUT:
+        if (!request->data.blob.ciphertext_size) {
+            return 0;
+        }
         size = BLOB_PUT_REQUEST_SIZE;
         break;
     case REQUEST_BLOB_DELETE:
@@ -80,6 +83,8 @@ size_t marshal_blob_request(uint8_t* out, const Request* request) {
     if (request->kind == REQUEST_BLOB_PUT) {
         memcpy(tail, blob->ciphertext_hash.b, HASH_SIZE);
         tail += HASH_SIZE;
+        write_uint(tail, blob->ciphertext_size, 8);
+        tail += 8;
     }
     if (request->kind != REQUEST_BLOB_GET) {
         memcpy(tail, blob->signature.b, SIGNATURE_SIZE);
@@ -162,6 +167,11 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
         if (kind == REQUEST_BLOB_PUT) {
             memcpy(blob.ciphertext_hash.b, tail, HASH_SIZE);
             tail += HASH_SIZE;
+            blob.ciphertext_size = read_uint(tail, 8);
+            if (!blob.ciphertext_size) {
+                return -1;
+            }
+            tail += 8;
         }
         if (kind != REQUEST_BLOB_GET) {
             memcpy(blob.signature.b, tail, SIGNATURE_SIZE);
@@ -232,5 +242,33 @@ int parse_account_response_metadata(
 
     out->size = read_uint(bytes + 68, 4);
 
+    return 0;
+}
+
+size_t marshal_blob_put_response(
+    uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status
+) {
+    if (!out || (status != BLOB_PUT_STORED && status != BLOB_PUT_REJECTED)) {
+        return 0;
+    }
+
+    // The prefix identifies this reply; the last two bytes report storage outcome.
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_BLOB_PUT, 2);
+    write_uint(out + 4, status, 2);
+    return BLOB_PUT_RESPONSE_SIZE;
+}
+
+int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t size) {
+    if (!status || !bytes || size != BLOB_PUT_RESPONSE_SIZE ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_BLOB_PUT) {
+        return -1;
+    }
+
+    uint16_t value = read_uint(bytes + 4, 2);
+    if (value != BLOB_PUT_STORED && value != BLOB_PUT_REJECTED) {
+        return -1;
+    }
+    *status = (BlobPutStatus)value;
     return 0;
 }
