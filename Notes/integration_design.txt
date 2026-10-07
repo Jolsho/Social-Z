@@ -30,7 +30,8 @@ CURRENT IMPLEMENTATION
     parse_request handles account retrieval and blob get/put/delete request headers.
     Shared blob locators and mutation signature helpers are implemented.
     Shared PUT size framing and stored/rejected reply codecs are implemented.
-    Client upload and node staging/commit handlers remain unfinished.
+    Client blob_put queues signed ciphertext uploads and waits for a stored/rejected reply.
+    Node staging/commit handlers remain unfinished.
     Legacy post requests and the disabled post-feed response slot are removed.
     Feed-page storage/codecs and incremental package parsing/marshaling are implemented.
     Feed navigation is declared but awaits loading and scheduling decisions.
@@ -68,7 +69,7 @@ AGREED: HOST BOUNDARY AND OWNERSHIP
     client_poll checks one outgoing context per call, then advances even if its buffer is held.
     Networking keeps a single linked list; senders leave when their body is complete.
     Buffer returns only release ownership; responses still parse immediately.
-    Existing retrievals submit directly; streaming uploads remain unwired.
+    Retrievals submit directly; blob_put sends a header then bounded ciphertext slices through polling.
     The host implements request_begin/write/end/abort and supplies responses through client_parse_response.
     An accepted write may retain its buffer until client_return_buffer; a rejected write retains nothing.
     Responses begin at end or later; begin/write report immediate errors without response callbacks.
@@ -150,7 +151,7 @@ ENCRYPTION AND TRANSFER CHUNKS
     The client framing codec encrypts/decrypts complete chunks in caller-owned buffers.
     The caller derives final from the declared whole-blob size; the codec verifies the final tag.
     The incremental encrypted reader assembles split fields/chunks in caller-owned scratch storage.
-    Package and feed-page operations use the incremental reader; upload handlers remain unwired.
+    Package and feed-page operations use the incremental reader; node upload handling remains unwired.
 
 
 PERMISSIONS AND VOUCHERS

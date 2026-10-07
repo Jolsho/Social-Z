@@ -23,13 +23,15 @@ sz_add_test(client blobs blobs.c ../src/codec/blob.c ../src/networking/networker
     ../src/networking/context.c ../../common/src/hash/hash.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/client.c ../src/content/feed.c ../src/content/feed_page.c
-    ../src/operations/login.c ../src/operations/blob.c ../src/networking/dispatch.c
+    ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
+    ../src/networking/dispatch.c
     ../src/operations/package.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
     ../src/codec/encrypted_blob.c ../src/codec/package.c ../src/content/package.c
     ../src/codec/blob.c ../src/networking/networker.c ../src/networking/context.c
     ../src/networking/poll.c
     ../../common/src/hash/hash.c ../../common/src/requests/requests.c
+    ../../common/src/requests/blob.c ../../common/src/crypto/crypto.c
     ../src/codec/account.c ../src/utils/crypto.c ${store_sources})
 sz_add_test(client network_poll network_poll.c ${client_sources})
 target_link_libraries(sz_network_poll_test PRIVATE blake3 sodium)
@@ -47,6 +49,9 @@ target_link_libraries(sz_request_lifecycle_test PRIVATE blake3 sodium)
 
 sz_add_test(client blob_get blob_get.c ${client_sources})
 target_link_libraries(sz_blob_get_test PRIVATE blake3 sodium)
+
+sz_add_test(client blob_put blob_put.c ${client_sources})
+target_link_libraries(sz_blob_put_test PRIVATE blake3 sodium)
 
 sz_add_test(client package_get package_get.c ${client_sources})
 target_link_libraries(sz_package_get_test PRIVATE blake3 sodium)

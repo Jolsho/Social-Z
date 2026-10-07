@@ -81,7 +81,13 @@ The optional sender performs one bounded outgoing step per turn.
 Returning a buffer only releases it; a later poll resumes sending.
 Response parsing processes supplied bytes immediately.
 Existing login and retrieval operations have no sender and still submit directly.
-Production streaming uploads remain unwired.
+blob_put() queues a signed insertion of prepared ciphertext under the logged-in owner.
+Its source bytes remain borrowed and unchanged until completion, failure, or cancellation.
+The first sender turn writes the PUT header; later turns copy at most 64 KiB per write.
+Outgoing buffers are pooled copies, so operation cleanup never frees a host-held source view.
+After the last write, the context leaves the sending list and waits for the storage reply.
+A STORED reply completes it; rejection or malformed replies close it with an error.
+Source bytes may then be released even if the host still holds its final pooled copy.
 
 ## Why contexts exist
 
@@ -107,8 +113,8 @@ A context can then be reused for another exchange.
 
 ## TODO
 
-- Connect streaming uploads and define the browser transport mapping.
-  The host lifecycle supports multiple writes; current operations use one write.
+- Connect node upload storage and define the browser transport mapping.
+  Blob insertion uses multiple writes; login and retrieval requests use one.
 
 - Complete transport handling for partial responses and buffer lifetimes.
   [client/src/client.h:17](../../client/src/client.h#L17)
