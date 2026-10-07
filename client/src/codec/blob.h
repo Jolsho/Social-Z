@@ -14,10 +14,19 @@ typedef struct BlobTransfer {
     HashT hash;
 } BlobTransfer;
 
+typedef struct BlobSlice {
+    const uint8_t* bytes;
+    size_t size;
+    uint64_t total_size;
+} BlobSlice;
+
 // Assemble transfer chunks and verify the whole ciphertext hash before completing.
+// Optional slice excludes transport headers; cached hits expose the whole stored blob.
+// Read the slice only after CLIENT_OK or CLIENT_PARSE_DONE.
+// Its bytes are borrowed for this call; consumers must copy anything they retain.
 // Transfer is initialized and owned by the operation; no context fields are used for progress.
 int parse_blob(struct Client* cli, ContextID id, BlobTransfer* transfer,
-    uint8_t* bytes, uint64_t size);
+    uint8_t* bytes, uint64_t size, BlobSlice* slice);
 
 // Discard only this context's partial transfer; completed cached blobs remain available.
 void blob_discard_partial(struct Client* cli, ContextID id, BlobTransfer* transfer);

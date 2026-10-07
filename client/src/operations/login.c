@@ -170,7 +170,7 @@ int login_handle_response(
         }
     }
 
-    r = parse_blob(cli, id, &login->blob, b, len);
+    r = parse_blob(cli, id, &login->blob, b, len, NULL);
     if (r == CLIENT_OK) {
         return r;
     }

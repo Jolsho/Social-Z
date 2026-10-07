@@ -30,13 +30,8 @@ int marshal_feed_page(
     const FeedPage* page
 ) {
     if (!out || !size || !page ||
-        page->size > page->cap || page->cap > FEED_PAGE_MAX_POSTS) {
-        return FEED_PAGE_ERR;
-    }
-
-    size_t count;
-    if (feed_page_count_posts(page->posts, page->size * POST_SIZE, &count) != FEED_PAGE_OK ||
-        count != page->size) {
+        page->size > page->cap || page->cap > FEED_PAGE_MAX_POSTS ||
+        (page->size && !page->posts)) {
         return FEED_PAGE_ERR;
     }
 
@@ -49,14 +44,14 @@ int marshal_feed_page(
     write_uint(out, 1, 2);
     write_uint(out + 2, 3, 2);
     write_uint(out + 4, page->page_number, 8);
-    write_uint(out + 12, count, 4);
+    write_uint(out + 12, page->size, 4);
 
-    for (size_t offset = 0; offset < page->size * POST_SIZE;) {
+    for (size_t i = 0; i < page->size; i++) {
+        size_t offset = i * POST_SIZE;
         const uint8_t* post = page->posts + offset;
-        size_t post_size = POST_SIZE;
         uint8_t* encoded = out + FEED_PAGE_HEADER_SIZE + offset;
 
-        memcpy(encoded, post, post_size);
+        memcpy(encoded, post, POST_SIZE);
 
         // Preserve the timestamp's 64 bits while changing its byte order for storage.
         uint64_t timestamp;
@@ -66,8 +61,6 @@ int marshal_feed_page(
         uint32_t blobs;
         memcpy(&blobs, post + POST_BLOB_COUNT_OFFSET, sizeof(blobs));
         write_uint(encoded + POST_BLOB_COUNT_OFFSET, blobs, sizeof(blobs));
-
-        offset += post_size;
     }
 
     *size = total;
@@ -105,20 +98,17 @@ int parse_feed_page(
         return FEED_PAGE_ERR;
     }
 
-    size_t offset = 0;
     for (size_t i = 0; i < count; i++) {
+        size_t offset = i * POST_SIZE;
         const uint8_t* post = payload + offset;
-        size_t post_size = POST_SIZE;
 
-        memcpy(page.posts + offset, post, post_size);
+        memcpy(page.posts + offset, post, POST_SIZE);
 
         uint64_t timestamp = read_uint(post + POST_CREATED_AT_OFFSET, 8);
         memcpy(page.posts + offset + POST_CREATED_AT_OFFSET, &timestamp, sizeof(timestamp));
 
         uint32_t blobs = (uint32_t)read_uint(post + POST_BLOB_COUNT_OFFSET, sizeof(blobs));
         memcpy(page.posts + offset + POST_BLOB_COUNT_OFFSET, &blobs, sizeof(blobs));
-
-        offset += post_size;
     }
 
     page.size = count;

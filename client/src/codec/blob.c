@@ -26,7 +26,8 @@ int parse_blob(
     ContextID id,
     BlobTransfer* transfer,
     uint8_t* b,
-    uint64_t len
+    uint64_t len,
+    BlobSlice* slice
 ) {
     if (!valid_id(id)) {
         return CLIENT_INVALID_ID;
@@ -51,6 +52,9 @@ int parse_blob(
         return CLIENT_ERR;
     }
     if (item && item->received == item->size) {
+        if (slice) {
+            *slice = (BlobSlice){item->b, item->size, item->size};
+        }
         transfer->hash = h;
         transfer->active = false;
         return CLIENT_PARSE_DONE;
@@ -108,6 +112,9 @@ int parse_blob(
         return CLIENT_ERR;
     }
 
+    if (slice) {
+        *slice = (BlobSlice){b, (size_t)len, item->size};
+    }
     memcpy(item->b + item->received, b, (size_t)len);
     item->received += len;
     if (item->received < item->size) {

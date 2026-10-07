@@ -9,6 +9,7 @@
 
 /* V1, kind 3: page index:u64, post count:u32, then fixed-size package metadata.
  * Wire timestamps and blob counts are big-endian; PostView timestamps remain native in memory.
+ * Marshaling trusts post contents validated when appended or parsed.
  * Parse output must be zero-initialized or initialized with feed_page_init().
  * Parsing copies borrowed input and replaces the old page only on success.
  * Return FEED_PAGE_OK or FEED_PAGE_ERR; failed calls leave outputs unchanged.
