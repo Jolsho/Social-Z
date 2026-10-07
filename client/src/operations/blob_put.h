@@ -7,6 +7,7 @@
 
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
+#include "sz_client/storage.h"
 
 // Queue a signed insertion under the logged-in owner's label; client_poll advances it.
 // Borrow ciphertext until completion, failure, or cancellation; keep its bytes unchanged.
@@ -15,6 +16,15 @@
 int blob_put(
     struct Client* cli, const HashT* label,
     const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
+);
+
+// Upload a readable ciphertext file through the same request/response protocol.
+// Borrow its idle session exclusively until networking completes or cancellation drains its read.
+// Restore its callback and leave it open for caller-managed close or retry.
+// Reads use the networking send buffer; no complete ciphertext allocation or extra copy is needed.
+int blob_put_file(
+    struct Client* cli, const HashT* label, StorageID file,
+    const HashT* hash, ContextID* id
 );
 
 int blob_put_send_next(struct Client* cli, ContextID id);

@@ -5,12 +5,15 @@
 
 #include "client.h"
 #include "operations/package_prepare.h"
+#include "operations/blob_put.h"
+#include "networking/context.h"
 #include "codec/encrypted_blob.h"
 #include "sz_client/limits.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sodium.h>
 
 typedef struct File {
     uint8_t* bytes;
@@ -26,6 +29,16 @@ static struct {
     uint64_t offset;
     bool reject_close, wrong_length, short_read;
 } host;
+
+static struct {
+    bool enabled, immediate_return, immediate_reply;
+    StorageID file;
+    Buffer* pending;
+    Request request;
+    Hasher hasher;
+    size_t received, writes, ends, aborts;
+    int response;
+} transport;
 
 typedef struct Completion {
     size_t calls;
@@ -167,6 +180,7 @@ static struct Client* setup(void) {
         assert(!host.files[i].exists && !host.files[i].bytes);
     }
     memset(&host, 0, sizeof(host));
+    memset(&transport, 0, sizeof(transport));
     struct Client* cli = init_client(1024);
     assert(cli);
     return cli;
@@ -388,6 +402,142 @@ static void invalid_source(void) {
     destroy_client(cli);
 }
 
+static StorageID prepared_file(struct Client* cli, StorageID source, Completion* completion) {
+    Key key = {{7}};
+    StorageID file;
+    assert(package_prepare(cli, source, &key, ready, completion, &file) == CLIENT_OK);
+    drive(cli, completion);
+    assert(completion->result == STORAGE_OK);
+
+    uint8_t seed[32] = {5};
+    assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
+    cli->logged_in = true;
+    transport.enabled = true;
+    transport.file = file;
+    return file;
+}
+
+static int upload_reply(struct Client* cli, ContextID id) {
+    uint8_t bytes[BLOB_PUT_RESPONSE_SIZE];
+    assert(marshal_blob_put_response(bytes, BLOB_PUT_STORED) == sizeof(bytes));
+    return client_parse_response(cli, id, bytes, sizeof(bytes));
+}
+
+static void return_send_buffer(struct Client* cli) {
+    Buffer* buffer = transport.pending;
+    transport.pending = NULL;
+    client_return_buffer(cli, buffer);
+}
+
+static void upload_file(bool inline_callbacks) {
+    struct Client* cli = setup();
+    Completion source_completion = {0}, completion = {0};
+    StorageID source = source_file(cli, 2 * CRYPT_RECORD_MAX + 7, &source_completion);
+    StorageID file = prepared_file(cli, source, &completion);
+    transport.immediate_return = transport.immediate_reply = inline_callbacks;
+    ContextID id;
+    assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
+
+    for (size_t turns = 0; cli->net.states[id].sending; turns++) {
+        assert(turns < 30);
+        if (transport.pending) {
+            size_t writes = transport.writes;
+            client_poll(cli);
+            assert(transport.writes == writes && !host.pending);
+            return_send_buffer(cli);
+        }
+        if (host.pending) {
+            assert(host.pending == FILE_READ && host.buffer == &cli->net.send_buffers[id]);
+            assert(cli->net.states[id].send_loading && !cli->net.states[id].send_owned);
+            size_t writes = transport.writes;
+            client_poll(cli);
+            assert(transport.writes == writes); // A pending file read blocks the sender.
+            complete(cli);
+        }
+        client_poll(cli);
+    }
+    assert(transport.ends == 1 && transport.received == host.files[file].size);
+    if (!inline_callbacks) {
+        assert(upload_reply(cli, id) == CLIENT_PARSE_DONE);
+        assert(cli->net.states[id].release_pending && transport.pending);
+        return_send_buffer(cli);
+    } else {
+        assert(transport.response == CLIENT_PARSE_DONE);
+    }
+    assert(cli->net.states[id].state == CON_DEAD && !transport.aborts);
+    assert(cli->fs.sessions[file].resume == ready && cli->fs.sessions[file].context == &completion);
+    close_file(cli, file);
+    close_file(cli, source);
+    destroy_client(cli);
+}
+
+static void canceled_or_failed_file_read(void) {
+    for (size_t scenario = 0; scenario < 4; scenario++) {
+        struct Client* cli = setup();
+        Completion source_completion = {0}, completion = {0};
+        StorageID source = source_file(cli, 100, &source_completion);
+        StorageID file = prepared_file(cli, source, &completion);
+        transport.immediate_return = true;
+        ContextID id;
+        assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
+        client_poll(cli); // Header is sent and returned immediately.
+        client_poll(cli); // Source read now owns the network buffer.
+        assert(host.pending == FILE_READ && cli->net.states[id].send_loading);
+        Buffer retained = cli->net.send_buffers[id];
+
+        if (scenario == 0) {
+            assert(client_cancel_request(cli, id) == CLIENT_OK);
+        } else if (scenario == 1) {
+            assert(client_request_failed(cli, id) == CLIENT_ERR);
+        } else if (scenario == 2) {
+            host.short_read = true;
+        } else {
+            host.fail = FILE_READ;
+        }
+        if (scenario < 2) {
+            assert(cli->net.states[id].release_pending && !cli->net.states[id].context);
+            assert(cli->net.send_buffers[id].b == retained.b);
+            ContextID other = networker_new_context(&cli->net);
+            assert(other != id); // Cancellation cannot recycle a filesystem-owned descriptor.
+            networker_free_context(&cli->net, other);
+        }
+
+        complete(cli);
+        client_poll(cli);
+        assert(cli->net.states[id].state == CON_DEAD && !cli->net.states[id].release_pending);
+        assert(!cli->net.send_buffers[id].b && !cli->net.send_head);
+        assert(transport.writes == 1 && !transport.ends);
+        assert(transport.aborts == (scenario == 1 ? 0 : 1));
+        assert(cli->fs.sessions[file].resume == ready);
+        host.fail = FILE_NONE;
+        close_file(cli, file);
+        close_file(cli, source);
+        destroy_client(cli);
+    }
+}
+
+static void cancel_retained_upload_buffer(void) {
+    struct Client* cli = setup();
+    Completion source_completion = {0}, completion = {0};
+    StorageID source = source_file(cli, 100, &source_completion);
+    StorageID file = prepared_file(cli, source, &completion);
+    ContextID id;
+    assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
+    client_poll(cli);
+    assert(transport.pending);
+    assert(client_cancel_request(cli, id) == CLIENT_OK);
+    assert(cli->net.states[id].release_pending && !cli->net.states[id].context);
+    assert(cli->fs.sessions[file].resume == ready);
+
+    // No file read is pending: files may close while transport still retains its header copy.
+    close_file(cli, file);
+    close_file(cli, source);
+    assert(transport.pending && cli->net.send_buffers[id].b);
+    return_send_buffer(cli);
+    assert(!cli->net.states[id].release_pending && !cli->net.send_buffers[id].b);
+    destroy_client(cli);
+}
+
 int main(void) {
     round_trip(0);
     round_trip(100);
@@ -396,30 +546,60 @@ int main(void) {
     round_trip(3 * CRYPT_RECORD_MAX + 17);
     failures_and_cancellation();
     invalid_source();
+    upload_file(false);
+    upload_file(true);
+    canceled_or_failed_file_read();
+    cancel_retained_upload_buffer();
     return 0;
 }
 
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
-    assert(!"Preparation must not begin a network request");
-    return CLIENT_ERR;
+    assert(transport.enabled && !transport.writes);
+    transport.hasher = new_hasher();
+    return CLIENT_OK;
 }
 
 int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
-    (void)cli;
-    (void)id;
-    (void)buffer;
-    return CLIENT_ERR;
+    assert(transport.enabled && !transport.pending);
+    assert(buffer == &cli->net.send_buffers[id] && cli->net.states[id].send_owned);
+    if (!transport.writes) {
+        assert(parse_request(&transport.request, buffer->b, buffer->size) == 0);
+        assert(transport.request.kind == REQUEST_BLOB_PUT && valid_blob_request(&transport.request));
+        assert(transport.request.data.blob.ciphertext_size == host.files[transport.file].size);
+        assert(hash_is_equal(
+            &transport.request.data.blob.ciphertext_hash, &cli->fs.sessions[transport.file].name
+        ));
+    } else {
+        File* file = &host.files[transport.file];
+        assert(buffer->size <= CRYPT_RECORD_MAX && buffer->size <= file->size - transport.received);
+        assert(memcmp(buffer->b, file->bytes + transport.received, buffer->size) == 0);
+        hash_update(&transport.hasher, buffer->b, buffer->size);
+        transport.received += buffer->size;
+    }
+    transport.writes++;
+    if (transport.immediate_return) {
+        client_return_buffer(cli, buffer);
+    } else {
+        transport.pending = buffer;
+    }
+    return CLIENT_OK;
 }
 
 int request_end(struct Client* cli, ContextID id) {
-    (void)cli;
-    (void)id;
-    return CLIENT_ERR;
+    assert(transport.received == host.files[transport.file].size);
+    HashT hash = hash_finalize(&transport.hasher);
+    assert(hash_is_equal(&hash, &transport.request.data.blob.ciphertext_hash));
+    transport.ends++;
+    if (transport.immediate_reply) {
+        transport.response = upload_reply(cli, id);
+    }
+    return CLIENT_OK;
 }
 
 void request_abort(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
+    transport.aborts++;
 }

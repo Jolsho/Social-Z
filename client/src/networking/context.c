@@ -31,7 +31,7 @@ int context_release_send_buffer(Networker* net, ContextID id) {
         return CLIENT_INVALID_ID;
     }
 
-    if (net->states[id].send_owned) {
+    if (net->states[id].send_owned || net->states[id].send_loading) {
         return CLIENT_CONN_BUSY;
     }
     Buffer* b = &net->send_buffers[id];

@@ -3,7 +3,7 @@
 The host contract is in [sz_client/storage.h](../../client/include/sz_client/storage.h).
 The client manager is in [filesystem/](../../client/src/filesystem/).
 Session tracking, completion polling, the cache index, and single-file LRU eviction are implemented.
-Package preparation uses temporary storage; upload/retrieval and host adapters remain unfinished.
+Package preparation and file-backed upload use temporary storage; retrieval and host adapters remain unfinished.
 
 ## Startup and ownership
 
@@ -109,8 +109,11 @@ It stays open; the caller decides whether to cache that plaintext under the resu
 Use package_prepare_cancel() during preparation so pending source reads finish before cleanup.
 Neither complete plaintext nor ciphertext needs to be held in memory by this operation.
 The final hash is needed before sending the signed PUT header.
-The next step is reading upload slices from that file into the networking buffer.
-Wait for its return before reusing it, then discard temporary ciphertext after upload.
+blob_put_file() borrows the sealed ciphertext session and reads slices into the networking send buffer.
+The sender waits for each file read and transport buffer return before proceeding.
+Cancellation keeps its network context reserved until any filesystem-owned buffer returns.
+Upload completion restores the file callback and leaves it open for the caller to close or retry.
+After successful acknowledgement, the caller closes the temporary ciphertext session.
 
 Retrieval will decrypt incoming ciphertext into temporary plaintext.
 Verify authentication, final length, and whole-ciphertext hash before committing plaintext.

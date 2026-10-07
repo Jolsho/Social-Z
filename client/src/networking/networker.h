@@ -22,7 +22,7 @@ typedef struct HandlerEntry {
     ResponseParser parse_response;
 
     // Runs once at context close, before networking buffers are released.
-    // Release context resources here; do not free the context recursively.
+    // Release resources or defer host-owned ones to their completion; do not free the context recursively.
     ParseStateCleanup cleanup;
 
     Sender sender; // Optional; response-only operations leave this NULL.
@@ -34,6 +34,7 @@ typedef struct __attribute__((packed)) {
     ContextID   next_free;
     ContextID   next_sender; // Single list of outgoing contexts; zero ends the list.
     bool        send_owned, release_pending;
+    bool        send_loading; // Filesystem owns the send buffer during a source read.
     bool        sending;
     bool        request_started; // The host accepted begin; cancellation must abort its transport.
 

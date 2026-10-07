@@ -89,6 +89,12 @@ After the last write, the context leaves the sending list and waits for the stor
 A STORED reply completes it; rejection or malformed replies close it with an error.
 Source bytes may then be released even if the host still holds its final pooled copy.
 
+blob_put_file() uses the same signed request, sender, and reply parser with a readable ciphertext file.
+It reads at most 64 KiB directly into the networking send buffer before each body write.
+send_loading protects that descriptor and its context while filesystem I/O owns it.
+Cancellation defers upload cleanup until the read returns; transport ownership uses send_owned separately.
+The borrowed file callback is restored afterward, and the caller closes or retries its temporary file.
+
 ## Why contexts exist
 
 Different requests can need different response parsers.

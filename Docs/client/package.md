@@ -18,7 +18,10 @@ The caller lends its readable source session exclusively until preparation compl
 Preparation restores that source session and its callback, leaving it open.
 The caller also owns the resulting ciphertext session.
 Use package_prepare_cancel() to wait for outstanding source reads before discarding output.
-See the [file cache design](storage.md) for storage callbacks and the planned upload reader.
+blob_put_file() uploads that sealed ciphertext file through bounded reads into the networking send buffer.
+It restores the file callback after completion or after a canceled read returns ownership.
+The caller closes temporary ciphertext after acknowledgement, or retains it for an explicit retry.
+See the [file cache design](storage.md) for storage callbacks and buffer ownership.
 Packages will be looked up by ciphertext hash, with local plaintext checked before fetching from the node.
 Feed pages and other small working state remain in memory.
 package_ciphertext_size() reports the allocation needed, or zero above the limit.

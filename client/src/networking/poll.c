@@ -56,7 +56,7 @@ bool networker_poll(Networker* net) {
     net->send_cursor = state->next_sender ? state->next_sender : net->send_head;
     net->polling = true;
 
-    if (!state->send_owned) {
+    if (!state->send_owned && !state->send_loading) {
         Sender sender = net->handlers[state->handler_id].sender;
         if (sender(net->client, id) != CLIENT_OK) {
             networker_cancel_request(net, id);

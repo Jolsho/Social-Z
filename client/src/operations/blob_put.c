@@ -12,20 +12,66 @@
 #include <string.h>
 
 typedef struct BlobUpload {
-    Request request;
-    const uint8_t* ciphertext; // Borrowed source; the host only sees pooled copies.
-    size_t offset;
+    Request         request;
+    const uint8_t*  ciphertext; // Borrowed source; the host only sees pooled copies.
+    size_t          offset;
+    StorageID       file;
+    ContextID       context;
+    FileReadyCallback file_ready;
+    void*           file_context;
+    bool            read_ready;
 } BlobUpload;
 
-void blob_put_cleanup(struct Client* cli, ContextID id) {
-    free(cli->net.states[id].context);
+static void release_upload(struct Client* cli, BlobUpload* upload) {
+    if (upload->file) {
+        FileSession* file = &cli->fs.sessions[upload->file];
+        file->resume = upload->file_ready;
+        file->context = upload->file_context;
+        file->buffer = NULL;
+    }
+    free(upload);
 }
 
-int blob_put(
+void blob_put_cleanup(struct Client* cli, ContextID id) {
+    // A canceled filesystem read still owns the buffer and its callback state.
+    if (!cli->net.states[id].send_loading) {
+        BlobUpload* upload = cli->net.states[id].context;
+        if (upload) {
+            release_upload(cli, upload);
+        }
+    }
+}
+
+static void file_read(struct Client* cli, StorageID file, void* context) {
+    BlobUpload* upload = context;
+    ContextID id = upload->context;
+    ConState* state = &cli->net.states[id];
+    state->send_loading = false;
+    if (state->state == CON_DEAD) {
+        // Cleanup was deferred. No context reuse or buffer release was allowed before this read.
+        release_upload(cli, upload);
+        networker_free_context(&cli->net, id);
+        return;
+    }
+
+    size_t expected = upload->request.data.blob.ciphertext_size - upload->offset;
+    if (expected > 64 * 1024) {
+        expected = 64 * 1024;
+    }
+    if (cli->fs.sessions[file].result != STORAGE_OK ||
+        cli->net.send_buffers[id].size != expected) {
+        networker_cancel_request(&cli->net, id);
+        return;
+    }
+    upload->read_ready = true;
+}
+
+static int start_upload(
     struct Client* cli, const HashT* label,
-    const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
+    const uint8_t* ciphertext, size_t size, const HashT* hash,
+    StorageID file, ContextID* id
 ) {
-    if (!cli || !cli->logged_in || !label || !ciphertext || !size ||
+    if (!cli || !cli->logged_in || !label || !size ||
         size > SZ_PACKAGE_CIPHERTEXT_MAX || !hash || !id) {
         return CLIENT_ERR;
     }
@@ -56,10 +102,45 @@ int blob_put(
         return CLIENT_ERR;
     }
 
+    if (file) {
+        FileSession* source = &cli->fs.sessions[file];
+        upload->file = file;
+        upload->context = context;
+        upload->file_ready = source->resume;
+        upload->file_context = source->context;
+        source->resume = file_read;
+        source->context = upload;
+    }
+
     state->state = CON_SENDING;
     networker_start_sending(&cli->net, context);
     *id = context;
     return CLIENT_OK;
+}
+
+int blob_put(
+    struct Client* cli, const HashT* label,
+    const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
+) {
+    if (!ciphertext) {
+        return CLIENT_ERR;
+    }
+    return start_upload(cli, label, ciphertext, size, hash, 0, id);
+}
+
+int blob_put_file(
+    struct Client* cli, const HashT* label, StorageID file,
+    const HashT* hash, ContextID* id
+) {
+    if (!cli || !file || file >= FS_SESSION_CAP) {
+        return CLIENT_ERR;
+    }
+    const FileSession* source = &cli->fs.sessions[file];
+    if (source->state != FS_IDLE || !source->readable || source->canceled ||
+        source->size > SZ_PACKAGE_CIPHERTEXT_MAX) {
+        return CLIENT_ERR;
+    }
+    return start_upload(cli, label, NULL, (size_t)source->size, hash, file, id);
 }
 
 int blob_put_send_next(struct Client* cli, ContextID id) {
@@ -86,9 +167,19 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
         if (buffer_ensure_min_cap(&cli->pool, buffer, (uint32_t)take) != CLIENT_OK) {
             return CLIENT_ERR;
         }
-        memcpy(buffer->b, upload->ciphertext + upload->offset, take);
-        buffer->size = (uint32_t)take;
-        upload->offset += take;
+        if (upload->file) {
+            if (!upload->read_ready) {
+                buffer->size = (uint32_t)take;
+                state->send_loading = true;
+                filesystem_read(&cli->fs, upload->file, upload->offset, buffer);
+                return CLIENT_OK;
+            }
+            upload->read_ready = false;
+        } else {
+            memcpy(buffer->b, upload->ciphertext + upload->offset, take);
+            buffer->size = (uint32_t)take;
+        }
+        upload->offset += buffer->size;
     }
 
     // Install ownership before the callback, which may return this buffer immediately.
