@@ -6,6 +6,20 @@
 #include "codec/encrypted_blob.h"
 #include <sodium.h>
 
+size_t encrypted_blob_size(size_t plaintext_size) {
+    if (!plaintext_size) {
+        return 0;
+    }
+    size_t chunks = plaintext_size / CRYPT_RECORD_MAX +
+        (plaintext_size % CRYPT_RECORD_MAX != 0);
+    if (chunks > (SIZE_MAX - ENCRYPTED_BLOB_HEADER_SIZE) / ENCRYPTED_CHUNK_OVERHEAD) {
+        return 0;
+    }
+
+    size_t overhead = ENCRYPTED_BLOB_HEADER_SIZE + chunks * ENCRYPTED_CHUNK_OVERHEAD;
+    return plaintext_size > SIZE_MAX - overhead ? 0 : plaintext_size + overhead;
+}
+
 static void write_uint(uint8_t* out, uint64_t value, size_t size) {
     while (size) {
         out[--size] = (uint8_t)value;

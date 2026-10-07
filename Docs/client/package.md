@@ -10,13 +10,19 @@ Package retrieval connects blob transfer, decryption, and staged parsing.
 Encrypted packages are limited to 64 MiB, including encryption and package framing.
 The client ciphertext cache has a 128 MiB budget, with index overhead deducted.
 These settings live in client/include/sz_client/limits.h.
-Plaintext packages occupy separate memory and remain owned by their callers.
-Current preparation retains complete ciphertext in caller-owned memory.
-The [file cache design](storage.md) outlines preparing and uploading through bounded buffers.
+Legacy in-memory Package objects occupy separate memory and remain owned by their callers.
+package_prepare() reads an already-marshaled plaintext package file and encrypts it into a temporary file.
+It alternates bounded reads and writes through one pooled chunk buffer.
+Its callback returns a sealed session and complete ciphertext hash for later upload.
+The caller lends its readable source session exclusively until preparation completes.
+Preparation restores that source session and its callback, leaving it open.
+The caller also owns the resulting ciphertext session.
+Use package_prepare_cancel() to wait for outstanding source reads before discarding output.
+See the [file cache design](storage.md) for storage callbacks and the planned upload reader.
 Packages will be looked up by ciphertext hash, with local plaintext checked before fetching from the node.
 Feed pages and other small working state remain in memory.
 package_ciphertext_size() reports the allocation needed, or zero above the limit.
-encrypt_package() fills that allocation using authenticated chunks and returns its complete hash.
+The older encrypt_package() helper still supports caller-owned in-memory ciphertext.
 Retrieval checks the ciphertext limit before allocation and keeps the caller's plaintext limit.
 
 ## Format

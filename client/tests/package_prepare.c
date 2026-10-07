@@ -1,0 +1,425 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "client.h"
+#include "operations/package_prepare.h"
+#include "codec/encrypted_blob.h"
+#include "sz_client/limits.h"
+#include "sz_common/hash.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct File {
+    uint8_t* bytes;
+    size_t size, capacity;
+    bool exists;
+} File;
+
+static struct {
+    File files[FS_SESSION_CAP]; // In-memory fake host only; production uses local files.
+    FileCall pending, fail;
+    StorageID id;
+    Buffer* buffer;
+    uint64_t offset;
+    bool reject_close, wrong_length, short_read;
+} host;
+
+typedef struct Completion {
+    size_t calls;
+    FileCall call;
+    FileState state;
+    StorageResult result;
+    HashT hash;
+    uint64_t size;
+    bool canceled;
+} Completion;
+
+static void ready(struct Client* cli, StorageID id, void* context) {
+    Completion* completion = context;
+    FileSession* session = &cli->fs.sessions[id];
+    completion->calls++;
+    completion->call = session->call;
+    completion->state = session->state;
+    completion->result = session->result;
+    completion->hash = session->name;
+    completion->size = session->size;
+    completion->canceled = session->canceled;
+}
+
+static int queue(StorageID id, FileCall call, Buffer* buffer) {
+    assert(!host.pending && !host.buffer);
+    host.pending = call;
+    host.id = id;
+    host.buffer = buffer;
+    return CLIENT_OK;
+}
+
+int storage_open(struct Client* cli, StorageID id, StorageMode mode, const HashT* name) {
+    (void)cli;
+    assert(mode == STORAGE_CREATE && !name && !host.files[id].exists);
+    return queue(id, FILE_OPEN, NULL);
+}
+
+int storage_write(struct Client* cli, StorageID id, Buffer* buffer) {
+    (void)cli;
+    assert(host.files[id].exists);
+    assert(buffer->size <= CRYPT_RECORD_MAX + ENCRYPTED_CHUNK_OVERHEAD);
+    return queue(id, FILE_WRITE, buffer);
+}
+
+int storage_read(struct Client* cli, StorageID id, uint64_t offset, Buffer* buffer) {
+    (void)cli;
+    assert(host.files[id].exists && buffer->size <= CRYPT_RECORD_MAX);
+    host.offset = offset;
+    return queue(id, FILE_READ, buffer);
+}
+
+int storage_seal(struct Client* cli, StorageID id) {
+    (void)cli;
+    return queue(id, FILE_SEAL, NULL);
+}
+
+int storage_close(struct Client* cli, StorageID id) {
+    (void)cli;
+    if (host.reject_close) {
+        return CLIENT_ERR;
+    }
+    return queue(id, FILE_CLOSE, NULL);
+}
+
+int storage_commit(struct Client* cli, StorageID id, const HashT* name) {
+    (void)cli;
+    (void)id;
+    (void)name;
+    assert(!"Preparation must not publish a plaintext cache entry");
+    return CLIENT_ERR;
+}
+
+int storage_remove(struct Client* cli, StorageID id, const HashT* name) {
+    (void)cli;
+    (void)id;
+    (void)name;
+    assert(!"Preparation does not evict cached files");
+    return CLIENT_ERR;
+}
+
+// The fake host retains buffers until this explicit, later completion.
+static void complete(struct Client* cli) {
+    FileCall call = host.pending;
+    StorageID id = host.id;
+    File* file = &host.files[id];
+    Buffer* buffer = host.buffer;
+    StorageResult result = host.fail == call ? STORAGE_FULL : STORAGE_OK;
+    host.pending = FILE_NONE;
+    host.buffer = NULL;
+
+    switch (call) {
+        case FILE_OPEN:
+            file->exists = result == STORAGE_OK;
+            client_storage_ready(cli, id, result, 0);
+            break;
+        case FILE_WRITE:
+            if (result == STORAGE_OK) {
+                size_t needed = file->size + buffer->size;
+                if (needed > file->capacity) {
+                    file->bytes = realloc(file->bytes, needed);
+                    assert(file->bytes);
+                    file->capacity = needed;
+                }
+                memcpy(file->bytes + file->size, buffer->b, buffer->size);
+                file->size = needed;
+            }
+            client_storage_buffer_ready(cli, id, buffer, result);
+            break;
+        case FILE_SEAL:
+            client_storage_ready(cli, id, result, file->size + host.wrong_length);
+            break;
+        case FILE_READ: {
+            assert(host.offset <= file->size);
+            size_t take = file->size - host.offset;
+            if (take > buffer->size) {
+                take = buffer->size;
+            }
+            if (host.short_read && take) {
+                take--;
+            }
+            memcpy(buffer->b, file->bytes + host.offset, take);
+            buffer->size = (uint32_t)take;
+            client_storage_buffer_ready(cli, id, buffer, result);
+            break;
+        }
+        case FILE_CLOSE:
+            free(file->bytes);
+            *file = (File){0};
+            client_storage_finished(cli, id, result);
+            break;
+        default:
+            assert(!"Unexpected host call");
+    }
+}
+
+static struct Client* setup(void) {
+    assert(!host.pending);
+    for (size_t i = 1; i < FS_SESSION_CAP; i++) {
+        assert(!host.files[i].exists && !host.files[i].bytes);
+    }
+    memset(&host, 0, sizeof(host));
+    struct Client* cli = init_client(1024);
+    assert(cli);
+    return cli;
+}
+
+static void drive(struct Client* cli, Completion* completion) {
+    for (size_t turns = 0; !completion->calls; turns++) {
+        assert(turns < 100 && (host.pending || filesystem_has_work(&cli->fs)));
+        if (host.pending) {
+            complete(cli);
+        }
+        client_poll(cli);
+    }
+}
+
+// Construct the plaintext source with bounded writes, never a complete Package allocation.
+static StorageID source_file(struct Client* cli, size_t payload, Completion* completion) {
+    StorageID id = filesystem_open(&cli->fs, STORAGE_CREATE, NULL, ready, completion);
+    assert(id);
+    complete(cli);
+    client_poll(cli);
+
+    // One-blob package: version:u16, count:u32, size:u64, then payload bytes.
+    uint8_t header[14] = {0, 1, 0, 0, 0, 1};
+    uint64_t size = payload;
+    for (size_t i = sizeof(header); i > 6; size >>= 8) {
+        header[--i] = (uint8_t)size;
+    }
+    Buffer buffer = {.b = header, .cap = sizeof(header), .size = sizeof(header)};
+    filesystem_write(&cli->fs, id, &buffer);
+    complete(cli);
+    client_poll(cli);
+
+    uint8_t bytes[4096];
+    buffer.b = bytes;
+    buffer.cap = sizeof(bytes);
+    for (size_t offset = 0; offset < payload;) {
+        size_t take = payload - offset;
+        if (take > sizeof(bytes)) {
+            take = sizeof(bytes);
+        }
+        for (size_t i = 0; i < take; i++) {
+            bytes[i] = (uint8_t)(offset + i);
+        }
+        buffer.size = (uint32_t)take;
+        filesystem_write(&cli->fs, id, &buffer);
+        complete(cli);
+        client_poll(cli);
+        offset += take;
+    }
+
+    filesystem_seal(&cli->fs, id);
+    complete(cli);
+    client_poll(cli);
+    assert(cli->fs.sessions[id].readable);
+    return id;
+}
+
+static void close_file(struct Client* cli, StorageID id) {
+    filesystem_close(&cli->fs, id);
+    complete(cli);
+    client_poll(cli);
+}
+
+static void verify(StorageID source, StorageID output, const Key* key, Completion* completion) {
+    File* plaintext = &host.files[source];
+    File* ciphertext = &host.files[output];
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, ciphertext->bytes, ciphertext->size);
+    HashT actual = hash_finalize(&hasher);
+    assert(hash_is_equal(&actual, &completion->hash));
+    assert(completion->size == ciphertext->size);
+
+    BlobCrypt decryptor;
+    assert(decrypt_blob_header(
+        &decryptor, ciphertext->bytes, ENCRYPTED_BLOB_HEADER_SIZE, key
+    ) == 0);
+    uint8_t scratch[CRYPT_RECORD_MAX + ENCRYPTED_CHUNK_OVERHEAD];
+    size_t offset = ENCRYPTED_BLOB_HEADER_SIZE, decoded = 0;
+    while (offset < ciphertext->size) {
+        uint32_t length = 0;
+        for (size_t i = 0; i < 4; i++) {
+            length = (length << 8) | ciphertext->bytes[offset + i];
+        }
+        size_t framed = 4 + length;
+        assert(framed <= sizeof(scratch) && framed <= ciphertext->size - offset);
+        memcpy(scratch, ciphertext->bytes + offset, framed);
+        bool final = offset + framed == ciphertext->size;
+        Buffer chunk = {.b = scratch, .cap = sizeof(scratch), .size = (uint32_t)framed};
+        assert(decrypt_blob_chunk(&decryptor, &chunk, final) == 0);
+        assert(chunk.size <= plaintext->size - decoded);
+        assert(memcmp(chunk.b, plaintext->bytes + decoded, chunk.size) == 0);
+        decoded += chunk.size;
+        offset += framed;
+    }
+    assert(decoded == plaintext->size);
+}
+
+static void round_trip(size_t size) {
+    struct Client* cli = setup();
+    Completion source_completion = {0}, completion = {0};
+    StorageID source = source_file(cli, size, &source_completion);
+    size_t source_calls = source_completion.calls;
+    Key key = {{7}};
+    StorageID output;
+    size_t available = cli->pool.buckets[2].available;
+    assert(package_prepare(cli, source, &key, ready, &completion, &output) == CLIENT_OK);
+    assert(cli->pool.buckets[2].available == available - 1);
+    assert(client_poll(cli) && !completion.calls && host.pending == FILE_OPEN);
+    drive(cli, &completion);
+    assert(completion.result == STORAGE_OK && completion.call == FILE_SEAL);
+    assert(completion.state == FS_IDLE && cli->fs.sessions[output].readable);
+    assert(cli->pool.buckets[2].available == available && source_completion.calls == source_calls);
+    assert(cli->fs.sessions[source].resume == ready);
+    assert(cli->fs.sessions[source].context == &source_completion);
+    assert(!cli->fs.cache.entries.size && !cli->fs.cache.bytes);
+    verify(source, output, &key, &completion);
+
+    // Both files retain their owner's callback for subsequent reads/close.
+    uint8_t bytes[5];
+    Buffer buffer = {.b = bytes, .cap = sizeof(bytes), .size = sizeof(bytes)};
+    filesystem_read(&cli->fs, output, 0, &buffer);
+    complete(cli);
+    client_poll(cli);
+    assert(completion.calls == 2 && completion.call == FILE_READ);
+    assert(memcmp(bytes, host.files[output].bytes, sizeof(bytes)) == 0);
+    close_file(cli, output);
+    close_file(cli, source);
+    assert(completion.calls == 3 && source_completion.calls == source_calls + 1);
+    assert(!cli->fs.active_count);
+    destroy_client(cli);
+}
+
+static void failures_and_cancellation(void) {
+    for (size_t scenario = 0; scenario < 11; scenario++) {
+        struct Client* cli = setup();
+        Completion source_completion = {0}, completion = {0};
+        StorageID source = source_file(cli, 1, &source_completion);
+        Key key = {{9}};
+        StorageID output;
+        size_t available = cli->pool.buckets[2].available;
+        assert(package_prepare(cli, source, &key, ready, &completion, &output) == CLIENT_OK);
+
+        switch (scenario) {
+            case 0: host.fail = FILE_OPEN; break;
+            case 1: host.fail = FILE_WRITE; break;
+            case 2: host.fail = FILE_SEAL; break;
+            case 3: host.wrong_length = true; break;
+            case 4: host.short_read = true; break;
+            case 5:
+                complete(cli);
+                client_poll(cli);
+                assert(host.pending == FILE_WRITE && host.buffer);
+                assert(package_prepare_cancel(cli, output) == CLIENT_OK);
+                assert(host.buffer && cli->pool.buckets[2].available == available - 1);
+                break;
+            case 6:
+                host.fail = FILE_WRITE;
+                host.reject_close = true;
+                break;
+            case 7:
+                assert(package_prepare_cancel(cli, output) == CLIENT_OK);
+                break;
+            case 8:
+            case 9:
+                for (size_t turns = 0;
+                     host.pending != (scenario == 8 ? FILE_SEAL : FILE_READ); turns++) {
+                    assert(turns < 10);
+                    complete(cli);
+                    client_poll(cli);
+                }
+                assert(package_prepare_cancel(cli, output) == CLIENT_OK);
+                assert(cli->pool.buckets[2].available == available - 1);
+                break;
+            case 10: host.fail = FILE_READ; break;
+        }
+
+        drive(cli, &completion);
+        assert(completion.result != STORAGE_OK);
+        assert(cli->pool.buckets[2].available == available);
+        assert(cli->fs.sessions[source].resume == ready);
+        assert(cli->fs.sessions[source].context == &source_completion);
+        assert(cli->fs.sessions[source].state == FS_IDLE && host.files[source].exists);
+        if (scenario == 0 || scenario == 1 || scenario == 2 || scenario == 6 || scenario == 10) {
+            assert(completion.result == STORAGE_FULL);
+        }
+        if (scenario == 5 || scenario == 7 || scenario == 8 || scenario == 9) {
+            assert(completion.canceled);
+        }
+        if (scenario == 6) {
+            assert(host.files[output].exists && completion.state == FS_IDLE);
+            host.reject_close = false;
+            close_file(cli, output);
+            assert(completion.calls == 2);
+        }
+        assert(!host.files[output].exists && cli->fs.active_count == 1);
+        host.fail = FILE_NONE;
+        close_file(cli, source);
+        assert(!cli->fs.active_count && !cli->fs.cache.entries.size);
+        destroy_client(cli);
+    }
+}
+
+static void invalid_source(void) {
+    struct Client* cli = setup();
+    Completion completion = {0};
+    StorageID source = source_file(cli, 1, &completion);
+    Key key = {{1}};
+    StorageID output = 77;
+    uint64_t size = cli->fs.sessions[source].size;
+    uint64_t invalid[] = {0, SZ_PACKAGE_CIPHERTEXT_MAX, UINT64_MAX};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
+        cli->fs.sessions[source].size = invalid[i];
+        assert(package_prepare(cli, source, &key, ready, &completion, &output) == CLIENT_ERR);
+        assert(output == 77 && !host.pending && cli->fs.sessions[source].resume == ready);
+    }
+    cli->fs.sessions[source].size = size;
+    close_file(cli, source);
+    destroy_client(cli);
+}
+
+int main(void) {
+    round_trip(0);
+    round_trip(100);
+    round_trip(CRYPT_RECORD_MAX - 14);
+    round_trip(CRYPT_RECORD_MAX - 13);
+    round_trip(3 * CRYPT_RECORD_MAX + 17);
+    failures_and_cancellation();
+    invalid_source();
+    return 0;
+}
+
+int request_begin(struct Client* cli, ContextID id) {
+    (void)cli;
+    (void)id;
+    assert(!"Preparation must not begin a network request");
+    return CLIENT_ERR;
+}
+
+int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
+    (void)cli;
+    (void)id;
+    (void)buffer;
+    return CLIENT_ERR;
+}
+
+int request_end(struct Client* cli, ContextID id) {
+    (void)cli;
+    (void)id;
+    return CLIENT_ERR;
+}
+
+void request_abort(struct Client* cli, ContextID id) {
+    (void)cli;
+    (void)id;
+}

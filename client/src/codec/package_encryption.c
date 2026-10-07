@@ -25,16 +25,7 @@ size_t package_ciphertext_size(const Package* package) {
     if (package->size > SIZE_MAX - framing) {
         return 0;
     }
-    size_t plaintext = framing + package->size;
-    size_t chunks = plaintext / CRYPT_RECORD_MAX + (plaintext % CRYPT_RECORD_MAX != 0);
-    if (chunks > (SIZE_MAX - ENCRYPTED_BLOB_HEADER_SIZE) / ENCRYPTED_CHUNK_OVERHEAD) {
-        return 0;
-    }
-    size_t overhead = ENCRYPTED_BLOB_HEADER_SIZE + chunks * ENCRYPTED_CHUNK_OVERHEAD;
-    if (plaintext > SIZE_MAX - overhead) {
-        return 0;
-    }
-    size_t total = plaintext + overhead;
+    size_t total = encrypted_blob_size(framing + package->size);
     return total <= SZ_PACKAGE_CIPHERTEXT_MAX ? total : 0;
 }
 

@@ -123,7 +123,7 @@ AGREED: FEEDS AND PACKAGES
     Parse successive slices into staging storage and copy borrowed bytes before returning.
     Keep staging separate from live contents until parsing and authentication complete.
     marshal_package fills caller-owned output chunks without allocation.
-    Existing preparation retains complete ciphertext in memory; this is being reconsidered.
+    The older in-memory preparation helper remains available while file-backed operations are introduced.
     Use a host-backed file cache with temporary staging and bounded reads/writes.
     Retain plaintext under the complete ciphertext hash; ciphertext is temporary for upload/decryption.
     Commit decrypted plaintext only after authentication and whole-ciphertext hash verification.
@@ -140,7 +140,9 @@ AGREED: FEEDS AND PACKAGES
     Docs/client/storage.md outlines storage polling, chunk preparation, and later plaintext cache retrieval.
     Client FileSystem session tracking, host submission, completion routing, and polling are implemented.
     Host callbacks run on the client thread; workers synchronize their completion handoff.
-    Package storage operations and native/browser host adapters remain unfinished.
+    package_prepare reads an already-marshaled plaintext file and returns a sealed ciphertext file/hash.
+    It borrows the source session until completion and uses one pooled buffer for reads/encryption/writes.
+    File-backed upload/retrieval and native/browser host adapters remain unfinished.
     Whole-ciphertext upload wrappers are stowed pending that design; they are not implemented here.
     Limit encrypted packages to 64 MiB; the current in-memory ciphertext cache has a 128 MiB budget.
     The host supplies the plaintext file budget in bytes to init_client; staging files are outside it.

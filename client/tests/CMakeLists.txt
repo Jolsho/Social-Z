@@ -36,6 +36,9 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../src/codec/account.c ../src/utils/crypto.c ${store_sources})
 sz_add_test(client filesystem filesystem.c ${client_sources})
 target_link_libraries(sz_filesystem_test PRIVATE blake3 sodium)
+sz_add_test(client package_prepare package_prepare.c ${client_sources}
+    ../src/operations/package_prepare.c)
+target_link_libraries(sz_package_prepare_test PRIVATE blake3 sodium)
 list(APPEND client_sources storage_host.c)
 
 sz_add_test(client network_poll network_poll.c ${client_sources})

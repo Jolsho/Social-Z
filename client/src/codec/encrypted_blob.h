@@ -17,6 +17,9 @@ typedef struct BlobCrypt {
     uint64_t chunk_number;
 } BlobCrypt;
 
+// Envelope plus bounded chunk framing for nonempty plaintext; zero means overflow/invalid size.
+size_t encrypted_blob_size(size_t plaintext_size);
+
 /* Envelope: version:u16=1, suite:u16=1 (secretstream), then stream header:24.
  * Chunks: ciphertext length:u32, then ciphertext, including its authentication tag.
  * All integers are big-endian. A blob must contain at least one chunk, ending in FINAL.
