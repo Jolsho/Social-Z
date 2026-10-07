@@ -64,8 +64,10 @@ int blob_handle_response(
     struct Client* cli,
     ContextID id,
     uint8_t* bytes,
-    uint64_t size
+    uint64_t size, uint64_t* consumed
 ) {
+    *consumed = size;
+
     BlobTransfer* transfer = cli->net.states[id].context;
     int result = parse_blob(cli, id, transfer, bytes, size, NULL);
     if (result != CLIENT_OK) {

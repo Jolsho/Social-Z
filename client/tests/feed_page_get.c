@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/feed_page.h"
 #include "codec/feed_page.h"
@@ -110,7 +111,7 @@ static int reply(struct Client* cli, ContextID id, const Buffer* wire,
         prefix += sizeof(total);
     }
     memcpy(packet + prefix, wire->b + offset, length);
-    int result = client_parse_response(cli, id, packet, prefix + length);
+    int result = test_parse_response(cli, id, packet, prefix + length);
     memset(packet, 0xff, prefix + length);
     free(packet);
     return result;
@@ -150,7 +151,7 @@ static void successful_load(size_t fragment) {
 
     // Loading the cached page replaces its contents without appending a duplicate page.
     assert(feed_page_get(cli, &owner, &label, &key, 7, &cli->feed, &id) == CLIENT_OK);
-    assert(client_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
+    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
     assert(cli->feed.size == 1 && feed_find_page(&cli->feed, 7)->posts[0] == 0xaa);
     return_request(cli, id);
     destroy_client(cli);

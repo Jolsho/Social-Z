@@ -6,6 +6,7 @@
 
 #undef malloc
 #undef calloc
+#include "response_test.h"
 #include "client.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
@@ -95,9 +96,9 @@ static void test_public_client_blob_flow(void)
     ContextID id = networker_new_context(&cli->net);
     assert(id == 1);
     cli->net.states[id].handler_id = HANDLER_ID_USER_DATA;
-    assert(client_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     cli->net.states[id].handler_id = HANDLER_ID_CAP;
-    assert(client_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     cli->net.states[id].handler_id = HANDLER_ID_BLOB;
     cli->net.states[id].context = calloc(1, sizeof(BlobTransfer));
     assert(cli->net.states[id].context);
@@ -111,11 +112,11 @@ static void test_public_client_blob_flow(void)
     memcpy(first, hash.b, HASH_SIZE);
     memcpy(first + HASH_SIZE, &total, sizeof(total));
     memcpy(first + HASH_SIZE + sizeof(total), payload, 3);
-    assert(client_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
+    assert(test_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
     uint8_t last[HASH_SIZE + 4];
     memcpy(last, hash.b, HASH_SIZE);
     memcpy(last + HASH_SIZE, payload + 3, 4);
-    assert(client_parse_response(cli, id, last, sizeof(last)) == CLIENT_PARSE_DONE);
+    assert(test_parse_response(cli, id, last, sizeof(last)) == CLIENT_PARSE_DONE);
     uint8_t result[sizeof(payload)];
     uint64_t size = sizeof(result);
     assert(store_copy_from_item(&cli->blob_store, &hash, 0, result, &size) == STORE_DONE);
@@ -130,7 +131,7 @@ static void test_public_client_blob_flow(void)
     assert(cli->net.states[id].context);
     hash.b[0] ^= 1;
     memcpy(first, hash.b, HASH_SIZE);
-    assert(client_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
+    assert(test_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
     size_t capacity = 256;
     cli->net.recv_buffers[id].b = buffer_pool_pop(&cli->pool, &capacity);
     cli->net.recv_buffers[id].cap = capacity;

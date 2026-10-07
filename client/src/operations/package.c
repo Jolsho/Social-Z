@@ -87,7 +87,12 @@ static int package_plaintext(
         ? CLIENT_ERR : CLIENT_OK;
 }
 
-int package_handle_response(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size) {
+int package_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+) {
+    *consumed = size;
+
     PackageLoad* load = cli->net.states[id].context;
     int result = encrypted_blob_read(cli, id, &load->blob, bytes, size, package_plaintext);
     if (result == CLIENT_OK) {

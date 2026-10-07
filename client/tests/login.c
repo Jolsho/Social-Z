@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/login.h"
 #include "networking/context.h"
@@ -57,7 +58,7 @@ static int deliver_blob(Host* host, const uint8_t* bytes, size_t chunk_size) {
         size_t n = LOGIN_BLOB_SIZE - offset;
         if (n > chunk_size) n = chunk_size;
         memcpy(chunk + prefix, bytes + offset, n);
-        r = client_parse_response(host->cli, host->id, chunk, prefix + n);
+        r = test_parse_response(host->cli, host->id, chunk, prefix + n);
         memset(chunk, 0, sizeof(chunk));
         offset += n;
         if (offset < LOGIN_BLOB_SIZE) assert(!client_is_logged_in(host->cli));
@@ -102,7 +103,7 @@ int request_end(struct Client* cli, ContextID id) {
     if (host->synchronous) {
         uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE];
         reply_metadata(reply, blob, &identity.pub);
-        host->response = client_parse_response(cli, id, reply, sizeof(reply));
+        host->response = test_parse_response(cli, id, reply, sizeof(reply));
         memset(reply, 0, sizeof(reply));
         if (host->response == CLIENT_OK) {
             host->response = deliver_blob(host, blob, 11);
@@ -134,7 +135,7 @@ static void begin(Host* host, const uint8_t* pwd, size_t size) {
 static void resolve(Host* host, const uint8_t* bytes, const Key* account) {
     uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE];
     reply_metadata(reply, bytes, account);
-    assert(client_parse_response(host->cli, host->id, reply, sizeof(reply)) == CLIENT_OK);
+    assert(test_parse_response(host->cli, host->id, reply, sizeof(reply)) == CLIENT_OK);
     memset(reply, 0, sizeof(reply));
     assert(host->size == 11 && host->request[3] == 1);
     assert(memcmp(host->request + 6, "alice", 5) == 0);
@@ -221,29 +222,29 @@ static void failures_and_cleanup(void) {
     assert_locked(host.cli);
     host.fail = false;
     begin(&host, password, sizeof(password) - 1);
-    assert(client_parse_response(host.cli, host.id, NULL, 0) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, NULL, 0) == CLIENT_ERR);
     assert_locked(host.cli);
     begin(&host, password, sizeof(password) - 1);
     uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE + 1];
     reply_metadata(reply, blob, &identity.pub);
     reply[71]++;
-    assert(client_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
     assert_locked(host.cli);
     begin(&host, password, sizeof(password) - 1);
     reply_metadata(reply, blob, &identity.pub);
-    assert(client_parse_response(host.cli, host.id, reply, sizeof(reply)) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, reply, sizeof(reply)) == CLIENT_ERR);
     assert_locked(host.cli);
 
     begin(&host, password, sizeof(password) - 1);
     reply_metadata(reply, blob, &identity.pub);
-    assert(client_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_OK);
+    assert(test_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_OK);
     // A repeated metadata reply cannot be mistaken for header payload.
-    assert(client_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
     assert_locked(host.cli);
     begin(&host, password, sizeof(password) - 1);
     ContextID unrelated = networker_new_context(&host.cli->net);
     reply_metadata(reply, blob, &identity.pub);
-    assert(client_parse_response(host.cli, unrelated, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, unrelated, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
     assert(host.cli->login_id == host.id);
     networker_free_context(&host.cli->net, unrelated);
     resolve(&host, blob, &identity.pub);
@@ -253,7 +254,7 @@ static void failures_and_cleanup(void) {
     memcpy(first, hash.b, HASH_SIZE);
     memcpy(first + HASH_SIZE, &size, sizeof(size));
     first[sizeof(first) - 1] = blob[0];
-    assert(client_parse_response(host.cli, host.id, first, sizeof(first)) == CLIENT_OK);
+    assert(test_parse_response(host.cli, host.id, first, sizeof(first)) == CLIENT_OK);
     assert(client_cancel_login(host.cli) == CLIENT_OK);
     assert_locked(host.cli);
 
@@ -264,14 +265,14 @@ static void failures_and_cleanup(void) {
     size = LOGIN_BLOB_SIZE + 1;
     memcpy(corrupted + HASH_SIZE, &size, sizeof(size));
     memcpy(corrupted + HASH_SIZE + sizeof(size), blob, LOGIN_BLOB_SIZE);
-    assert(client_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
     assert_locked(host.cli);
     begin(&host, password, sizeof(password) - 1);
     resolve(&host, blob, &identity.pub);
     size = LOGIN_BLOB_SIZE;
     memcpy(corrupted + HASH_SIZE, &size, sizeof(size));
     corrupted[sizeof(corrupted) - 1] ^= 1;
-    assert(client_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
     assert_locked(host.cli);
     assert(!store_get_item(&host.cli->blob_store, &hash));
     begin(&host, password, sizeof(password) - 1);
@@ -279,13 +280,13 @@ static void failures_and_cleanup(void) {
     uint8_t oversized_chunk[sizeof(corrupted) + 1] = {0};
     memcpy(oversized_chunk, hash.b, HASH_SIZE);
     memcpy(oversized_chunk + HASH_SIZE, &size, sizeof(size));
-    assert(client_parse_response(host.cli, host.id, oversized_chunk, sizeof(oversized_chunk)) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, oversized_chunk, sizeof(oversized_chunk)) == CLIENT_ERR);
     assert_locked(host.cli);
     assert(!store_get_item(&host.cli->blob_store, &hash));
     begin(&host, password, sizeof(password) - 1);
     resolve(&host, blob, &identity.pub);
     first[0] ^= 1;
-    assert(client_parse_response(host.cli, host.id, first, sizeof(first)) == CLIENT_ERR);
+    assert(test_parse_response(host.cli, host.id, first, sizeof(first)) == CLIENT_ERR);
     assert_locked(host.cli);
 
     begin(&host, password, sizeof(password) - 1);
@@ -342,7 +343,7 @@ static void retained_requests(void) {
     assert(context_release_send_buffer(&host.cli->net, first) == CLIENT_CONN_BUSY);
     uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE];
     reply_metadata(reply, blob, &identity.pub);
-    assert(client_parse_response(host.cli, first, reply, sizeof(reply)) == CLIENT_OK);
+    assert(test_parse_response(host.cli, first, reply, sizeof(reply)) == CLIENT_OK);
     memset(reply, 0, sizeof(reply));
     LoginOperation* login = host.cli->net.states[host.id].context;
     assert(host.calls == 1 && login->metadata_ready);

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "sz_client/limits.h"
 #include "operations/package.h"
@@ -108,7 +109,7 @@ static int deliver(struct Client* cli, ContextID id, const Buffer* wire,
             length = fragment;
         }
         memcpy(packet + prefix, wire->b + offset, length);
-        result = client_parse_response(cli, id, packet, prefix + length);
+        result = test_parse_response(cli, id, packet, prefix + length);
         memset(packet, 0xff, prefix + length);
         offset += length;
     }
@@ -143,7 +144,7 @@ static void successful_load(size_t size, size_t encrypted_chunk, size_t fragment
     assert(package_get(cli, &owner, &label, &key, &destination, size + 22, &id) == CLIENT_OK);
     client_return_buffer(cli, pending);
     pending = NULL;
-    assert(client_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
+    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
     assert(destination.size == size && cli->net.states[id].state == CON_DEAD);
     package_destroy(&destination);
     destroy_client(cli);
@@ -198,7 +199,7 @@ static void reject_oversized_transfer(void) {
     uint64_t size = SZ_PACKAGE_CIPHERTEXT_MAX + 1;
     memcpy(packet + HASH_SIZE, &size, sizeof(size));
     uint64_t memory_before = cli->blob_store.mem;
-    assert(client_parse_response(cli, id, packet, sizeof(packet)) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, packet, sizeof(packet)) == CLIENT_ERR);
     assert(cli->blob_store.mem == memory_before && !destination.bytes);
     client_return_buffer(cli, pending);
     pending = NULL;

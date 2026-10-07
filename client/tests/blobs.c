@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "networker_setup.h"
 #include "codec/blob.h"
@@ -11,7 +12,8 @@
 #include <assert.h>
 #include <stdlib.h>
 
-static int parse_transfer(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size) {
+static int parse_transfer(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed) {
+    *consumed = size;
     return parse_blob(cli, id, cli->net.states[id].context, bytes, size, NULL);
 }
 
@@ -68,7 +70,7 @@ static int chunk(struct Client* cli, ContextID id, HashT hash, uint64_t total,
         header += sizeof(total);
     }
     memcpy(packet + header, bytes, size);
-    int result = networker_parse_response(&cli->net, id, packet, header + size);
+    int result = test_networker_parse_response(&cli->net, id, packet, header + size);
     memset(packet, 0xff, sizeof(packet)); /* Responses are borrowed and immediately reused. */
     return result;
 }

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/blob.h"
 #include "networking/context.h"
@@ -44,7 +45,7 @@ int request_end(struct Client* cli, ContextID id) {
 
     if (reply_at_end) {
         // A terminal response may free operation state before end returns.
-        assert(client_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
+        assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     }
     return CLIENT_OK;
 }
@@ -107,7 +108,7 @@ static void test_cancel(bool release) {
     assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);
     assert(client_cancel_request(cli, id) == CLIENT_OK);
     assert(aborts == 1 && !cli->net.states[id].context);
-    assert(client_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     assert(client_cancel_request(cli, id) == CLIENT_ERR);
     if (pending) {
         assert(cli->net.states[id].release_pending);

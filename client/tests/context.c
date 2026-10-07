@@ -5,6 +5,7 @@
  */
 
 #undef calloc
+#include "response_test.h"
 #include "client.h"
 #include "networker_setup.h"
 #include "networking/context.h"
@@ -28,7 +29,7 @@ static void test_invalid_contexts(void)
         /* No Client memory is needed when the ID is rejected first. */
         assert(context_release_recv_buffer(NULL, id) == CLIENT_INVALID_ID);
         assert(context_release_send_buffer(NULL, id) == CLIENT_INVALID_ID);
-        assert(networker_parse_response(NULL, id, NULL, 0) == CLIENT_INVALID_ID);
+        assert(test_networker_parse_response(NULL, id, NULL, 0) == CLIENT_INVALID_ID);
     }
     assert(valid_id(1));
     assert(valid_id(MAX_CONNS - 1));
@@ -104,13 +105,13 @@ static void test_setup_failures_and_dispatch(void)
     }
     fail_calloc_at = 0;
     assert(init_test_networker(&cli) == CLIENT_OK);
-    assert(networker_parse_response(NULL, 1, NULL, 0) == CLIENT_ERR);
+    assert(test_networker_parse_response(NULL, 1, NULL, 0) == CLIENT_ERR);
     assert(networker_new_context(&cli.net) == 1);
-    assert(networker_parse_response(&cli.net, 1, NULL, 0) == CLIENT_ERR);
+    assert(test_networker_parse_response(&cli.net, 1, NULL, 0) == CLIENT_ERR);
     const HandlerEntry empty[] = {{0}};
     cli.net.handlers = empty;
     cli.net.handlers_count = 1;
-    assert(networker_parse_response(&cli.net, 1, NULL, 0) == CLIENT_ERR);
+    assert(test_networker_parse_response(&cli.net, 1, NULL, 0) == CLIENT_ERR);
     destroy_networker(&cli.net);
 }
 
@@ -143,7 +144,8 @@ static void cleanup_operation(struct Client* cli, ContextID id) {
     operation->cleanups++;
 }
 
-static int parse_operation(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size) {
+static int parse_operation(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed) {
+    *consumed = size;
     (void)bytes;
     TestOperation* operation = cli->net.states[id].context;
     assert(operation);
@@ -168,7 +170,7 @@ static void test_operation_cleanup(void) {
     ContextID id = networker_new_context(&cli.net);
     cli.net.states[id].handler_id = 1;
     cli.net.states[id].context = &operation;
-    assert(networker_parse_response(&cli.net, id, NULL, 0) == CLIENT_OK);
+    assert(test_networker_parse_response(&cli.net, id, NULL, 0) == CLIENT_OK);
     networker_free_context(&cli.net, id);
     networker_free_context(&cli.net, id);
     assert(operation.replies == 1 && operation.cleanups == 1);
@@ -184,7 +186,7 @@ static void test_operation_cleanup(void) {
     assert(buffer->b);
     buffer->cap = capacity;
     cli.net.states[id].send_owned = true;
-    assert(networker_parse_response(&cli.net, id, NULL, 1) == CLIENT_PARSE_DONE);
+    assert(test_networker_parse_response(&cli.net, id, NULL, 1) == CLIENT_PARSE_DONE);
     assert(operation.replies == 2 && operation.cleanups == 2);
     assert(!cli.net.states[id].context && cli.net.states[id].release_pending);
     assert(cli.pool.buckets[0].available == 0);
@@ -201,6 +203,108 @@ static void test_operation_cleanup(void) {
     buffer_pool_destroy(&cli.pool);
 }
 
+static size_t pauses, resumes, response_aborts;
+static ContextID paused_context;
+
+void response_pause(struct Client* cli, ContextID id) {
+    assert(cli->net.states[id].response_paused);
+    paused_context = id;
+    pauses++;
+}
+
+void response_resume(struct Client* cli, ContextID id) {
+    assert(!cli->net.states[id].response_paused);
+    assert(paused_context == id);
+    paused_context = 0;
+    resumes++;
+    // The host schedules delivery after this hook returns.
+}
+
+typedef struct ResponseProgress {
+    size_t accepted;
+    size_t capacity;
+} ResponseProgress;
+
+static int parse_partial(
+    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
+) {
+    ResponseProgress* progress = cli->net.states[id].context;
+    *consumed = size < progress->capacity ? size : progress->capacity;
+    for (uint64_t i = 0; i < *consumed; i++) {
+        assert(bytes[i] == progress->accepted + i);
+    }
+    progress->accepted += *consumed;
+    progress->capacity -= *consumed;
+
+    if (!progress->capacity) {
+        networker_pause_response(&cli->net, id);
+    }
+    return CLIENT_OK;
+}
+
+static void test_response_flow(void) {
+    struct Client cli = {0};
+    assert(init_test_networker(&cli) == CLIENT_OK);
+    const HandlerEntry handlers[] = {{.parse_response = parse_partial}};
+    cli.net.handlers = handlers;
+    cli.net.handlers_count = 1;
+    ResponseProgress first = {.capacity = 2}, second = {.capacity = 8};
+    ContextID a = networker_new_context(&cli.net);
+    ContextID b = networker_new_context(&cli.net);
+    cli.net.states[a].context = &first;
+    cli.net.states[b].context = &second;
+    cli.net.states[a].request_started = true;
+    uint8_t bytes[] = {0, 1, 2, 3, 4};
+    uint64_t consumed = 99;
+
+    assert(networker_parse_response(&cli.net, a, bytes, 5, &consumed) == CLIENT_OK);
+    assert(consumed == 2 && first.accepted == 2 && pauses == 1);
+    assert(paused_context == a);
+    networker_pause_response(&cli.net, a);
+    assert(pauses == 1); // Duplicate pause does not notify the host twice.
+
+    // The same remainder must stay with the host while paused; another context can progress.
+    assert(networker_parse_response(&cli.net, a, bytes + 2, 3, &consumed) == CLIENT_OK);
+    assert(consumed == 0 && first.accepted == 2);
+    assert(networker_parse_response(&cli.net, b, bytes, 5, &consumed) == CLIENT_OK);
+    assert(consumed == 5 && second.accepted == 5 && !cli.net.states[b].response_paused);
+
+    first.capacity = 3;
+    networker_resume_response(&cli.net, a);
+    networker_resume_response(&cli.net, a);
+    assert(resumes == 1 && first.accepted == 2);
+    assert(networker_parse_response(&cli.net, a, bytes + 2, 3, &consumed) == CLIENT_OK);
+    assert(consumed == 3 && first.accepted == 5 && pauses == 2);
+    // Full consumption may also pause: the next slice must wait for capacity.
+    assert(cli.net.states[a].response_paused);
+
+    assert(networker_cancel_request(&cli.net, a) == CLIENT_OK);
+    assert(response_aborts == 1 && !paused_context);
+    networker_resume_response(&cli.net, a);
+    assert(resumes == 1); // A late completion cannot resume a canceled context.
+    assert(networker_parse_response(&cli.net, a, bytes, 5, &consumed) == CLIENT_ERR);
+    assert(consumed == 0);
+
+    ContextID reused = networker_new_context(&cli.net);
+    assert(reused == a && !cli.net.states[reused].response_paused);
+    assert(networker_parse_response(&cli.net, b, bytes, 5, NULL) == CLIENT_ERR);
+    consumed = 99;
+    assert(networker_parse_response(NULL, b, bytes, 5, &consumed) == CLIENT_ERR);
+    assert(consumed == 0);
+
+    // Transport failure while paused stops delivery without asking the host to resume.
+    second.capacity = 1;
+    uint8_t next = 5;
+    assert(networker_parse_response(&cli.net, b, &next, 1, &consumed) == CLIENT_OK);
+    assert(consumed == 1 && cli.net.states[b].response_paused);
+    paused_context = 0; // The host stopped delivery and discarded input before reporting failure.
+    assert(networker_request_failed(&cli.net, b) == CLIENT_ERR);
+    networker_resume_response(&cli.net, b);
+    assert(resumes == 1 && response_aborts == 1);
+    assert(cli.net.states[b].state == CON_DEAD);
+    destroy_networker(&cli.net);
+}
+
 int main(void)
 {
     test_invalid_contexts();
@@ -209,6 +313,7 @@ int main(void)
     test_setup_failures_and_dispatch();
     test_shutdown_returns_buffers();
     test_operation_cleanup();
+    test_response_flow();
     puts("Context tests passed.");
     return 0;
 }
@@ -235,5 +340,8 @@ int request_end(struct Client* cli, ContextID id) {
 
 void request_abort(struct Client* cli, ContextID id) {
     (void)cli;
-    (void)id;
+    if (paused_context == id) {
+        paused_context = 0; // The host discards any retained response bytes on abort.
+    }
+    response_aborts++;
 }

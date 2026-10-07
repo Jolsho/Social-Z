@@ -8,8 +8,11 @@
 #include "sz_client/client.h"
 #include "utils/buffers.h"
 
+// Report accepted bytes through consumed (0..size). Partial progress must pause delivery.
+// Completion/error ends delivery; the host ignores any unconsumed remainder then.
 typedef int (*ResponseParser)(
-    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 );
 
 // Advance one outgoing step, independently of response parsing.
@@ -36,6 +39,7 @@ typedef struct __attribute__((packed)) {
     bool        send_owned, release_pending;
     bool        send_loading; // Filesystem owns the send buffer during a source read.
     bool        sending;
+    bool        response_paused; // Host retains any unconsumed response bytes.
     bool        request_started; // The host accepted begin; cancellation must abort its transport.
 
     // Shared state for response parsing and sending; cleanup releases its owned resources.
@@ -83,8 +87,13 @@ ContextID networker_new_context(Networker* net);
 void networker_free_context(Networker* net, ContextID id);
 
 int networker_parse_response(
-    Networker* net, ContextID id, uint8_t* bytes, uint64_t size
+    Networker* net, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 );
+// Set pause state before notifying the host; repeated calls are harmless.
+void networker_pause_response(Networker* net, ContextID id);
+void networker_resume_response(Networker* net, ContextID id);
+
 void networker_return_buffer(Networker* net, Buffer* buffer);
 int networker_cancel_request(Networker* net, ContextID id);
 int networker_request_failed(Networker* net, ContextID id);

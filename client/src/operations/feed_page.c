@@ -90,7 +90,12 @@ int feed_page_get(
     return blob_send_get(cli, context, owner, label);
 }
 
-int feed_page_handle_response(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size) {
+int feed_page_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+) {
+    *consumed = size;
+
     FeedPageLoad* load = cli->net.states[id].context;
     int result = encrypted_blob_read(cli, id, &load->blob, bytes, size, feed_page_plaintext);
     if (result == CLIENT_OK) {

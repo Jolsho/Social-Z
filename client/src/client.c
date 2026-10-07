@@ -60,9 +60,10 @@ void client_storage_finished(struct Client* cli, StorageID id, StorageResult res
 }
 
 int client_parse_response(
-    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 ) {
-    return networker_parse_response(cli ? &cli->net : NULL, id, bytes, size);
+    return networker_parse_response(cli ? &cli->net : NULL, id, bytes, size, consumed);
 }
 
 void client_return_buffer(struct Client* cli, Buffer* buffer) {

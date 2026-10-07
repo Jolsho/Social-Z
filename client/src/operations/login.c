@@ -129,8 +129,11 @@ int login_handle_response(
     struct Client* cli,
     ContextID id,
     uint8_t* b,
-    uint64_t len
+    uint64_t len,
+    uint64_t* consumed
 ) {
+    *consumed = len;
+
     if (!valid_id(id)) {
         return CLIENT_INVALID_ID;
     }

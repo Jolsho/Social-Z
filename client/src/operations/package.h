@@ -25,5 +25,8 @@ int package_get(
     ContextID* id
 );
 
-int package_handle_response(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size);
+int package_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+);
 void package_cleanup(struct Client* cli, ContextID id);

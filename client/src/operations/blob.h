@@ -14,5 +14,8 @@ int blob_get(struct Client* cli, const Key* owner, const HashT* label, ContextID
 // Send GET after the caller installs its operation and parser on an allocated context.
 // Failure closes that context through its registered cleanup handler.
 int blob_send_get(struct Client* cli, ContextID id, const Key* owner, const HashT* label);
-int blob_handle_response(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size);
+int blob_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+);
 void blob_cleanup(struct Client* cli, ContextID id);

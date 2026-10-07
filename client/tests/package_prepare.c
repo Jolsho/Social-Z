@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/package_prepare.h"
 #include "operations/blob_put.h"
@@ -420,7 +421,7 @@ static StorageID prepared_file(struct Client* cli, StorageID source, Completion*
 static int upload_reply(struct Client* cli, ContextID id) {
     uint8_t bytes[BLOB_PUT_RESPONSE_SIZE];
     assert(marshal_blob_put_response(bytes, BLOB_PUT_STORED) == sizeof(bytes));
-    return client_parse_response(cli, id, bytes, sizeof(bytes));
+    return test_parse_response(cli, id, bytes, sizeof(bytes));
 }
 
 static void return_send_buffer(struct Client* cli) {

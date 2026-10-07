@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/blob_put.h"
 #include "networking/context.h"
@@ -75,7 +76,7 @@ static int reply(struct Client* cli, ContextID id) {
     if (fail_stage == 6) {
         bytes[3] = REQUEST_BLOB_GET;
     }
-    return client_parse_response(cli, id, bytes, sizeof(bytes));
+    return test_parse_response(cli, id, bytes, sizeof(bytes));
 }
 
 int request_end(struct Client* cli, ContextID id) {

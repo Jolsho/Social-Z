@@ -23,5 +23,8 @@ int feed_page_get(
     ContextID* id
 );
 
-int feed_page_handle_response(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size);
+int feed_page_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+);
 void feed_page_cleanup(struct Client* cli, ContextID id);

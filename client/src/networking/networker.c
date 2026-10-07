@@ -105,8 +105,14 @@ void networker_free_context(Networker* net, ContextID id) {
 }
 
 int networker_parse_response(
-    Networker* net, ContextID id, uint8_t* bytes, uint64_t size
+    Networker* net, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 ) {
+    if (!consumed) {
+        return CLIENT_ERR;
+    }
+    *consumed = 0;
+
     if (!valid_id(id)) {
         return CLIENT_INVALID_ID;
     }
@@ -120,7 +126,39 @@ int networker_parse_response(
         return CLIENT_ERR;
     }
 
-    return net->handlers[state->handler_id].parse_response(net->client, id, bytes, size);
+    if (state->response_paused) {
+        return CLIENT_OK;
+    }
+
+    return net->handlers[state->handler_id].parse_response(
+        net->client, id, bytes, size, consumed
+    );
+}
+
+void networker_pause_response(Networker* net, ContextID id) {
+    if (!net || !valid_id(id)) {
+        return;
+    }
+    ConState* state = &net->states[id];
+    if (state->state == CON_DEAD || state->response_paused) {
+        return;
+    }
+
+    state->response_paused = true;
+    response_pause(net->client, id);
+}
+
+void networker_resume_response(Networker* net, ContextID id) {
+    if (!net || !valid_id(id)) {
+        return;
+    }
+    ConState* state = &net->states[id];
+    if (state->state == CON_DEAD || !state->response_paused) {
+        return;
+    }
+
+    state->response_paused = false;
+    response_resume(net->client, id);
 }
 
 void networker_return_buffer(Networker* net, struct Buffer* buff) {

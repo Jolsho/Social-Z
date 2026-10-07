@@ -18,11 +18,11 @@ target_link_libraries(sz_feed_storage_test PRIVATE sodium)
 target_compile_definitions(sz_feed_storage_test PRIVATE realloc=feed_test_realloc)
 sz_add_test(client account account.c ../src/codec/account.c ../../common/src/requests/requests.c ../src/utils/crypto.c)
 target_link_libraries(sz_account_test PRIVATE sodium)
-sz_add_test(client blobs blobs.c ../src/codec/blob.c ../src/networking/networker.c
+sz_add_test(client blobs blobs.c response_host.c ../src/codec/blob.c ../src/networking/networker.c
     ../src/networking/poll.c
     ../src/networking/context.c ../../common/src/hash/hash.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
-set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
+set(client_sources response_host.c ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/content/feed.c ../src/content/feed_page.c
     ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
     ../src/networking/dispatch.c

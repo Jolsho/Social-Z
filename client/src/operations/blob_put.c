@@ -199,8 +199,11 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
 }
 
 int blob_put_handle_response(
-    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 ) {
+    *consumed = size;
+
     BlobPutStatus status;
     int result = CLIENT_ERR;
     if (size == BLOB_PUT_RESPONSE_SIZE && cli->net.states[id].state == CON_RECEIVING &&

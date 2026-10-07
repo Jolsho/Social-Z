@@ -56,6 +56,17 @@ Incoming bytes may disappear after parsing returns, so retained data is copied.
 Login cancellation wipes its password immediately.
 Context reuse waits until any host-held request buffer is returned.
 
+client_parse_response() reports accepted bytes through its consumed output parameter.
+On CLIENT_OK, the host retains any remainder and offers it again after response_resume().
+Handlers pause through networker_pause_response() before returning partial consumption.
+They may also pause after consuming a complete slice if their buffers are occupied.
+Paused contexts accept zero bytes until networker_resume_response() enables delivery.
+Both helpers notify the host through response_pause() and response_resume().
+Resume schedules later delivery; neither host hook may recursively enter response parsing.
+Other contexts continue independently, although shared transports must handle their own buffering.
+Abort, failure, and completion discard retained input and stop delivery for that context.
+Existing operation handlers still consume whole slices; file-backed retrieval will use flow control.
+
 The design leaves room for native and WebAssembly integration.
 
 The public networking entry points in client.c delegate to networker.c.

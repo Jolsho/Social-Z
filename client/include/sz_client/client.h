@@ -82,10 +82,22 @@ int client_cancel_request(struct Client* cli, ContextID id);
 int client_request_failed(struct Client* cli, ContextID id);
 
 
-/// Can pass any response from a node into this and it will return CLIENT OUTPUT CODES.
-/// This borrows a view of memory so client does not assume ownership.
-// On completion or error, stop delivering events for this context.
-int client_parse_response(struct Client*, ContextID id, uint8_t* b, uint64_t l);
+// These host hooks control response delivery for one context, even on a shared connection.
+// Pause stops further delivery immediately. Retain the current slice's unconsumed remainder.
+// Resume schedules delivery again; neither hook may synchronously reenter the parser.
+// Native hosts can stop reading; streaming Fetch hosts can stop pulling response chunks.
+extern void response_pause(struct Client* cli, ContextID id);
+extern void response_resume(struct Client* cli, ContextID id);
+
+// bytes are borrowed only for this call. consumed is required and reports accepted bytes.
+// On CLIENT_OK, retain bytes[consumed..size) and redeliver them after response_resume.
+// Partial consumption requires the handler to pause before returning; full consumption may pause too.
+// On completion or error, discard any remainder and stop delivery for this context.
+// Cancel/failure remain valid while paused; abort discards retained response bytes.
+int client_parse_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+);
 
 
 /* INPUT */

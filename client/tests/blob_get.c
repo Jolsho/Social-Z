@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "response_test.h"
 #include "client.h"
 #include "operations/blob.h"
 #include "networking/context.h"
@@ -60,12 +61,12 @@ int main(void) {
     uint64_t size = sizeof(payload);
     memcpy(chunk + HASH_SIZE, &size, sizeof(size));
     memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
-    assert(client_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
+    assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
     memset(chunk, 0, sizeof(chunk));
 
     memcpy(chunk, hash.b, HASH_SIZE);
     memcpy(chunk + HASH_SIZE, payload + 2, 2);
-    assert(client_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_PARSE_DONE);
+    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_PARSE_DONE);
     memset(chunk, 0, sizeof(chunk));
     StoreItem* item = store_get_item(&cli->blob_store, &hash);
     assert(item && item->received == size && memcmp(item->b, payload, size) == 0);
@@ -78,7 +79,7 @@ int main(void) {
     networker_free_context(&cli->net, other);
     client_return_buffer(cli, pending);
     pending = NULL;
-    assert(client_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
 
     // A bad continuation clears partial assembly without releasing the host's buffer.
     store_erase_item(&cli->blob_store, &hash);
@@ -86,9 +87,9 @@ int main(void) {
     memcpy(chunk, hash.b, HASH_SIZE);
     memcpy(chunk + HASH_SIZE, &size, sizeof(size));
     memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
-    assert(client_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
+    assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
     chunk[0] ^= 1;
-    assert(client_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
     assert(!ht_lookup(&cli->blob_store.table, &hash));
     assert(cli->net.states[id].release_pending);
     client_return_buffer(cli, pending);
@@ -98,7 +99,7 @@ int main(void) {
     assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);
     client_return_buffer(cli, pending);
     pending = NULL;
-    assert(client_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     assert(cli->net.states[id].state == CON_DEAD);
 
     destroy_client(cli);

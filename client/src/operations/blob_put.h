@@ -29,6 +29,7 @@ int blob_put_file(
 
 int blob_put_send_next(struct Client* cli, ContextID id);
 int blob_put_handle_response(
-    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
 );
 void blob_put_cleanup(struct Client* cli, ContextID id);
