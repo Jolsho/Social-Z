@@ -38,7 +38,7 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buffer) {
 }
 
 int main(void) {
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     Key owner = {{1}};
     HashT label = {{2}};

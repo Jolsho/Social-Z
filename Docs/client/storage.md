@@ -1,0 +1,118 @@
+# Client file cache
+
+The host contract is in [sz_client/storage.h](../../client/include/sz_client/storage.h).
+The client manager is in [filesystem/](../../client/src/filesystem/).
+Session tracking, completion polling, the cache index, and single-file LRU eviction are implemented.
+Package flows and native/browser adapters are not connected to storage yet.
+
+## Startup and ownership
+
+The host wipes the entire client file store before initializing each client session.
+This includes plaintext, temporary files, and deterministically labeled blobs.
+Finish asynchronous cleanup before calling init_client(file_cache_budget).
+The client index starts empty; no inventory or retained namespace is needed.
+
+The cache stores plaintext under the hash of its complete ciphertext.
+Ciphertext is temporary for preparation/upload or decryption.
+Native paths and browser handles belong to the host.
+Keys, cache membership, and eviction decisions belong to the client.
+The host must not independently evict files.
+
+## Index and LRU
+
+file_cache_contains() checks membership synchronously.
+Pending commits and deletions are unavailable.
+A known miss can start network retrieval without submitting a local open.
+filesystem_open(STORAGE_READ) also handles misses locally through a deferred NOT_FOUND callback.
+A hit is pinned before host submission and released after failed open or completed close.
+An unexpected host NOT_FOUND invalidates the entry and allows network fallback.
+Other I/O errors are reported to the operation.
+
+Successful writes track the temporary file length.
+Before commit, the manager reserves cache metadata and budget.
+Commit success publishes the entry; failure rolls back the reservation.
+Duplicate commits reuse immutable entries without charging twice and pin them during publication.
+
+filesystem_evict() selects one least recently used, unpinned entry.
+Reads and successful publication update recency.
+The file becomes unavailable before its delete is submitted.
+Only successful deletion releases its charged space.
+Failure leaves it unavailable and charged; filesystem_remove() can retry by hash.
+The host treats deletion of an already absent file as success.
+The hash cannot be committed again while deletion is pending or blocked.
+This prevents an old deletion from removing newly published contents.
+
+The host supplies the plaintext file budget in bytes to init_client(file_cache_budget).
+It chooses the allowance for its environment and reserves separate space for temporary staging.
+There is no fixed default in the client core.
+This limits files on the device; the in-memory index holds only their metadata.
+It counts retained files and pending commits, excluding index memory and temporary staging.
+A full budget reports STORAGE_FULL and leaves staging open.
+The owning operation can evict a file, wait for deletion, then retry commit.
+The manager does not automatically chain those operation steps.
+
+## Host calls and completion
+
+storage_open() opens cached plaintext or creates an unnamed temporary writer.
+storage_read() reads a bounded slice at an explicit offset.
+storage_write() appends an entire supplied chunk.
+storage_seal() finishes writing and makes the same temporary session readable.
+storage_commit() publishes verified plaintext under its ciphertext hash and closes the session.
+storage_close() releases a reader or discards temporary storage.
+storage_remove() deletes one cached file using a fresh session ID.
+
+The client assigns StorageID and reserves it until terminal completion is delivered.
+Only one host call may be outstanding per session.
+Different sessions may progress independently.
+Host acceptance returns CLIENT_OK and requires exactly one later completion.
+Immediate rejection retains nothing and produces no host callback.
+The manager converts rejection into a deferred error.
+Rejected close/commit submission leaves the existing session open for retry or cleanup.
+An accepted close/commit is terminal even when its completion reports failure.
+
+The host calls client_storage_ready() for open/seal completion.
+It calls client_storage_buffer_ready() to return read/write buffers.
+It calls client_storage_finished() for commit/close/remove completion.
+These mark readiness; client_poll() delivers one filesystem completion before polling networking.
+The operation callback inspects its FileSession and submits the next step.
+Its borrowed context survives until terminal completion.
+
+Host callbacks run on the client thread.
+Workers must synchronize completion delivery through a host-owned queue or equivalent handoff.
+No internal worker threads or cross-thread event queue are introduced here.
+
+## Buffer ownership and cancellation
+
+The host retains the original Buffer descriptor and allocation during accepted read/write calls.
+Return both unchanged in identity, including on failure.
+The client cannot inspect, resize, or reuse them while pending.
+Read size requests a count within capacity; completion replaces it with the actual count.
+Success fills that count unless EOF is reached; zero bytes means EOF.
+Writes append the complete supplied count and leave buffer size unchanged.
+Names are borrowed during submission; copy them if retained.
+
+Cancellation waits for outstanding I/O to return ownership, then closes the session.
+It suppresses intermediate operation callbacks while cleanup runs.
+A commit already submitted may still succeed.
+Drain all sessions and completions before destroying the client.
+
+## Next integration
+
+Package preparation will marshal and encrypt bounded chunks into a temporary file.
+Hash ciphertext as it is written; seal only after preparation finishes.
+The final hash is needed before sending the signed PUT header.
+Read upload slices from that file into the networking buffer.
+Wait for its return before reusing it, then discard temporary ciphertext after upload.
+
+Retrieval will decrypt incoming ciphertext into temporary plaintext.
+Verify authentication, final length, and whole-ciphertext hash before committing plaintext.
+A cache-first get_package() will choose local access or network retrieval using the index.
+Post metadata supplies the owner and package key for network misses.
+Expose a local reader and blob offsets/sizes instead of loading every package into memory.
+Feed pages and other small working state can stay in memory.
+
+Browser hosts can use the [Origin Private File System](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system).
+Its asynchronous API fits these callbacks.
+Closing a writable stream makes its changes readable, which motivates the seal boundary.
+See the [File System Standard](https://fs.spec.whatwg.org/#api-filesystemfilehandle-createwritable).
+Startup wiping and concrete storage adapters remain host implementation work.

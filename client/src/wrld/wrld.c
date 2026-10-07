@@ -8,11 +8,15 @@
 #include "client.h"
 #include "wrld/camera.h"
 
-void start_client(void) {
-    struct Client* cli = init_client();
-    if (!cli) return;
+void start_client(uint64_t file_cache_budget) {
+    struct Client* cli = init_client(file_cache_budget);
+    if (!cli) {
+        return;
+    }
     if (wrld_init(&cli->wrld) == CLIENT_OK) {
-        while (client_update_wrld(cli)) client_render_frame(cli);
+        while (client_update_wrld(cli)) {
+            client_render_frame(cli);
+        }
     }
     destroy_client(cli);
 }

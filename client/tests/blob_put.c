@@ -105,7 +105,7 @@ static struct Client* setup(void) {
     fail_stage = 0;
     immediate_return = immediate_reply = false;
     response = CLIENT_OK;
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     uint8_t seed[32] = {5};
     assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);

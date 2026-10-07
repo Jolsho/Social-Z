@@ -12,7 +12,8 @@ The Client structure brings the main pieces together.
 It holds user keys, a Feed of loaded pages, a blob store, and reusable buffers.
 It also holds network state and the visual world.
 
-init_client() initializes the pool, cache, and networking with an empty Feed.
+init_client(file_cache_budget) initializes the pool, cache, and networking with an empty Feed.
+The host supplies its file-storage allowance in bytes after wiping the client file store.
 destroy_client() releases those resources.
 Rendering startup initializes the world separately.
 Username/password login uses the existing request marshaler, begin/write/end host hooks, and response parser.

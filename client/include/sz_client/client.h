@@ -27,12 +27,14 @@ extern "C" {
 /// THE ROOT OF ALL EVIL
 struct Client;
 // Initializes core client state; rendering startup is separate.
-struct Client* init_client(void);
+// The host wipes its file store first and chooses a plaintext file budget in bytes.
+// This budget limits retained files, not RAM; temporary staging needs separate host space.
+struct Client* init_client(uint64_t file_cache_budget);
 void destroy_client(struct Client* cli);
 
-// Check one outgoing context; send one step if its buffer is available.
+// Deliver one ready storage completion and check one outgoing network context.
 // Advance even when waiting for the host. Never wait for network I/O.
-// True means outgoing contexts remain, including those waiting for buffers.
+// True means storage work or outgoing contexts remain, including pending host calls.
 // Call after host events, independently of rendering, on the same thread.
 bool client_poll(struct Client* cli);
 
@@ -105,7 +107,7 @@ void client_render_frame(struct Client*);
  *      JS IMPLEMENTATION
  *      -------------------
  *
- *      client = init_client();
+ *      client = init_client(file_cache_budget);
  *
  *      function continue() {
  *

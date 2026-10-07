@@ -65,7 +65,7 @@ static void test_request(int failure, bool early, bool synchronous) {
     reply_at_end = synchronous;
     pending = NULL;
 
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     Key owner = {{1}};
     HashT label = {{2}};
@@ -99,7 +99,7 @@ static void test_cancel(bool release) {
     phase = aborts = fail_phase = 0;
     return_early = reply_at_end = false;
     return_on_abort = release;
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     Key owner = {{1}};
     HashT label = {{2}};

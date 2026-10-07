@@ -52,9 +52,10 @@ void* client_test_calloc(size_t count, size_t size)
 
 static void test_setup_and_allocation_failures(void)
 {
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(1024);
     assert(cli);
     size_t allocations = allocation_count;
+    assert(cli->fs.cache.budget == 1024);
     assert(!cli->feed.pages && !cli->feed.size && !cli->feed.cap);
     assert(cli->feed.current_page_number == 0);
     assert(cli->blob_store.table.nodes && cli->net.recv_buffers && cli->net.send_buffers);
@@ -79,17 +80,17 @@ static void test_setup_and_allocation_failures(void)
     for (size_t failed = 1; failed <= allocations; failed++) {
         allocation_count = 0;
         fail_at = failed;
-        assert(init_client() == NULL);
+        assert(init_client(0) == NULL);
     }
     fail_at = 0;
-    cli = init_client();
+    cli = init_client(0);
     assert(cli);
     destroy_client(cli);
 }
 
 static void test_public_client_blob_flow(void)
 {
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     ContextID id = networker_new_context(&cli->net);
     assert(id == 1);
@@ -140,7 +141,7 @@ static void test_public_client_blob_flow(void)
 }
 
 static void test_operation_allocation_failures(void) {
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     ContextID id = 0;
     Key owner = {{1}};

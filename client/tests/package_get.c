@@ -119,7 +119,7 @@ static int deliver(struct Client* cli, ContextID id, const Buffer* wire,
 static void successful_load(size_t size, size_t encrypted_chunk, size_t fragment) {
     Buffer wire = encrypted_package(size, encrypted_chunk);
     HashT hash = ciphertext_hash(&wire);
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     Package destination = {0};
     ContextID id;
@@ -154,7 +154,7 @@ static void failed_loads(void) {
     Buffer wire = encrypted_package(100, 7);
     HashT hash = ciphertext_hash(&wire);
     for (size_t failure = 0; failure < 4; failure++) {
-        struct Client* cli = init_client();
+        struct Client* cli = init_client(0);
         assert(cli);
         Package destination;
         assert(package_init(&destination, 1, 1) == 0);
@@ -188,7 +188,7 @@ static void failed_loads(void) {
 }
 
 static void reject_oversized_transfer(void) {
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     Package destination = {0};
     ContextID id;

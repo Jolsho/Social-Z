@@ -11,7 +11,10 @@ Encrypted packages are limited to 64 MiB, including encryption and package frami
 The client ciphertext cache has a 128 MiB budget, with index overhead deducted.
 These settings live in client/include/sz_client/limits.h.
 Plaintext packages occupy separate memory and remain owned by their callers.
-Preparation retains complete ciphertext in caller-owned memory; persistence is deferred.
+Current preparation retains complete ciphertext in caller-owned memory.
+The [file cache design](storage.md) outlines preparing and uploading through bounded buffers.
+Packages will be looked up by ciphertext hash, with local plaintext checked before fetching from the node.
+Feed pages and other small working state remain in memory.
 package_ciphertext_size() reports the allocation needed, or zero above the limit.
 encrypt_package() fills that allocation using authenticated chunks and returns its complete hash.
 Retrieval checks the ciphertext limit before allocation and keeps the caller's plaintext limit.

@@ -125,7 +125,7 @@ static void return_request(struct Client* cli, ContextID id) {
 static void successful_load(size_t fragment) {
     Buffer wire = encrypted_feed(7, false, false);
     HashT hash = ciphertext_hash(&wire);
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     cli->feed.current_page_number = 7;
     ContextID id;
@@ -161,7 +161,7 @@ static void failed_loads(void) {
     for (size_t failure = 0; failure < 6; failure++) {
         Buffer wire = encrypted_feed(7, failure == 3, failure == 5);
         HashT hash = ciphertext_hash(&wire);
-        struct Client* cli = init_client();
+        struct Client* cli = init_client(0);
         assert(cli);
         FeedPage old = {0};
         assert(feed_page_init(&old, 7) == FEED_PAGE_OK);
@@ -198,7 +198,7 @@ static void failed_loads(void) {
 static void overlapping_loads(void) {
     Buffer a = encrypted_feed(7, false, false), b = encrypted_feed(9, false, false);
     HashT ha = ciphertext_hash(&a), hb = ciphertext_hash(&b);
-    struct Client* cli = init_client();
+    struct Client* cli = init_client(0);
     assert(cli);
     ContextID first, second;
     HashT other_label = {{9}};

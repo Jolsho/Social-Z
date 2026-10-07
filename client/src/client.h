@@ -9,6 +9,7 @@
 #include "networking/networker.h"
 #include "utils/store.h"
 #include "content/feed.h"
+#include "filesystem/filesystem.h"
 #include "codec/account.h"
 
 #ifdef NATIVE
@@ -46,6 +47,7 @@ struct Client {
 
     /////////// NETWORKING /////////////
     Networker       net;
+    FileSystem      fs;
 
 
     /////////// ECS WORLD STATE /////////////

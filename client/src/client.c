@@ -11,13 +11,16 @@
 #include <stdlib.h>
 
 
-struct Client* init_client(void) {
+struct Client* init_client(uint64_t file_cache_budget) {
     struct Client* cs = calloc(1, sizeof(*cs));
-    if (!cs) return NULL;
+    if (!cs) {
+        return NULL;
+    }
     cs->wrld.bvh.root = cs->wrld.bvh.free_list = BVH_NULL;
     cs->wrld.focused = ENTITY_ID_INVALID;
     // Framed 64 KiB chunks need 21 extra bytes; round up to keep pool entries aligned.
-    if (buffer_pool_init(&cs->pool, 256, 1024, 4096, 256, 65536 + 32, 64) != 0 ||
+    if (filesystem_init(&cs->fs, cs, file_cache_budget) != HT_SUCCESS ||
+        buffer_pool_init(&cs->pool, 256, 1024, 4096, 256, 65536 + 32, 64) != 0 ||
         store_setup(&cs->blob_store, SZ_CIPHERTEXT_CACHE_BUDGET) != STORE_OK ||
         init_networker(&cs->net) != CLIENT_OK) {
         destroy_client(cs);
@@ -35,7 +38,25 @@ bool client_poll(struct Client* cli) {
         return false;
     }
 
-    return networker_poll(&cli->net);
+    filesystem_poll(&cli->fs);
+    bool network_pending = networker_poll(&cli->net);
+    return filesystem_has_work(&cli->fs) || network_pending;
+}
+
+void client_storage_ready(
+    struct Client* cli, StorageID id, StorageResult result, uint64_t size
+) {
+    filesystem_ready(&cli->fs, id, result, size);
+}
+
+void client_storage_buffer_ready(
+    struct Client* cli, StorageID id, Buffer* buffer, StorageResult result
+) {
+    filesystem_buffer_ready(&cli->fs, id, buffer, result);
+}
+
+void client_storage_finished(struct Client* cli, StorageID id, StorageResult result) {
+    filesystem_finished(&cli->fs, id, result);
 }
 
 int client_parse_response(
@@ -57,7 +78,10 @@ int client_request_failed(struct Client* cli, ContextID id) {
 }
 
 void destroy_client(struct Client* cli) {
-    if (!cli) return;
+    if (!cli) {
+        return;
+    }
+    filesystem_destroy(&cli->fs);
     destroy_networker(&cli->net);
     store_destroy(&cli->blob_store);
     buffer_pool_destroy(&cli->pool);
@@ -65,6 +89,8 @@ void destroy_client(struct Client* cli) {
     free(cli->wrld.bvh.nodes);
     free(cli->wrld.bvh.entity_to_leaf);
     volatile uint8_t* bytes = (volatile uint8_t*)cli;
-    for (size_t i = 0; i < sizeof(*cli); i++) bytes[i] = 0;
+    for (size_t i = 0; i < sizeof(*cli); i++) {
+        bytes[i] = 0;
+    }
     free(cli);
 }

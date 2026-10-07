@@ -117,7 +117,7 @@ void request_abort(struct Client* cli, ContextID id) {
 }
 
 static Host new_host(void) {
-    Host host = {.cli = init_client()};
+    Host host = {.cli = init_client(0)};
     assert(host.cli);
     return host;
 }

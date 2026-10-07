@@ -123,11 +123,31 @@ AGREED: FEEDS AND PACKAGES
     Parse successive slices into staging storage and copy borrowed bytes before returning.
     Keep staging separate from live contents until parsing and authentication complete.
     marshal_package fills caller-owned output chunks without allocation.
-    Prepare and retain complete ciphertext packages in memory for now; persistence is deferred.
-    Limit encrypted packages to 64 MiB and budget 128 MiB for the ciphertext cache.
-    Plaintext package allocations are separate from that cache budget.
-    Retain the original encrypted package and its key when storing received posts.
-    Package retrieval preserves ciphertext in the blob cache and replaces its destination only on success.
+    Existing preparation retains complete ciphertext in memory; this is being reconsidered.
+    Use a host-backed file cache with temporary staging and bounded reads/writes.
+    Retain plaintext under the complete ciphertext hash; ciphertext is temporary for upload/decryption.
+    Commit decrypted plaintext only after authentication and whole-ciphertext hash verification.
+    PROPOSED: get_package checks a client-owned cache index by package hash, then fetches known misses immediately.
+    Post metadata supplies the owner and decryption key for that fetch; package hashes serve as GET labels.
+    Keep feed pages and other small working state in memory.
+    The client owns local cache membership and LRU eviction; the host executes single-file deletions.
+    Pin entries before local open, and keep evicting entries unavailable until deletion/reconciliation finishes.
+    The host wipes the entire client file store before each startup; no deterministic blobs are retained.
+    Its cache index starts empty, so no startup inventory or retained namespace is needed.
+    The client cache index tracks available files, pins, pending commits, and deletions.
+    filesystem_evict removes one least recently used, unpinned file; failed deletes stay charged.
+    The host cache API is declared in client/include/sz_client/storage.h.
+    Docs/client/storage.md outlines storage polling, chunk preparation, and later plaintext cache retrieval.
+    Client FileSystem session tracking, host submission, completion routing, and polling are implemented.
+    Host callbacks run on the client thread; workers synchronize their completion handoff.
+    Package storage operations and native/browser host adapters remain unfinished.
+    Whole-ciphertext upload wrappers are stowed pending that design; they are not implemented here.
+    Limit encrypted packages to 64 MiB; the current in-memory ciphertext cache has a 128 MiB budget.
+    The host supplies the plaintext file budget in bytes to init_client; staging files are outside it.
+    Replacing the current in-memory ciphertext cache remains unfinished.
+    Retain the package key and ciphertext hash with received post metadata.
+    Current retrieval caches ciphertext in memory; proposed retrieval commits verified plaintext to files.
+    Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
     Feed-page retrieval checks the requested page number and stores the verified page in Feed.
     Feed label conventions, navigation requests, and broader client-state integration remain unfinished.
