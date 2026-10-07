@@ -1,0 +1,536 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "client.h"
+#include "networking/context.h"
+#include "sz_client/limits.h"
+#include "operations/blob_file.h"
+#include "codec/encrypted_blob.h"
+#include "sz_common/hash.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <sodium.h>
+
+typedef struct TestFile {
+    uint8_t* bytes;
+    size_t size;
+    bool reader;
+} TestFile;
+
+static struct {
+    TestFile files[FS_SESSION_CAP], cached;
+    HashT hash;
+    FileCall pending, fail;
+    StorageID id;
+    Buffer* buffer;
+    uint8_t* reply;
+    size_t reply_size;
+    size_t requests, pauses, resumes, aborts, commits;
+    bool paused, reject_close, reject_begin;
+} host;
+
+static StorageID output;
+static StorageResult result;
+static size_t completions;
+
+static void ready(struct Client* cli, StorageID id, void* context) {
+    (void)context;
+    completions++;
+    output = id;
+    result = cli->fs.sessions[id].result;
+}
+
+static int queue(StorageID id, FileCall call, Buffer* buffer) {
+    assert(!host.pending);
+    host.id = id;
+    host.pending = call;
+    host.buffer = buffer;
+    return CLIENT_OK;
+}
+
+int storage_open(struct Client* cli, StorageID id, StorageMode mode, const HashT* name) {
+    (void)cli;
+    if (mode == STORAGE_READ) {
+        assert(name && hash_is_equal(name, &host.hash));
+        host.files[id] = host.cached;
+        host.files[id].reader = true;
+    } else {
+        assert(!name);
+    }
+    return queue(id, FILE_OPEN, NULL);
+}
+
+int storage_write(struct Client* cli, StorageID id, Buffer* buffer) {
+    (void)cli;
+    assert(buffer->size <= CRYPT_RECORD_MAX);
+    return queue(id, FILE_WRITE, buffer);
+}
+
+int storage_close(struct Client* cli, StorageID id) {
+    (void)cli;
+    return host.reject_close ? CLIENT_ERR : queue(id, FILE_CLOSE, NULL);
+}
+
+int storage_commit(struct Client* cli, StorageID id, const HashT* name) {
+    (void)cli;
+    host.hash = *name;
+    host.commits++;
+    return queue(id, FILE_COMMIT, NULL);
+}
+
+int storage_read(struct Client* cli, StorageID id, uint64_t offset, Buffer* buffer) {
+    (void)cli;
+    (void)id;
+    (void)offset;
+    (void)buffer;
+    assert(!"Caller reads are outside this fixture");
+    return CLIENT_ERR;
+}
+
+int storage_seal(struct Client* cli, StorageID id) {
+    (void)cli;
+    (void)id;
+    assert(!"Downloads commit plaintext without sealing ciphertext");
+    return CLIENT_ERR;
+}
+
+int storage_remove(struct Client* cli, StorageID id, const HashT* name) {
+    (void)cli;
+    (void)id;
+    (void)name;
+    assert(!"No automatic cache eviction in this fixture");
+    return CLIENT_ERR;
+}
+
+int request_begin(struct Client* cli, ContextID id) {
+    (void)cli;
+    (void)id;
+    host.requests++;
+    return host.reject_begin ? CLIENT_ERR : CLIENT_OK;
+}
+
+int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
+    Request request;
+    assert(parse_request(&request, buffer->b, buffer->size) == 0);
+    assert(request.kind == REQUEST_BLOB_GET);
+    client_return_buffer(cli, buffer);
+    return CLIENT_OK;
+}
+
+int request_end(struct Client* cli, ContextID id) {
+    if (host.reply) {
+        uint64_t consumed;
+        assert(client_parse_response(cli, id, host.reply, host.reply_size, &consumed)
+            == CLIENT_PARSE_DONE);
+        assert(consumed == host.reply_size);
+    }
+    return CLIENT_OK;
+}
+
+void request_abort(struct Client* cli, ContextID id) {
+    (void)cli;
+    (void)id;
+    host.aborts++;
+    host.paused = false;
+}
+
+void response_pause(struct Client* cli, ContextID id) {
+    assert(cli->net.states[id].response_paused && !host.paused);
+    host.paused = true;
+    host.pauses++;
+}
+
+void response_resume(struct Client* cli, ContextID id) {
+    assert(!cli->net.states[id].response_paused && host.paused);
+    host.paused = false;
+    host.resumes++;
+}
+
+// Only tests store entire files in RAM. The core retains two bounded pooled buffers.
+static void complete(struct Client* cli) {
+    FileCall call = host.pending;
+    StorageID id = host.id;
+    Buffer* buffer = host.buffer;
+    TestFile* file = &host.files[id];
+    StorageResult status = host.fail == call ? STORAGE_ERROR : STORAGE_OK;
+    assert(call != FILE_NONE);
+    host.pending = FILE_NONE;
+    host.buffer = NULL;
+
+    switch (call) {
+        case FILE_OPEN:
+            if (file->reader && !file->bytes && status == STORAGE_OK) {
+                status = STORAGE_NOT_FOUND;
+            }
+            client_storage_ready(cli, id, status, file->size);
+            break;
+        case FILE_WRITE:
+            if (status == STORAGE_OK) {
+                file->bytes = realloc(file->bytes, file->size + buffer->size);
+                assert(file->bytes);
+                memcpy(file->bytes + file->size, buffer->b, buffer->size);
+                file->size += buffer->size;
+            }
+            client_storage_buffer_ready(cli, id, buffer, status);
+            break;
+        case FILE_COMMIT:
+            if (status == STORAGE_OK) {
+                assert(!host.cached.bytes);
+                host.cached = *file;
+            } else {
+                free(file->bytes);
+            }
+            *file = (TestFile){0};
+            client_storage_finished(cli, id, status);
+            break;
+        case FILE_CLOSE:
+            if (!file->reader) {
+                free(file->bytes);
+            }
+            *file = (TestFile){0};
+            client_storage_finished(cli, id, status);
+            break;
+        default:
+            assert(!"Unexpected file operation");
+    }
+}
+
+static void drain(struct Client* cli) {
+    for (size_t turns = 0; filesystem_has_work(&cli->fs); turns++) {
+        assert(turns < 100);
+        if (host.pending) {
+            complete(cli);
+        }
+        client_poll(cli);
+    }
+}
+
+static struct Client* setup(uint64_t budget) {
+    memset(&host, 0, sizeof(host));
+    output = completions = 0;
+    struct Client* cli = init_client(budget);
+    assert(cli);
+    return cli;
+}
+
+static void destroy(struct Client* cli) {
+    assert(!cli->fs.active_count);
+    free(host.cached.bytes);
+    destroy_client(cli);
+}
+
+static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, HashT* hash) {
+    *size = encrypted_blob_size(plaintext_size);
+    uint8_t* bytes = malloc(*size);
+    assert(bytes);
+    BlobCrypt crypt = {0};
+    assert(encrypt_blob_header(&crypt, bytes, key) == 0);
+    size_t offset = ENCRYPTED_BLOB_HEADER_SIZE;
+    for (size_t written = 0; written < plaintext_size;) {
+        size_t take = plaintext_size - written;
+        if (take > CRYPT_RECORD_MAX) {
+            take = CRYPT_RECORD_MAX;
+        }
+        Buffer buffer = {bytes + offset, (uint32_t)(*size - offset), (uint32_t)take};
+        for (size_t i = 0; i < take; i++) {
+            buffer.b[i] = (uint8_t)(written + i);
+        }
+        written += take;
+        assert(encrypt_blob_chunk(&crypt, &buffer, written == plaintext_size) == 0);
+        offset += buffer.size;
+    }
+    assert(offset == *size);
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, bytes, *size);
+    *hash = hash_finalize(&hasher);
+    return bytes;
+}
+
+static ContextID start(struct Client* cli, const Key* key, const HashT* hash) {
+    ContextID id;
+    assert(blob_get_file(cli, key, hash, hash, key, ready, NULL, &id) == CLIENT_OK);
+    drain(cli); // Opening staging initiates GET; a cache hit instead completes without a request.
+    return id;
+}
+
+static void download(bool fragmented) {
+    size_t length = CRYPT_RECORD_MAX * 4 + 13, size;
+    Key key = {{7}};
+    HashT hash;
+    uint8_t* bytes = ciphertext(&key, length, &size, &hash);
+    struct Client* cli = setup(length * 2);
+    ContextID id = start(cli, &key, &hash);
+    assert(host.requests == 1);
+    size_t offset = 0;
+    bool first = true;
+    int parsed = CLIENT_OK;
+
+    while (offset < size) {
+        size_t take = fragmented ? 1023 : size - offset;
+        if (take > size - offset) {
+            take = size - offset;
+        }
+        size_t prefix = HASH_SIZE + (first ? sizeof(uint64_t) : 0);
+        uint8_t* packet = malloc(prefix + take);
+        assert(packet);
+        memcpy(packet, hash.b, HASH_SIZE);
+        if (first) {
+            uint64_t total = size;
+            memcpy(packet + HASH_SIZE, &total, sizeof(total));
+        }
+        memcpy(packet + prefix, bytes + offset, take);
+        size_t position = 0;
+        while (position < prefix + take) {
+            uint64_t consumed;
+            parsed = client_parse_response(
+                cli, id, packet + position, prefix + take - position, &consumed
+            );
+            assert(parsed == CLIENT_OK || parsed == CLIENT_PARSE_DONE);
+            position += consumed;
+            if (host.paused && parsed != CLIENT_PARSE_DONE) {
+                // More delivery while paused accepts nothing and leaves the held write untouched.
+                Buffer snapshot = *host.buffer;
+                uint64_t ignored;
+                assert(client_parse_response(
+                    cli, id, packet + position, prefix + take - position, &ignored
+                ) == CLIENT_OK);
+                assert(!ignored && host.buffer->b == snapshot.b && host.buffer->size == snapshot.size);
+                complete(cli);
+                client_poll(cli);
+                assert(!host.paused);
+            }
+            assert(consumed || !host.paused);
+        }
+        memset(packet, 0xff, prefix + take); // Accepted bytes cannot depend on the host's lifetime.
+        free(packet);
+        offset += take;
+        first = false;
+        if (fragmented && host.pending == FILE_WRITE && parsed != CLIENT_PARSE_DONE) {
+            // A fast write can finish while the other buffer holds only part of an encrypted chunk.
+            complete(cli);
+            client_poll(cli);
+        }
+    }
+    assert(parsed == CLIENT_PARSE_DONE && !completions);
+    drain(cli);
+    assert(completions == 1 && result == STORAGE_OK);
+    assert(cli->fs.sessions[output].readable && host.commits == 1);
+    assert(host.cached.size == length);
+    for (size_t i = 0; i < length; i++) {
+        assert(host.cached.bytes[i] == (uint8_t)i);
+    }
+    assert(!ht_lookup(&cli->blob_store.table, &hash)); // No complete ciphertext enters the old RAM store.
+    filesystem_close(&cli->fs, output);
+    drain(cli);
+    completions = 0;
+    start(cli, &key, &hash);
+    assert(completions == 1 && host.requests == 1); // Cache-first access needs no transport.
+    FileCacheEntry* entry = ht_lookup(&cli->fs.cache.entries, &hash);
+    assert(entry && entry->pins == 1);
+    filesystem_close(&cli->fs, output);
+    drain(cli);
+    assert(entry->pins == 0);
+    free(bytes);
+    destroy(cli);
+}
+
+static void lost_cache_and_immediate_reply(void) {
+    Key key = {{11}};
+    HashT hash;
+    size_t size;
+    uint8_t* bytes = ciphertext(&key, 23, &size, &hash);
+    struct Client* cli = setup(size);
+    host.hash = hash;
+    assert(file_cache_prepare(&cli->fs.cache, &hash, 23) == STORAGE_OK);
+    file_cache_published(&cli->fs.cache, &hash, true);
+    // The core index says present, but this host has lost the cached file.
+    size_t prefix = HASH_SIZE + sizeof(uint64_t);
+    host.reply = malloc(prefix + size);
+    assert(host.reply);
+    host.reply_size = prefix + size;
+    memcpy(host.reply, hash.b, HASH_SIZE);
+    uint64_t total = size;
+    memcpy(host.reply + HASH_SIZE, &total, sizeof(total));
+    memcpy(host.reply + prefix, bytes, size);
+
+    start(cli, &key, &hash); // end delivers synchronously during the staging-open callback.
+    assert(completions == 1 && result == STORAGE_OK && host.requests == 1);
+    assert(host.cached.size == 23 && file_cache_contains(&cli->fs.cache, &hash));
+    filesystem_close(&cli->fs, output);
+    drain(cli);
+    free(host.reply);
+    free(bytes);
+    destroy(cli);
+}
+
+enum Failure {
+    CANCEL_OPEN,
+    CANCEL_WRITE,
+    TRANSPORT_FAILURE,
+    WRITE_FAILURE,
+    CLOSE_REJECTED,
+    CACHE_FULL,
+    CORRUPT_CHUNK,
+    HASH_MISMATCH,
+    WRONG_KEY,
+    OVERSIZED,
+    WRONG_HEADER,
+    BEGIN_REJECTED,
+    OPEN_FAILURE,
+    POOL_EMPTY,
+    COMMIT_FAILURE,
+    CANCEL_FINAL,
+    CORRUPT_FINAL,
+    FAILURE_CAP,
+};
+
+static void failures(void) {
+    for (int scenario = 0; scenario < FAILURE_CAP; scenario++) {
+        size_t size;
+        Key key = {{9}};
+        HashT hash;
+        uint8_t* bytes = ciphertext(&key, CRYPT_RECORD_MAX * 3 + 7, &size, &hash);
+        struct Client* cli = setup(scenario == CACHE_FULL ? 1 : size);
+        ContextID id;
+        bool before_open = scenario == CANCEL_OPEN || scenario == OPEN_FAILURE;
+        if (scenario == OPEN_FAILURE) {
+            host.fail = FILE_OPEN;
+        }
+        if (scenario == BEGIN_REJECTED) {
+            host.reject_begin = true;
+        }
+        assert(blob_get_file(cli, &key, &hash, &hash, &key, ready, NULL, &id) == CLIENT_OK);
+        if (before_open) {
+            if (scenario == CANCEL_OPEN) {
+                assert(client_cancel_request(cli, id) == CLIENT_OK);
+                assert(cli->net.states[id].release_pending);
+            }
+            drain(cli);
+        } else {
+            drain(cli);
+        }
+
+        void* exhausted[64] = {0};
+        size_t acquired = 0;
+        if (scenario == POOL_EMPTY) {
+            for (; acquired < 64; acquired++) {
+                size_t capacity = CRYPT_RECORD_MAX + ENCRYPTED_CHUNK_OVERHEAD;
+                exhausted[acquired] = buffer_pool_pop(&cli->pool, &capacity);
+                if (!exhausted[acquired]) {
+                    break;
+                }
+            }
+        }
+        if (!completions) {
+            size_t prefix = HASH_SIZE + sizeof(uint64_t);
+            uint8_t* packet = malloc(prefix + size);
+            assert(packet);
+            memcpy(packet, hash.b, HASH_SIZE);
+            uint64_t declared = scenario == OVERSIZED ? SZ_PACKAGE_CIPHERTEXT_MAX + 1 : size;
+            memcpy(packet + HASH_SIZE, &declared, sizeof(declared));
+            memcpy(packet + prefix, bytes, size);
+            if (scenario == CORRUPT_CHUNK) {
+                packet[prefix + ENCRYPTED_BLOB_HEADER_SIZE + 10] ^= 1;
+            } else if (scenario == HASH_MISMATCH) {
+                // Header names the expected hash, but the valid ciphertext has another hash.
+                packet[0] ^= 1;
+                HashT other = hash;
+                other.b[0] ^= 1;
+                assert(client_cancel_request(cli, id) == CLIENT_OK);
+                drain(cli);
+                completions = 0;
+                id = start(cli, &key, &other);
+            } else if (scenario == WRONG_KEY) {
+                // Reencrypt under another key while continuing to expect the original key.
+                Key wrong = {{10}};
+                HashT other;
+                size_t other_size;
+                uint8_t* other_bytes = ciphertext(&wrong, CRYPT_RECORD_MAX * 3 + 7, &other_size, &other);
+                assert(other_size == size);
+                memcpy(packet + prefix, other_bytes, size);
+                free(other_bytes);
+            } else if (scenario == CORRUPT_FINAL) {
+                packet[prefix + size - 1] ^= 1;
+            } else if (scenario == WRONG_HEADER) {
+                packet[0] ^= 1; // Wrong hash in the transport header.
+            }
+
+            size_t position = 0;
+            while (position < prefix + size && !completions) {
+                uint64_t consumed;
+                int parsed = client_parse_response(
+                    cli, id, packet + position, prefix + size - position, &consumed
+                );
+                position += consumed;
+                if (parsed == CLIENT_ERR) {
+                    break;
+                }
+                if (host.paused && parsed != CLIENT_PARSE_DONE) {
+                    if (scenario == CANCEL_WRITE || scenario == TRANSPORT_FAILURE || scenario == CLOSE_REJECTED) {
+                        Buffer held = *host.buffer;
+                        if (scenario == CLOSE_REJECTED) {
+                            host.reject_close = true;
+                        }
+                        if (scenario == TRANSPORT_FAILURE) {
+                            host.paused = false;
+                            assert(client_request_failed(cli, id) == CLIENT_ERR);
+                        } else {
+                            assert(client_cancel_request(cli, id) == CLIENT_OK);
+                        }
+                        assert(cli->net.states[id].release_pending);
+                        assert(host.buffer->b == held.b && host.buffer->size == held.size);
+                        ContextID other = networker_new_context(&cli->net);
+                        assert(other > 0 && other != id);
+                        networker_free_context(&cli->net, other);
+                        break;
+                    }
+                    if (scenario == WRITE_FAILURE) {
+                        host.fail = FILE_WRITE;
+                    }
+                    complete(cli);
+                    client_poll(cli);
+                    if (cli->net.states[id].state == CON_DEAD) {
+                        break;
+                    }
+                }
+                if (parsed == CLIENT_PARSE_DONE) {
+                    assert(scenario == CACHE_FULL || scenario == COMMIT_FAILURE ||
+                        scenario == CANCEL_FINAL);
+                    if (scenario == COMMIT_FAILURE) {
+                        host.fail = FILE_COMMIT;
+                    } else if (scenario == CANCEL_FINAL) {
+                        assert(client_cancel_request(cli, id) == CLIENT_OK);
+                    }
+                    break;
+                }
+            }
+            free(packet);
+            drain(cli);
+        }
+        assert(completions == 1 && result != STORAGE_OK);
+        assert(!host.cached.bytes && !file_cache_contains(&cli->fs.cache, &hash));
+        assert(!cli->net.states[id].receive_pending && !cli->net.states[id].release_pending);
+        if (host.reject_close) {
+            assert(cli->fs.sessions[output].state == FS_IDLE);
+            host.reject_close = false;
+            filesystem_close(&cli->fs, output);
+            drain(cli);
+        }
+        for (size_t i = 0; i < acquired; i++) {
+            assert(buffer_pool_push(&cli->pool, exhausted[i], cli->pool.buckets[2].buffer_size) == 0);
+        }
+        assert(cli->pool.buckets[2].available == cli->pool.buckets[2].capacity);
+        free(bytes);
+        destroy(cli);
+    }
+}
+
+int main(void) {
+    download(false);
+    download(true);
+    failures();
+    lost_cache_and_immediate_reply();
+    return 0;
+}

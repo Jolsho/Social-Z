@@ -22,9 +22,9 @@ sz_add_test(client blobs blobs.c response_host.c ../src/codec/blob.c ../src/netw
     ../src/networking/poll.c
     ../src/networking/context.c ../../common/src/hash/hash.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
-set(client_sources response_host.c ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
+set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/content/feed.c ../src/content/feed_page.c
-    ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
+    ../src/operations/blob_file.c ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
     ../src/networking/dispatch.c
     ../src/operations/package.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
@@ -34,12 +34,16 @@ set(client_sources response_host.c ../src/filesystem/filesystem.c ../src/filesys
     ../../common/src/hash/hash.c ../../common/src/requests/requests.c
     ../../common/src/requests/blob.c ../../common/src/crypto/crypto.c
     ../src/codec/account.c ../src/utils/crypto.c ${store_sources})
-sz_add_test(client filesystem filesystem.c ${client_sources})
+set(whole_slice_sources ${client_sources} response_host.c)
+sz_add_test(client blob_file blob_file.c ${client_sources})
+target_link_libraries(sz_blob_file_test PRIVATE blake3 sodium)
+
+sz_add_test(client filesystem filesystem.c ${whole_slice_sources})
 target_link_libraries(sz_filesystem_test PRIVATE blake3 sodium)
-sz_add_test(client package_prepare package_prepare.c ${client_sources}
+sz_add_test(client package_prepare package_prepare.c ${whole_slice_sources}
     ../src/operations/package_prepare.c)
 target_link_libraries(sz_package_prepare_test PRIVATE blake3 sodium)
-list(APPEND client_sources storage_host.c)
+list(APPEND client_sources response_host.c storage_host.c)
 
 sz_add_test(client network_poll network_poll.c ${client_sources})
 target_link_libraries(sz_network_poll_test PRIVATE blake3 sodium)

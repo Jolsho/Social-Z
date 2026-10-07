@@ -65,7 +65,8 @@ Both helpers notify the host through response_pause() and response_resume().
 Resume schedules later delivery; neither host hook may recursively enter response parsing.
 Other contexts continue independently, although shared transports must handle their own buffering.
 Abort, failure, and completion discard retained input and stop delivery for that context.
-Existing operation handlers still consume whole slices; file-backed retrieval will use flow control.
+Existing memory-backed operation handlers still consume whole slices.
+blob_get_file() uses partial consumption and resumes delivery from filesystem write completion.
 
 The design leaves room for native and WebAssembly integration.
 

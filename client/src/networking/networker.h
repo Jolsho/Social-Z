@@ -39,6 +39,7 @@ typedef struct __attribute__((packed)) {
     bool        send_owned, release_pending;
     bool        send_loading; // Filesystem owns the send buffer during a source read.
     bool        sending;
+    bool        receive_pending; // A download file callback still owns its buffers/state.
     bool        response_paused; // Host retains any unconsumed response bytes.
     bool        request_started; // The host accepted begin; cancellation must abort its transport.
 

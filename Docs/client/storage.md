@@ -3,7 +3,8 @@
 The host contract is in [sz_client/storage.h](../../client/include/sz_client/storage.h).
 The client manager is in [filesystem/](../../client/src/filesystem/).
 Session tracking, completion polling, the cache index, and single-file LRU eviction are implemented.
-Package preparation and file-backed upload use temporary storage; retrieval and host adapters remain unfinished.
+Package preparation, upload, and encrypted blob retrieval use temporary storage.
+Native/browser host adapters and file-backed package content access remain unfinished.
 
 ## Startup and ownership
 
@@ -115,9 +116,17 @@ Cancellation keeps its network context reserved until any filesystem-owned buffe
 Upload completion restores the file callback and leaves it open for the caller to close or retry.
 After successful acknowledgement, the caller closes the temporary ciphertext session.
 
-Retrieval will decrypt incoming ciphertext into temporary plaintext.
-Verify authentication, final length, and whole-ciphertext hash before committing plaintext.
-A cache-first get_package() will choose local access or network retrieval using the index.
+blob_get_file() checks cached plaintext by the expected ciphertext hash.
+A hit opens a pinned reader without sending a request.
+A miss decrypts incoming chunks in place into two pooled buffers, each fitting one encrypted chunk.
+One buffer can receive while the other is owned by a sequential file write.
+When both hold complete chunks, response delivery pauses and the host retains unconsumed input.
+A write completion submits the waiting buffer, recycles the returned one, and resumes delivery.
+Verify authentication, declared length, FINAL, and the whole-ciphertext hash before committing plaintext.
+The completion callback receives a pinned reader after commit and reopen; the caller closes it.
+Cancellation reserves the network ID until pending filesystem work and cleanup finish.
+Admission failure returns STORAGE_FULL after discarding staging; callers can evict and retry.
+Package retrieval still uses its existing in-memory parser until file-backed content access is connected.
 Post metadata supplies the owner and package key for network misses.
 Expose a local reader and blob offsets/sizes instead of loading every package into memory.
 Feed pages and other small working state can stay in memory.

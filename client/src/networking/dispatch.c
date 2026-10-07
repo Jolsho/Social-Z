@@ -5,12 +5,17 @@
 
 #include "networking/dispatch.h"
 #include "operations/blob.h"
+#include "operations/blob_file.h"
 #include "operations/blob_put.h"
 #include "operations/login.h"
 #include "operations/package.h"
 #include "operations/feed_page.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_BLOB_FILE] = {
+        .parse_response = blob_file_handle_response,
+        .cleanup = blob_file_cleanup,
+    },
     [HANDLER_ID_BLOB_PUT] = {
         .parse_response = blob_put_handle_response,
         .cleanup = blob_put_cleanup,

@@ -143,7 +143,8 @@ AGREED: FEEDS AND PACKAGES
     package_prepare reads an already-marshaled plaintext file and returns a sealed ciphertext file/hash.
     It borrows the source session until completion and uses one pooled buffer for reads/encryption/writes.
     blob_put_file uploads sealed ciphertext through the networking buffer and leaves file cleanup to its caller.
-    File-backed retrieval and native/browser host adapters remain unfinished.
+    Cache-first encrypted blob retrieval uses two pooled buffers and response pause/resume.
+    Package file access and native/browser host adapters remain unfinished.
     Whole-ciphertext upload wrappers are stowed pending that design; they are not implemented here.
     Limit encrypted packages to 64 MiB; the current in-memory ciphertext cache has a 128 MiB budget.
     The host supplies the plaintext file budget in bytes to init_client; staging files are outside it.

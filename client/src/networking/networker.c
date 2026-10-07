@@ -77,7 +77,7 @@ void networker_free_context(Networker* net, ContextID id) {
 
     if (state->state != CON_DEAD) {
         networker_stop_sending(net, id);
-        // Cleanup runs once, even if the context must wait for the host's send buffer.
+        // Cleanup runs once, even if host I/O still owns buffers or callback state.
         state->state = CON_DEAD;
         if (net->handlers && state->handler_id < net->handlers_count) {
             ParseStateCleanup cleanup = net->handlers[state->handler_id].cleanup;
@@ -90,8 +90,8 @@ void networker_free_context(Networker* net, ContextID id) {
 
     context_release_recv_buffer(net, id);
 
-    // Transport or filesystem I/O may retain this descriptor. Reserve it until ownership returns.
-    if (state->send_owned || state->send_loading) {
+    // Retain the ID until transport buffers and filesystem callback state are released.
+    if (state->send_owned || state->send_loading || state->receive_pending) {
         state->release_pending = true;
         return;
     }
