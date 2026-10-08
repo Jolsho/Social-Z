@@ -34,7 +34,7 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
 
 void blob_put_cleanup(struct Client* cli, ContextID id) {
     // A canceled filesystem read still owns the buffer and its callback state.
-    if (!cli->net.states[id].send_loading) {
+    if (cli->net.states[id].send_owner != BUFFER_FILESYSTEM) {
         BlobUpload* upload = cli->net.states[id].context;
         if (upload) {
             release_upload(cli, upload);
@@ -46,7 +46,7 @@ static void file_read(struct Client* cli, StorageID file, void* context) {
     BlobUpload* upload = context;
     ContextID id = upload->context;
     ConState* state = &cli->net.states[id];
-    state->send_loading = false;
+    state->send_owner = BUFFER_CLIENT;
     if (state->state == CON_DEAD) {
         // Cleanup was deferred. No context reuse or buffer release was allowed before this read.
         release_upload(cli, upload);
@@ -112,7 +112,6 @@ static int start_upload(
         source->context = upload;
     }
 
-    state->state = CON_SENDING;
     networker_start_sending(&cli->net, context);
     *id = context;
     return CLIENT_OK;
@@ -170,7 +169,7 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
         if (upload->file) {
             if (!upload->read_ready) {
                 buffer->size = (uint32_t)take;
-                state->send_loading = true;
+                state->send_owner = BUFFER_FILESYSTEM;
                 filesystem_read(&cli->fs, upload->file, upload->offset, buffer);
                 return CLIENT_OK;
             }
@@ -183,9 +182,9 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
     }
 
     // Install ownership before the callback, which may return this buffer immediately.
-    state->send_owned = true;
+    state->send_owner = BUFFER_TRANSPORT;
     if (request_write(cli, id, buffer) != CLIENT_OK) {
-        state->send_owned = false;
+        state->send_owner = BUFFER_CLIENT;
         return CLIENT_ERR;
     }
     if (upload->offset != upload->request.data.blob.ciphertext_size) {
@@ -194,7 +193,6 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
 
     // End may synchronously parse a reply and free upload; do not touch it afterward.
     networker_stop_sending(&cli->net, id);
-    state->state = CON_RECEIVING;
     return request_end(cli, id);
 }
 

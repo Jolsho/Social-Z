@@ -15,13 +15,13 @@ static Buffer* pending;
 
 int request_begin(struct Client* cli, ContextID id) {
     assert(phase == 0 && cli->net.states[id].context);
-    assert(!cli->net.states[id].send_owned);
+    assert(cli->net.states[id].send_owner == BUFFER_CLIENT);
     phase = 1;
     return fail_phase == phase ? CLIENT_ERR : CLIENT_OK;
 }
 
 int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
-    assert(phase == 1 && cli->net.states[id].send_owned);
+    assert(phase == 1 && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     assert(buffer == &cli->net.send_buffers[id] && buffer->size);
     phase = 2;
     if (fail_phase == phase) {

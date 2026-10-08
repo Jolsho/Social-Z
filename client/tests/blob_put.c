@@ -40,7 +40,7 @@ int request_begin(struct Client* cli, ContextID id) {
 int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     HostUpload* upload = &host[id];
     assert(buffer == &cli->net.send_buffers[id] && !upload->pending);
-    assert(cli->net.states[id].send_owned);
+    assert(cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     writes++;
     if ((!upload->header && fail_stage == 2) || (upload->header && fail_stage == 3)) {
         return CLIENT_ERR;
@@ -81,7 +81,7 @@ static int reply(struct Client* cli, ContextID id) {
 
 int request_end(struct Client* cli, ContextID id) {
     endings++;
-    assert(!cli->net.states[id].sending && cli->net.states[id].state == CON_RECEIVING);
+    assert(cli->net.states[id].state == CON_RECEIVING);
     assert(host[id].received == sizeof(source));
     HashT hash = hash_finalize(&host[id].hasher);
     assert(hash_is_equal(&hash, &source_hash));
@@ -160,7 +160,7 @@ static void failed_uploads(void) {
         immediate_return = immediate_reply = true;
         ContextID id;
         assert(blob_put(cli, &label, source, sizeof(source), &source_hash, &id) == CLIENT_OK);
-        for (size_t step = 0; step < 4 && cli->net.states[id].sending; step++) {
+        for (size_t step = 0; step < 4 && cli->net.states[id].state == CON_SENDING; step++) {
             client_poll(cli);
         }
         assert(!cli->net.states[id].context && !cli->net.send_head);

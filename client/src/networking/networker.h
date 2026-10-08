@@ -31,14 +31,26 @@ typedef struct HandlerEntry {
     Sender sender; // Optional; response-only operations leave this NULL.
 } HandlerEntry;
 
+// Only the current owner may modify or release the networking send buffer.
+typedef enum BufferOwner {
+    BUFFER_CLIENT = 0, // Zeroed contexts start with client ownership.
+    BUFFER_TRANSPORT,
+    BUFFER_FILESYSTEM,
+} BufferOwner;
+
+typedef enum ContextState {
+    CON_DEAD,
+    CON_IDLE,
+    CON_SENDING,
+    CON_RECEIVING,
+} ContextState;
+
 typedef struct __attribute__((packed)) {
-    uint8_t     state;
+    ContextState state;
     uint8_t     handler_id;
-    ContextID   next_free;
-    ContextID   next_sender; // Single list of outgoing contexts; zero ends the list.
-    bool        send_owned, release_pending;
-    bool        send_loading; // Filesystem owns the send buffer during a source read.
-    bool        sending;
+    ContextID   next; // Free-list or sender-list link; a context belongs to at most one.
+    BufferOwner send_owner;
+    bool        release_pending;
     bool        receive_pending; // A download file callback still owns its buffers/state.
     bool        response_paused; // Host retains any unconsumed response bytes.
     bool        request_started; // The host accepted begin; cancellation must abort its transport.
@@ -103,6 +115,7 @@ int networker_request_failed(Networker* net, ContextID id);
 // Buffer waits stay on the list; each poll checks just one context.
 void networker_start_sending(Networker* net, ContextID id);
 // Remove when the body is complete, or before context cleanup/reuse.
+// The list helpers set SENDING on registration and RECEIVING on removal.
 void networker_stop_sending(Networker* net, ContextID id);
 
 // Check one sender and advance the cursor, even when its buffer is held.

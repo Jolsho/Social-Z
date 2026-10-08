@@ -31,7 +31,7 @@ int context_release_send_buffer(Networker* net, ContextID id) {
         return CLIENT_INVALID_ID;
     }
 
-    if (net->states[id].send_owned || net->states[id].send_loading) {
+    if (net->states[id].send_owner != BUFFER_CLIENT) {
         return CLIENT_CONN_BUSY;
     }
     Buffer* b = &net->send_buffers[id];
@@ -85,9 +85,9 @@ int context_send_request(Networker* net, ContextID id) {
     state->request_started = true;
 
     // Install ownership before write: the host may return the buffer immediately.
-    state->send_owned = true;
+    state->send_owner = BUFFER_TRANSPORT;
     if (request_write(net->client, id, &net->send_buffers[id]) != CLIENT_OK) {
-        state->send_owned = false;
+        state->send_owner = BUFFER_CLIENT;
         networker_cancel_request(net, id);
         return CLIENT_ERR;
     }

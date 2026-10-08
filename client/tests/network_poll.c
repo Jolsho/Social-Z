@@ -72,9 +72,9 @@ static int send_next(struct Client* cli, ContextID id) {
     assert(buffer_ensure_min_cap(&cli->pool, buffer, 1) == CLIENT_OK);
     buffer->b[0] = transfer->chunks;
     buffer->size = 1;
-    state->send_owned = true;
+    state->send_owner = BUFFER_TRANSPORT;
     if (request_write(cli, id, buffer) != CLIENT_OK) {
-        state->send_owned = false;
+        state->send_owner = BUFFER_CLIENT;
         return CLIENT_ERR;
     }
 
@@ -102,7 +102,10 @@ static ContextID start(struct Client* cli, Transfer* transfer) {
     assert(id > 0);
     cli->net.states[id].context = transfer;
     networker_start_sending(&cli->net, id);
+    assert(cli->net.states[id].state == CON_SENDING);
+    ContextID next = cli->net.states[id].next;
     networker_start_sending(&cli->net, id); // Duplicate registration must not create a cycle.
+    assert(cli->net.states[id].next == next);
     return id;
 }
 
@@ -125,7 +128,7 @@ static void test_rotation(void) {
     return_buffer(&cli, b);
     assert(second.chunks == 1); // Returning memory does not send.
     assert(client_poll(&cli) && second.chunks == 2 && endings == 1);
-    assert(!cli.net.states[b].sending);
+    assert(cli.net.states[b].state == CON_RECEIVING && !cli.net.states[b].next);
 
     return_buffer(&cli, a);
     assert(!client_poll(&cli) && first.chunks == 2 && endings == 2);

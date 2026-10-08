@@ -439,7 +439,7 @@ static void upload_file(bool inline_callbacks) {
     ContextID id;
     assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
 
-    for (size_t turns = 0; cli->net.states[id].sending; turns++) {
+    for (size_t turns = 0; cli->net.states[id].state == CON_SENDING; turns++) {
         assert(turns < 30);
         if (transport.pending) {
             size_t writes = transport.writes;
@@ -449,7 +449,7 @@ static void upload_file(bool inline_callbacks) {
         }
         if (host.pending) {
             assert(host.pending == FILE_READ && host.buffer == &cli->net.send_buffers[id]);
-            assert(cli->net.states[id].send_loading && !cli->net.states[id].send_owned);
+            assert(cli->net.states[id].send_owner == BUFFER_FILESYSTEM);
             size_t writes = transport.writes;
             client_poll(cli);
             assert(transport.writes == writes); // A pending file read blocks the sender.
@@ -483,7 +483,7 @@ static void canceled_or_failed_file_read(void) {
         assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
         client_poll(cli); // Header is sent and returned immediately.
         client_poll(cli); // Source read now owns the network buffer.
-        assert(host.pending == FILE_READ && cli->net.states[id].send_loading);
+        assert(host.pending == FILE_READ && cli->net.states[id].send_owner == BUFFER_FILESYSTEM);
         Buffer retained = cli->net.send_buffers[id];
 
         if (scenario == 0) {
@@ -564,7 +564,7 @@ int request_begin(struct Client* cli, ContextID id) {
 
 int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     assert(transport.enabled && !transport.pending);
-    assert(buffer == &cli->net.send_buffers[id] && cli->net.states[id].send_owned);
+    assert(buffer == &cli->net.send_buffers[id] && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     if (!transport.writes) {
         assert(parse_request(&transport.request, buffer->b, buffer->size) == 0);
         assert(transport.request.kind == REQUEST_BLOB_PUT && valid_blob_request(&transport.request));

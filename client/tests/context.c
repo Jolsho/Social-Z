@@ -56,6 +56,15 @@ static void test_buffer_release(void)
         send[id].cap = (uint32_t)send_cap;
         receive[id].size = send[id].size = 8;
         assert(cli.pool.buckets[0].available == 0);
+
+        const BufferOwner owners[] = {BUFFER_TRANSPORT, BUFFER_FILESYSTEM};
+        for (size_t i = 0; i < sizeof(owners) / sizeof(owners[0]); i++) {
+            cli.net.states[id].send_owner = owners[i];
+            assert(context_release_send_buffer(&cli.net, id) == CLIENT_CONN_BUSY);
+            assert(send[id].b && cli.pool.buckets[0].available == 0);
+        }
+        cli.net.states[id].send_owner = BUFFER_CLIENT;
+
         assert(context_release_recv_buffer(&cli.net, id) == CLIENT_OK);
         assert(context_release_send_buffer(&cli.net, id) == CLIENT_OK);
         assert(!receive[id].b && !receive[id].cap && !receive[id].size);
@@ -185,7 +194,7 @@ static void test_operation_cleanup(void) {
     buffer->b = buffer_pool_pop(&cli.pool, &capacity);
     assert(buffer->b);
     buffer->cap = capacity;
-    cli.net.states[id].send_owned = true;
+    cli.net.states[id].send_owner = BUFFER_TRANSPORT;
     assert(test_networker_parse_response(&cli.net, id, NULL, 1) == CLIENT_PARSE_DONE);
     assert(operation.replies == 2 && operation.cleanups == 2);
     assert(!cli.net.states[id].context && cli.net.states[id].release_pending);

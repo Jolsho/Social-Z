@@ -85,7 +85,8 @@ A context waiting for its host-held buffer is skipped for that turn.
 The result is true while outgoing contexts remain, including waiting ones.
 
 Outgoing contexts form one singly linked list in the networker.
-Links live in context state and require no separate allocations.
+Free and sender lists share one next link because their membership never overlaps.
+ContextState records sender membership through CON_SENDING, without a separate flag.
 Senders register once and leave the list when their request body is complete.
 Cancellation removes the ID before the context can be reused.
 HandlerEntry groups parse_response, sender, and cleanup callbacks.
@@ -103,8 +104,9 @@ Source bytes may then be released even if the host still holds its final pooled 
 
 blob_put_file() uses the same signed request, sender, and reply parser with a readable ciphertext file.
 It reads at most 64 KiB directly into the networking send buffer before each body write.
-send_loading protects that descriptor and its context while filesystem I/O owns it.
-Cancellation defers upload cleanup until the read returns; transport ownership uses send_owned separately.
+send_owner records whether the client, filesystem, or transport owns the networking send buffer.
+Only client ownership permits sending again or returning its allocation to the pool.
+Cancellation defers upload cleanup until an outstanding filesystem read returns.
 The borrowed file callback is restored afterward, and the caller closes or retries its temporary file.
 
 ## Why contexts exist
@@ -120,9 +122,9 @@ A context can then be reused for another exchange.
 
 ## References
 
-- [client/src/networking/networker.h:13](../../client/src/networking/networker.h#L13) defines each connection state record.
-- [client/src/networking/networker.h:32](../../client/src/networking/networker.h#L32) groups states, buffers, and handlers.
-- [client/src/networking/context.h:13](../../client/src/networking/context.h#L13) defines the connection states.
+- [client/src/networking/networker.h:48](../../client/src/networking/networker.h#L48) defines each context state record.
+- [client/src/networking/networker.h:70](../../client/src/networking/networker.h#L70) groups states, buffers, and handlers.
+- [client/src/networking/networker.h:41](../../client/src/networking/networker.h#L41) defines the context states.
 - [client/src/networking/networker.c:52](../../client/src/networking/networker.c#L52) allocates a context from the free list.
 - [client/src/networking/networker.c:68](../../client/src/networking/networker.c#L68) releases a context and its buffers.
 - [client/src/networking/networker.c:107](../../client/src/networking/networker.c#L107) dispatches a response to its parser.

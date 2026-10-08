@@ -11,11 +11,6 @@
 
 #define ID_CAP MAX_CONNS
 
-#define CON_DEAD       ((uint8_t) 0 )
-#define CON_IDLE       ((uint8_t) 1 )
-#define CON_SENDING    ((uint8_t) 2 )
-#define CON_RECEIVING  ((uint8_t) 3 )
-
 static inline bool valid_id(ContextID id) {
     return (id < ID_CAP && id > 0);
 }

@@ -32,7 +32,7 @@ void request_abort(struct Client* cli, ContextID id) {
 
 int request_write(struct Client* cli, ContextID id, struct Buffer* buffer) {
     assert(!pending && buffer == &cli->net.send_buffers[id]);
-    assert(cli->net.states[id].send_owned);
+    assert(cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     assert(parse_request(&sent, buffer->b, buffer->size) == 0);
     pending = buffer;
     return CLIENT_OK;
@@ -72,7 +72,7 @@ int main(void) {
     assert(item && item->received == size && memcmp(item->b, payload, size) == 0);
 
     // Completion keeps the host's original buffer and context reserved until return.
-    assert(cli->net.states[id].release_pending && cli->net.states[id].send_owned);
+    assert(cli->net.states[id].release_pending && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     assert(memcmp(pending->b, request, sizeof(request)) == 0);
     ContextID other = networker_new_context(&cli->net);
     assert(valid_id(other) && other != id);

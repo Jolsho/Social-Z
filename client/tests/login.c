@@ -72,7 +72,8 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buff) {
     Host* host = active_host;
     assert(host && host->cli == cli);
     assert(buff == &cli->net.send_buffers[id]);
-    assert(cli->net.states[id].send_owned && cli->net.states[id].state == CON_RECEIVING);
+    assert(cli->net.states[id].send_owner == BUFFER_TRANSPORT &&
+        cli->net.states[id].state == CON_RECEIVING);
     assert(buff->size <= sizeof(host->request));
     host->id = id;
     host->size = buff->size;

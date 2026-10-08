@@ -30,7 +30,7 @@ void login_cleanup(struct Client* cli, ContextID id) {
 static int login_send_request(struct Client* cli, ContextID id) {
     ConState* state = &cli->net.states[id];
     LoginOperation* login = state->context;
-    if (state->state != CON_IDLE || state->send_owned) {
+    if (state->state != CON_IDLE || state->send_owner != BUFFER_CLIENT) {
         return CLIENT_CONN_BUSY;
     }
 

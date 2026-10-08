@@ -24,12 +24,12 @@ int init_networker(Networker* net) {
         return CLIENT_ERR;
     }
     for (ContextID id = 1; id < MAX_CONNS; id++) {
-        net->states[id].next_free = id + 1;
+        net->states[id].next = id + 1;
 #ifndef PLATFORM_WASM
         net->states[id].fd = -1;
 #endif
     }
-    net->states[MAX_CONNS - 1].next_free = INT16_MAX;
+    net->states[MAX_CONNS - 1].next = INT16_MAX;
     net->free_head = 1;
     return CLIENT_OK;
 }
@@ -56,7 +56,7 @@ ContextID networker_new_context(Networker* net) {
     }
     ContextID id = net->free_head;
     ConState* c = &net->states[id];
-    net->free_head = c->next_free;
+    net->free_head = c->next;
     memset(c, 0, sizeof(ConState));
     c->state = CON_IDLE;
 #ifndef PLATFORM_WASM
@@ -91,7 +91,7 @@ void networker_free_context(Networker* net, ContextID id) {
     context_release_recv_buffer(net, id);
 
     // Retain the ID until transport buffers and filesystem callback state are released.
-    if (state->send_owned || state->send_loading || state->receive_pending) {
+    if (state->send_owner != BUFFER_CLIENT || state->receive_pending) {
         state->release_pending = true;
         return;
     }
@@ -100,7 +100,7 @@ void networker_free_context(Networker* net, ContextID id) {
     net->since_used_last[id] = 0;
 
     memset(state, 0, sizeof(*state));
-    state->next_free = net->free_head;
+    state->next = net->free_head;
     net->free_head = id;
 }
 
@@ -168,11 +168,11 @@ void networker_return_buffer(Networker* net, struct Buffer* buff) {
 
     for (ContextID id = 1; id < MAX_CONNS; id++) {
         ConState* state = &net->states[id];
-        if (buff != &net->send_buffers[id] || !state->send_owned) {
+        if (buff != &net->send_buffers[id] || state->send_owner != BUFFER_TRANSPORT) {
             continue;
         }
 
-        state->send_owned = false;
+        state->send_owner = BUFFER_CLIENT;
         context_release_send_buffer(net, id);
 
         if (state->release_pending) {
