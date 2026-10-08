@@ -6,6 +6,7 @@
 #pragma once
 
 #include "content/package.h"
+#include "content/package_file.h"
 
 #define PACKAGE_ERR -1
 #define PACKAGE_MORE 0
@@ -46,6 +47,16 @@ int parse_package_contents(
 );
 
 int finish_package(PackageParser* parser);
+
+// File metadata uses the same V1 layout. Header input is exactly six bytes.
+// Start with zeroed metadata; header allocates descriptors but no payload buffer.
+int parse_package_file_header(PackageFile* package, const uint8_t* bytes, uint64_t file_size);
+// Input contains count complete u64 sizes, starting at the next descriptor index.
+// Reject lengths outside the file and require the last blob to end exactly at EOF.
+int parse_package_file_sizes(
+    PackageFile* package, uint32_t first, const uint8_t* bytes,
+    uint32_t count, uint64_t file_size
+);
 
 typedef struct PackageMarshaler {
     size_t offset;       // Bytes emitted across the complete wire package.

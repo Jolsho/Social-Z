@@ -26,7 +26,7 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../src/content/feed.c ../src/content/feed_page.c
     ../src/operations/blob_file.c ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
     ../src/networking/dispatch.c
-    ../src/operations/package.c ../src/codec/encrypted_blob_reader.c
+    ../src/operations/package.c ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
     ../src/codec/encrypted_blob.c ../src/codec/package.c ../src/content/package.c
     ../src/codec/blob.c ../src/networking/networker.c ../src/networking/context.c

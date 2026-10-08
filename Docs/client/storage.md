@@ -4,7 +4,8 @@ The host contract is in [sz_client/storage.h](../../client/include/sz_client/sto
 The client manager is in [filesystem/](../../client/src/filesystem/).
 Session tracking, completion polling, the cache index, and single-file LRU eviction are implemented.
 Package preparation, upload, and encrypted blob retrieval use temporary storage.
-Native/browser host adapters and file-backed package content access remain unfinished.
+File-backed package access keeps only blob sizes and offsets in memory.
+Native/browser host adapters remain unfinished.
 
 ## Startup and ownership
 
@@ -126,9 +127,17 @@ Verify authentication, declared length, FINAL, and the whole-ciphertext hash bef
 The completion callback receives a pinned reader after commit and reopen; the caller closes it.
 Cancellation reserves the network ID until pending filesystem work and cleanup finish.
 Admission failure returns STORAGE_FULL after discarding staging; callers can evict and retry.
-Package retrieval still uses its existing in-memory parser until file-backed content access is connected.
+package_get_file() builds on that retrieval and reads only the package header and size table.
+Its PackageFile holds the pinned session and each blob's size and offset in the plaintext file.
+Metadata reads use one pooled scratch buffer; no complete package payload is allocated.
+The size table must account for the exact file length before the caller receives success.
+package_file_read() reads a requested slice into a caller-owned buffer and clips it at the blob's end.
+Only one read may be pending for a package; completion follows the filesystem callback contract.
+package_file_close() releases the descriptors and closes the idle reader, unpinning on completion.
+Cancellation uses the network ContextID during retrieval and destination->file during metadata reads.
+The final callback reports failures after cleanup; rejected closes leave an ID for caller retry.
+The previous in-memory package_get() remains available while callers migrate.
 Post metadata supplies the owner and package key for network misses.
-Expose a local reader and blob offsets/sizes instead of loading every package into memory.
 Feed pages and other small working state can stay in memory.
 
 Browser hosts can use the [Origin Private File System](https://developer.mozilla.org/en-US/docs/Web/API/File_System_API/Origin_private_file_system).

@@ -160,6 +160,47 @@ int finish_package(PackageParser* parser) {
     return parser && parser->state == PACKAGE_END ? PACKAGE_DONE : reject(parser);
 }
 
+int parse_package_file_header(PackageFile* package, const uint8_t* bytes, uint64_t file_size) {
+    uint16_t version = (uint16_t)read_uint(bytes, 2);
+    uint32_t count = (uint32_t)read_uint(bytes + 2, 4);
+    if (version != 1 || !count || file_size < PACKAGE_HEADER_BYTES ||
+        count > (file_size - PACKAGE_HEADER_BYTES) / PACKAGE_BLOB_SIZE_BYTES ||
+        (uint64_t)count * sizeof(PackageFileBlob) > SIZE_MAX) {
+        return PACKAGE_ERR;
+    }
+
+    package->blobs = calloc(count, sizeof(*package->blobs));
+    if (!package->blobs) {
+        return PACKAGE_ERR;
+    }
+    package->blob_count = count;
+    return PACKAGE_MORE;
+}
+
+int parse_package_file_sizes(
+    PackageFile* package, uint32_t first, const uint8_t* bytes,
+    uint32_t count, uint64_t file_size
+) {
+    uint64_t offset = first
+        ? package->blobs[first - 1].offset + package->blobs[first - 1].size
+        : PACKAGE_HEADER_BYTES + (uint64_t)package->blob_count * PACKAGE_BLOB_SIZE_BYTES;
+
+    for (uint32_t i = first; i < first + count; i++) {
+        uint64_t size = read_uint(bytes, PACKAGE_BLOB_SIZE_BYTES);
+        if (size > file_size - offset) {
+            return PACKAGE_ERR;
+        }
+        package->blobs[i] = (PackageFileBlob){.offset = offset, .size = size};
+        offset += size;
+        bytes += PACKAGE_BLOB_SIZE_BYTES;
+    }
+
+    if (first + count == package->blob_count) {
+        return offset == file_size ? PACKAGE_DONE : PACKAGE_ERR;
+    }
+    return PACKAGE_MORE;
+}
+
 static void write_uint(uint8_t* bytes, uint64_t value, size_t size) {
     while (size) {
         bytes[--size] = (uint8_t)value;
