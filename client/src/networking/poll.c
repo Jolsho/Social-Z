@@ -8,6 +8,7 @@
 void networker_start_sending(Networker* net, ContextID id) {
     ConState* state = &net->states[id];
     if (state->state == CON_SENDING || state->state == CON_DEAD ||
+        state->state == CON_CLOSING ||
         state->handler_id >= net->handlers_count ||
         !net->handlers[state->handler_id].sender) {
         return;

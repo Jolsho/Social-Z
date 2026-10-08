@@ -143,7 +143,7 @@ static void successful_upload(bool inline_callbacks) {
     if (!inline_callbacks) {
         assert(cli->net.states[id].context); // Body sent, but storage has not been acknowledged.
         assert(reply(cli, id) == CLIENT_PARSE_DONE);
-        assert(cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_CLOSING);
         return_pending(cli, id);
     } else {
         assert(response == CLIENT_PARSE_DONE);
@@ -185,10 +185,10 @@ static void cancelled_uploads(void) {
         } else {
             assert(client_cancel_request(cli, id) == CLIENT_OK);
         }
-        assert(cli->net.states[id].release_pending && !cli->net.states[id].context);
+        assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
         assert(!client_poll(cli) && writes == 1);
         return_pending(cli, id);
-        assert(!cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_DEAD);
         destroy_client(cli);
     }
 }

@@ -78,7 +78,7 @@ int context_send_request(Networker* net, ContextID id) {
     ConState* state = &net->states[id];
     state->state = CON_RECEIVING;
     if (request_begin(net->client, id) != CLIENT_OK) {
-        networker_free_context(net, id);
+        networker_close_context(net, id);
         return CLIENT_ERR;
     }
 

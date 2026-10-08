@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "networking/networker.h"
 #include "filesystem/filesystem.h"
 
 // Open cached plaintext by ciphertext hash, or fetch/decrypt into local storage on a miss.
@@ -22,4 +23,4 @@ int blob_file_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
 );
-void blob_file_cleanup(struct Client* cli, ContextID id);
+CleanupResult blob_file_cleanup(struct Client* cli, ContextID id);

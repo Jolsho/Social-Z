@@ -56,23 +56,22 @@ static void finish(struct Client* cli, StorageID id, BlobDownload* download) {
     sodium_memzero(download, sizeof(*download));
     free(download);
 
-    // Prevent registered cleanup from canceling the successfully transferred file session.
-    cli->net.states[network].context = NULL;
-    cli->net.states[network].receive_pending = false;
-    networker_free_context(&cli->net, network);
+    // Operation resources are gone; release networking without canceling the transferred file.
+    networker_cleanup_done(&cli->net, network);
     ready(cli, id, context);
 }
 
-void blob_file_cleanup(struct Client* cli, ContextID id) {
+CleanupResult blob_file_cleanup(struct Client* cli, ContextID id) {
     BlobDownload* download = cli->net.states[id].context;
     if (!download) {
-        return;
+        return CLEANUP_DONE;
     }
     if (download->result == STORAGE_OK) {
         download->result = STORAGE_ERROR;
     }
-    // The filesystem callback retains download after networking clears its context pointer.
+    // Keep download attached while cancellation waits for file I/O and close completion.
     filesystem_cancel(&cli->fs, download->file);
+    return CLEANUP_WAIT;
 }
 
 static void file_ready(struct Client* cli, StorageID id, void* context) {
@@ -160,7 +159,7 @@ int blob_get_file(
     }
     BlobDownload* download = calloc(1, sizeof(*download));
     if (!download) {
-        networker_free_context(&cli->net, network);
+        networker_close_context(&cli->net, network);
         return CLIENT_ERR;
     }
     *download = (BlobDownload){
@@ -176,14 +175,13 @@ int blob_get_file(
     if (!download->file) {
         sodium_memzero(download, sizeof(*download));
         free(download);
-        networker_free_context(&cli->net, network);
+        networker_close_context(&cli->net, network);
         return CLIENT_CONN_BUSY;
     }
 
     ConState* state = &cli->net.states[network];
     state->handler_id = HANDLER_ID_BLOB_FILE;
     state->context = download;
-    state->receive_pending = true;
     *id = network;
     return CLIENT_OK;
 }

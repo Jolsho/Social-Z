@@ -72,11 +72,11 @@ int main(void) {
     assert(item && item->received == size && memcmp(item->b, payload, size) == 0);
 
     // Completion keeps the host's original buffer and context reserved until return.
-    assert(cli->net.states[id].release_pending && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
+    assert(cli->net.states[id].state == CON_CLOSING && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     assert(memcmp(pending->b, request, sizeof(request)) == 0);
     ContextID other = networker_new_context(&cli->net);
     assert(valid_id(other) && other != id);
-    networker_free_context(&cli->net, other);
+    networker_close_context(&cli->net, other);
     client_return_buffer(cli, pending);
     pending = NULL;
     assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
@@ -91,7 +91,7 @@ int main(void) {
     chunk[0] ^= 1;
     assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
     assert(!ht_lookup(&cli->blob_store.table, &hash));
-    assert(cli->net.states[id].release_pending);
+    assert(cli->net.states[id].state == CON_CLOSING);
     client_return_buffer(cli, pending);
     pending = NULL;
 

@@ -82,13 +82,13 @@ static void test_request(int failure, bool early, bool synchronous) {
         assert(aborts == 0);
     }
     assert(!cli->net.states[id].context);
-    assert(cli->net.states[id].state == CON_DEAD);
+    assert(cli->net.states[id].state == (pending ? CON_CLOSING : CON_DEAD));
 
     if (pending) {
-        assert(cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_CLOSING);
         ContextID other = networker_new_context(&cli->net);
         assert(other != id);
-        networker_free_context(&cli->net, other);
+        networker_close_context(&cli->net, other);
         client_return_buffer(cli, pending);
         pending = NULL;
     }
@@ -111,7 +111,7 @@ static void test_cancel(bool release) {
     assert(test_parse_response(cli, id, NULL, 0) == CLIENT_ERR);
     assert(client_cancel_request(cli, id) == CLIENT_ERR);
     if (pending) {
-        assert(cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_CLOSING);
         client_return_buffer(cli, pending);
         pending = NULL;
     }

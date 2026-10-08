@@ -8,7 +8,8 @@ Networking is organized around request contexts.
 A ContextID refers to the state used for an exchange.
 The client can associate send and receive buffers with that context.
 
-A context can be dead, idle, sending, or receiving.
+A context can be dead, idle, sending, receiving, or closing.
+Dead contexts are available for reuse; closing contexts still have ownership to drain.
 It also records which parser should handle the response.
 Released contexts are put back on a free list.
 
@@ -77,6 +78,23 @@ The networker keeps references to its owning Client and buffer pool.
 Parser, sender, and cleanup callbacks take Client* directly.
 Host transport hooks receive that same Client*.
 
+## Cleanup
+
+client_cancel_request() first aborts transport delivery, then closes the context.
+networker_close_context() enters CON_CLOSING and invokes the registered cleanup once.
+Cleanup returns CLEANUP_DONE if it released the operation resources immediately.
+It returns CLEANUP_WAIT if a later filesystem callback must finish the job.
+During that wait, the operation remains attached through the context pointer.
+Closing contexts reject parsing and resume calls, and cannot be reused.
+
+The final callback releases its operation resources and calls networker_cleanup_done().
+Successful downloads call this directly after handing the file to their caller.
+They do not run the cancellation cleanup handler.
+Networking clears the operation pointer and recycles the ID once the send buffer belongs to the client.
+If transport still owns that buffer, its eventual return completes release.
+Both callback orders follow the same rule: no operation state and no host-owned buffer before reuse.
+Drain filesystem callbacks and return transport buffers before destroying the client.
+
 ## Host poll
 
 Call client_poll(client) after delivering host events, independently of rendering.
@@ -122,12 +140,12 @@ A context can then be reused for another exchange.
 
 ## References
 
-- [client/src/networking/networker.h:48](../../client/src/networking/networker.h#L48) defines each context state record.
-- [client/src/networking/networker.h:70](../../client/src/networking/networker.h#L70) groups states, buffers, and handlers.
-- [client/src/networking/networker.h:41](../../client/src/networking/networker.h#L41) defines the context states.
-- [client/src/networking/networker.c:52](../../client/src/networking/networker.c#L52) allocates a context from the free list.
-- [client/src/networking/networker.c:68](../../client/src/networking/networker.c#L68) releases a context and its buffers.
-- [client/src/networking/networker.c:107](../../client/src/networking/networker.c#L107) dispatches a response to its parser.
+- [client/src/networking/networker.h:54](../../client/src/networking/networker.h#L54) defines each context state record.
+- [client/src/networking/networker.h:74](../../client/src/networking/networker.h#L74) groups states, buffers, and handlers.
+- [client/src/networking/networker.h:46](../../client/src/networking/networker.h#L46) defines the context states.
+- [client/src/networking/networker.c:54](../../client/src/networking/networker.c#L54) allocates a context from the free list.
+- [client/src/networking/networker.c:71](../../client/src/networking/networker.c#L71) releases a context and its buffers.
+- [client/src/networking/networker.c:118](../../client/src/networking/networker.c#L118) dispatches a response to its parser.
 - [client/src/networking/context.c:36](../../client/src/networking/context.c#L36) ensures a buffer has sufficient capacity.
 - [client/src/networking/dispatch.c](../../client/src/networking/dispatch.c) registers internal response handlers.
 

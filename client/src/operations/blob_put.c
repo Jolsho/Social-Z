@@ -32,14 +32,16 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
     free(upload);
 }
 
-void blob_put_cleanup(struct Client* cli, ContextID id) {
-    // A canceled filesystem read still owns the buffer and its callback state.
-    if (cli->net.states[id].send_owner != BUFFER_FILESYSTEM) {
-        BlobUpload* upload = cli->net.states[id].context;
-        if (upload) {
-            release_upload(cli, upload);
-        }
+CleanupResult blob_put_cleanup(struct Client* cli, ContextID id) {
+    // The filesystem read must return before its callback state can be freed.
+    if (cli->net.states[id].send_owner == BUFFER_FILESYSTEM) {
+        return CLEANUP_WAIT;
     }
+    BlobUpload* upload = cli->net.states[id].context;
+    if (upload) {
+        release_upload(cli, upload);
+    }
+    return CLEANUP_DONE;
 }
 
 static void file_read(struct Client* cli, StorageID file, void* context) {
@@ -47,10 +49,10 @@ static void file_read(struct Client* cli, StorageID file, void* context) {
     ContextID id = upload->context;
     ConState* state = &cli->net.states[id];
     state->send_owner = BUFFER_CLIENT;
-    if (state->state == CON_DEAD) {
+    if (state->state == CON_CLOSING) {
         // Cleanup was deferred. No context reuse or buffer release was allowed before this read.
         release_upload(cli, upload);
-        networker_free_context(&cli->net, id);
+        networker_cleanup_done(&cli->net, id);
         return;
     }
 
@@ -85,7 +87,7 @@ static int start_upload(
     BlobUpload* upload = calloc(1, sizeof(*upload));
     state->context = upload;
     if (!upload) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -98,7 +100,7 @@ static int start_upload(
         .ciphertext_size = size,
     };
     if (sign_blob_request(&upload->request, &cli->keys.priv) != 0) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -208,6 +210,6 @@ int blob_put_handle_response(
         parse_blob_put_response(&status, bytes, size) == 0 && status == BLOB_PUT_STORED) {
         result = CLIENT_PARSE_DONE;
     }
-    networker_free_context(&cli->net, id);
+    networker_close_context(&cli->net, id);
     return result;
 }

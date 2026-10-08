@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "networking/networker.h"
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
 #include "content/package.h"
@@ -29,4 +30,4 @@ int package_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
 );
-void package_cleanup(struct Client* cli, ContextID id);
+CleanupResult package_cleanup(struct Client* cli, ContextID id);

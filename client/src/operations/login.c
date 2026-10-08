@@ -11,7 +11,7 @@
 #include <sodium.h>
 #include <stdlib.h>
 
-void login_cleanup(struct Client* cli, ContextID id) {
+CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     if (cli->login_id == id) {
         LoginOperation* login = cli->net.states[id].context;
         blob_discard_partial(cli, id, &login->blob);
@@ -25,6 +25,8 @@ void login_cleanup(struct Client* cli, ContextID id) {
         free(login);
         cli->login_id = 0;
     }
+
+    return CLEANUP_DONE;
 }
 
 static int login_send_request(struct Client* cli, ContextID id) {
@@ -38,7 +40,7 @@ static int login_send_request(struct Client* cli, ContextID id) {
     uint32_t size = 6 + account_username_size(login->username);
 
     if (buffer_ensure_min_cap(&cli->pool, request, size) != CLIENT_OK) {
-        networker_free_context(&cli->net, id);
+        networker_close_context(&cli->net, id);
         return CLIENT_ERR;
     }
 
@@ -77,7 +79,7 @@ int client_login(
 
     LoginOperation* login = calloc(1, sizeof(*login));
     if (!login) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
     cli->net.states[context].handler_id = HANDLER_ID_USER_DATA;
@@ -87,7 +89,7 @@ int client_login(
     size_t capacity = password_size;
     uint8_t* secret = buffer_pool_pop(&cli->pool, &capacity);
     if (!secret) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -196,7 +198,7 @@ int login_handle_response(
     }
 
 done:
-    networker_free_context(&cli->net, id);
+    networker_close_context(&cli->net, id);
 
     return r;
 }

@@ -88,8 +88,8 @@ static void test_exhaustion_and_reuse(void)
         assert(cli.net.states[id].state == CON_IDLE);
     }
     assert(networker_new_context(&cli.net) == -1);
-    networker_free_context(&cli.net, MAX_CONNS - 1);
-    networker_free_context(&cli.net, MAX_CONNS - 1);
+    networker_close_context(&cli.net, MAX_CONNS - 1);
+    networker_close_context(&cli.net, MAX_CONNS - 1);
     assert(networker_new_context(&cli.net) == MAX_CONNS - 1);
     assert(networker_new_context(&cli.net) == -1);
     destroy_networker(&cli.net);
@@ -147,10 +147,11 @@ typedef struct TestOperation {
     size_t cleanups;
 } TestOperation;
 
-static void cleanup_operation(struct Client* cli, ContextID id) {
+static CleanupResult cleanup_operation(struct Client* cli, ContextID id) {
     TestOperation* operation = cli->net.states[id].context;
     assert(operation);
     operation->cleanups++;
+    return CLEANUP_DONE;
 }
 
 static int parse_operation(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed) {
@@ -160,7 +161,7 @@ static int parse_operation(struct Client* cli, ContextID id, uint8_t* bytes, uin
     assert(operation);
     operation->replies++;
     if (size) {
-        networker_free_context(&cli->net, id);
+        networker_close_context(&cli->net, id);
         return CLIENT_PARSE_DONE;
     }
     return CLIENT_OK;
@@ -180,8 +181,8 @@ static void test_operation_cleanup(void) {
     cli.net.states[id].handler_id = 1;
     cli.net.states[id].context = &operation;
     assert(test_networker_parse_response(&cli.net, id, NULL, 0) == CLIENT_OK);
-    networker_free_context(&cli.net, id);
-    networker_free_context(&cli.net, id);
+    networker_close_context(&cli.net, id);
+    networker_close_context(&cli.net, id);
     assert(operation.replies == 1 && operation.cleanups == 1);
     assert(!cli.net.states[id].context);
 
@@ -197,9 +198,9 @@ static void test_operation_cleanup(void) {
     cli.net.states[id].send_owner = BUFFER_TRANSPORT;
     assert(test_networker_parse_response(&cli.net, id, NULL, 1) == CLIENT_PARSE_DONE);
     assert(operation.replies == 2 && operation.cleanups == 2);
-    assert(!cli.net.states[id].context && cli.net.states[id].release_pending);
+    assert(!cli.net.states[id].context && cli.net.states[id].state == CON_CLOSING);
     assert(cli.pool.buckets[0].available == 0);
-    networker_free_context(&cli.net, id);
+    networker_close_context(&cli.net, id);
     networker_return_buffer(&cli.net, buffer);
     assert(operation.cleanups == 2 && cli.pool.buckets[0].available == 1);
 
@@ -314,6 +315,63 @@ static void test_response_flow(void) {
     destroy_networker(&cli.net);
 }
 
+static CleanupResult wait_cleanup(struct Client* cli, ContextID id) {
+    TestOperation* operation = cli->net.states[id].context;
+    operation->cleanups++;
+    return CLEANUP_WAIT;
+}
+
+static void test_delayed_cleanup(void) {
+    for (int return_first = 0; return_first < 2; return_first++) {
+        struct Client cli = {0};
+        assert(init_test_networker(&cli) == CLIENT_OK);
+        assert(buffer_pool_init(&cli.pool, 256, 1, 4096, 1, 65536, 1) == 0);
+        const HandlerEntry handlers[] = {{0}, {parse_operation, wait_cleanup}};
+        cli.net.handlers = handlers;
+        cli.net.handlers_count = 2;
+        TestOperation operation = {0};
+        ContextID id = networker_new_context(&cli.net);
+        cli.net.states[id].handler_id = 1;
+        cli.net.states[id].context = &operation;
+        Buffer* buffer = &cli.net.send_buffers[id];
+        assert(buffer_ensure_min_cap(&cli.pool, buffer, 1) == CLIENT_OK);
+        cli.net.states[id].send_owner = BUFFER_TRANSPORT;
+
+        networker_close_context(&cli.net, id);
+        networker_close_context(&cli.net, id);
+        assert(operation.cleanups == 1 && cli.net.states[id].context == &operation);
+        assert(cli.net.states[id].state == CON_CLOSING);
+        uint64_t consumed = 99;
+        assert(networker_parse_response(&cli.net, id, NULL, 1, &consumed) == CLIENT_ERR);
+        assert(consumed == 0 && operation.replies == 0);
+        assert(networker_cancel_request(&cli.net, id) == CLIENT_ERR);
+
+        if (return_first) {
+            networker_return_buffer(&cli.net, buffer);
+            assert(cli.net.states[id].context == &operation);
+            assert(cli.net.states[id].state == CON_CLOSING);
+        } else {
+            networker_cleanup_done(&cli.net, id);
+            assert(!cli.net.states[id].context && cli.net.states[id].state == CON_CLOSING);
+            assert(buffer->b); // Operation is gone, but transport still owns its pooled copy.
+        }
+        ContextID other = networker_new_context(&cli.net);
+        assert(other > 0 && other != id);
+        networker_close_context(&cli.net, other);
+
+        if (return_first) {
+            networker_cleanup_done(&cli.net, id);
+        } else {
+            networker_return_buffer(&cli.net, buffer);
+        }
+        assert(operation.cleanups == 1 && cli.net.states[id].state == CON_DEAD);
+        assert(!buffer->b && cli.pool.buckets[0].available == 1);
+        assert(networker_new_context(&cli.net) == id);
+        destroy_networker(&cli.net);
+        buffer_pool_destroy(&cli.pool);
+    }
+}
+
 int main(void)
 {
     test_invalid_contexts();
@@ -323,6 +381,7 @@ int main(void)
     test_shutdown_returns_buffers();
     test_operation_cleanup();
     test_response_flow();
+    test_delayed_cleanup();
     puts("Context tests passed.");
     return 0;
 }

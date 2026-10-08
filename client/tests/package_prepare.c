@@ -460,7 +460,7 @@ static void upload_file(bool inline_callbacks) {
     assert(transport.ends == 1 && transport.received == host.files[file].size);
     if (!inline_callbacks) {
         assert(upload_reply(cli, id) == CLIENT_PARSE_DONE);
-        assert(cli->net.states[id].release_pending && transport.pending);
+        assert(cli->net.states[id].state == CON_CLOSING && transport.pending);
         return_send_buffer(cli);
     } else {
         assert(transport.response == CLIENT_PARSE_DONE);
@@ -496,16 +496,16 @@ static void canceled_or_failed_file_read(void) {
             host.fail = FILE_READ;
         }
         if (scenario < 2) {
-            assert(cli->net.states[id].release_pending && !cli->net.states[id].context);
+            assert(cli->net.states[id].state == CON_CLOSING && cli->net.states[id].context);
             assert(cli->net.send_buffers[id].b == retained.b);
             ContextID other = networker_new_context(&cli->net);
             assert(other != id); // Cancellation cannot recycle a filesystem-owned descriptor.
-            networker_free_context(&cli->net, other);
+            networker_close_context(&cli->net, other);
         }
 
         complete(cli);
         client_poll(cli);
-        assert(cli->net.states[id].state == CON_DEAD && !cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_DEAD);
         assert(!cli->net.send_buffers[id].b && !cli->net.send_head);
         assert(transport.writes == 1 && !transport.ends);
         assert(transport.aborts == (scenario == 1 ? 0 : 1));
@@ -527,7 +527,7 @@ static void cancel_retained_upload_buffer(void) {
     client_poll(cli);
     assert(transport.pending);
     assert(client_cancel_request(cli, id) == CLIENT_OK);
-    assert(cli->net.states[id].release_pending && !cli->net.states[id].context);
+    assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
     assert(cli->fs.sessions[file].resume == ready);
 
     // No file read is pending: files may close while transport still retains its header copy.
@@ -535,7 +535,7 @@ static void cancel_retained_upload_buffer(void) {
     close_file(cli, source);
     assert(transport.pending && cli->net.send_buffers[id].b);
     return_send_buffer(cli);
-    assert(!cli->net.states[id].release_pending && !cli->net.send_buffers[id].b);
+    assert(cli->net.states[id].state == CON_DEAD && !cli->net.send_buffers[id].b);
     destroy_client(cli);
 }
 

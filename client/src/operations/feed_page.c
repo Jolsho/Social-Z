@@ -20,7 +20,7 @@ typedef struct FeedPageLoad {
     Feed* destination; // Borrowed Feed stays stable even if its page vector grows.
 } FeedPageLoad;
 
-void feed_page_cleanup(struct Client* cli, ContextID id) {
+CleanupResult feed_page_cleanup(struct Client* cli, ContextID id) {
     FeedPageLoad* load = cli->net.states[id].context;
     if (load) {
         encrypted_blob_clear(cli, id, &load->blob);
@@ -31,6 +31,8 @@ void feed_page_cleanup(struct Client* cli, ContextID id) {
         sodium_memzero(load, sizeof(*load));
         free(load);
     }
+
+    return CLEANUP_DONE;
 }
 
 static int feed_page_plaintext(
@@ -74,7 +76,7 @@ int feed_page_get(
     FeedPageLoad* load = calloc(1, sizeof(*load));
     state->context = load;
     if (!load) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -82,7 +84,7 @@ int feed_page_get(
     load->page_number = page_number;
     load->destination = destination;
     if (buffer_ensure_min_cap(&cli->pool, &load->plaintext, FEED_PAGE_MAX_SIZE) != CLIENT_OK) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -114,6 +116,6 @@ int feed_page_handle_response(
         feed_page_destroy(&page);
     }
 
-    networker_free_context(&cli->net, id);
+    networker_close_context(&cli->net, id);
     return result;
 }

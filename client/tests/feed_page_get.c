@@ -146,7 +146,7 @@ static void successful_load(size_t fragment) {
     assert(cli->feed.current_page_number == 7);
     StoreItem* cached = store_get_item(&cli->blob_store, &hash);
     assert(cached && memcmp(cached->b, wire.b, wire.size) == 0);
-    assert(cli->net.states[id].release_pending);
+    assert(cli->net.states[id].state == CON_CLOSING);
     return_request(cli, id);
 
     // Loading the cached page replaces its contents without appending a duplicate page.
@@ -183,7 +183,7 @@ static void failed_loads(void) {
         int result = reply(cli, id, &wire, &hash, 0, limit);
         if (failure == 4) {
             assert(result == CLIENT_OK);
-            networker_free_context(&cli->net, id);
+            networker_close_context(&cli->net, id);
             assert(!ht_lookup(&cli->blob_store.table, &hash));
         } else {
             assert(result == CLIENT_ERR);

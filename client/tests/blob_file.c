@@ -405,7 +405,7 @@ static void failures(void) {
         if (before_open) {
             if (scenario == CANCEL_OPEN) {
                 assert(client_cancel_request(cli, id) == CLIENT_OK);
-                assert(cli->net.states[id].release_pending);
+                assert(cli->net.states[id].state == CON_CLOSING);
             }
             drain(cli);
         } else {
@@ -479,11 +479,11 @@ static void failures(void) {
                         } else {
                             assert(client_cancel_request(cli, id) == CLIENT_OK);
                         }
-                        assert(cli->net.states[id].release_pending);
+                        assert(cli->net.states[id].state == CON_CLOSING);
                         assert(host.buffer->b == held.b && host.buffer->size == held.size);
                         ContextID other = networker_new_context(&cli->net);
                         assert(other > 0 && other != id);
-                        networker_free_context(&cli->net, other);
+                        networker_close_context(&cli->net, other);
                         break;
                     }
                     if (scenario == WRITE_FAILURE) {
@@ -491,7 +491,8 @@ static void failures(void) {
                     }
                     complete(cli);
                     client_poll(cli);
-                    if (cli->net.states[id].state == CON_DEAD) {
+                    if (cli->net.states[id].state == CON_CLOSING ||
+                        cli->net.states[id].state == CON_DEAD) {
                         break;
                     }
                 }
@@ -511,7 +512,7 @@ static void failures(void) {
         }
         assert(completions == 1 && result != STORAGE_OK);
         assert(!host.cached.bytes && !file_cache_contains(&cli->fs.cache, &hash));
-        assert(!cli->net.states[id].receive_pending && !cli->net.states[id].release_pending);
+        assert(cli->net.states[id].state == CON_DEAD);
         if (host.reject_close) {
             assert(cli->fs.sessions[output].state == FS_IDLE);
             host.reject_close = false;

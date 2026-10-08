@@ -49,9 +49,10 @@ void request_abort(struct Client* cli, ContextID id) {
     aborts++;
 }
 
-static void cleanup(struct Client* cli, ContextID id) {
+static CleanupResult cleanup(struct Client* cli, ContextID id) {
     Transfer* transfer = cli->net.states[id].context;
     transfer->cleanups++;
+    return CLEANUP_DONE;
 }
 
 static int send_next(struct Client* cli, ContextID id) {
@@ -138,7 +139,7 @@ static void test_rotation(void) {
 
     // Cancelling after sending still waits for retained buffers before context reuse.
     assert(client_cancel_request(&cli, a) == CLIENT_OK);
-    assert(first.cleanups == 1 && cli.net.states[a].release_pending);
+    assert(first.cleanups == 1 && cli.net.states[a].state == CON_CLOSING);
     return_buffer(&cli, a);
     return_buffer(&cli, b);
     destroy_networker(&cli.net);

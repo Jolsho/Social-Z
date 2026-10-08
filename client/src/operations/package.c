@@ -26,7 +26,7 @@ typedef struct PackageLoad {
     Package* destination;
 } PackageLoad;
 
-void package_cleanup(struct Client* cli, ContextID id) {
+CleanupResult package_cleanup(struct Client* cli, ContextID id) {
     PackageLoad* load = cli->net.states[id].context;
     if (load) {
         // Keep completed ciphertext cached; discard partial transfer and provisional plaintext.
@@ -35,6 +35,8 @@ void package_cleanup(struct Client* cli, ContextID id) {
         sodium_memzero(load, sizeof(*load));
         free(load);
     }
+
+    return CLEANUP_DONE;
 }
 
 int package_get(
@@ -61,7 +63,7 @@ int package_get(
     PackageLoad* load = calloc(1, sizeof(*load));
     state->context = load;
     if (!load) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -109,6 +111,6 @@ int package_handle_response(
         }
     }
 
-    networker_free_context(&cli->net, id);
+    networker_close_context(&cli->net, id);
     return result;
 }

@@ -135,7 +135,7 @@ static void successful_load(size_t size, size_t encrypted_chunk, size_t fragment
     }
     StoreItem* cached = store_get_item(&cli->blob_store, &hash);
     assert(cached && memcmp(cached->b, wire.b, wire.size) == 0);
-    assert(!cli->net.states[id].context && cli->net.states[id].release_pending);
+    assert(!cli->net.states[id].context && cli->net.states[id].state == CON_CLOSING);
     assert(memcmp(pending->b, request, sizeof(request)) == 0);
     client_return_buffer(cli, pending);
     pending = NULL;
@@ -173,7 +173,7 @@ static void failed_loads(void) {
         int result = deliver(cli, id, &wire, &advertised, 5, limit);
         if (failure == 3) {
             assert(result == CLIENT_OK && cli->net.states[id].context);
-            networker_free_context(&cli->net, id);
+            networker_close_context(&cli->net, id);
             assert(!ht_lookup(&cli->blob_store.table, &hash));
         } else {
             assert(result == CLIENT_ERR);

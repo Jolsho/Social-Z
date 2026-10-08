@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "networking/networker.h"
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
 
@@ -18,4 +19,4 @@ int blob_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
 );
-void blob_cleanup(struct Client* cli, ContextID id);
+CleanupResult blob_cleanup(struct Client* cli, ContextID id);

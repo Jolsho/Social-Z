@@ -10,12 +10,14 @@
 #include "networking/dispatch.h"
 #include <stdlib.h>
 
-void blob_cleanup(struct Client* cli, ContextID id) {
+CleanupResult blob_cleanup(struct Client* cli, ContextID id) {
     BlobTransfer* transfer = cli->net.states[id].context;
     if (transfer) {
         blob_discard_partial(cli, id, transfer);
         free(transfer);
     }
+
+    return CLEANUP_DONE;
 }
 
 int blob_get(
@@ -37,7 +39,7 @@ int blob_get(
     state->handler_id = HANDLER_ID_BLOB;
     state->context = calloc(1, sizeof(BlobTransfer));
     if (!state->context) {
-        networker_free_context(&cli->net, context);
+        networker_close_context(&cli->net, context);
         return CLIENT_ERR;
     }
 
@@ -48,7 +50,7 @@ int blob_get(
 int blob_send_get(struct Client* cli, ContextID id, const Key* owner, const HashT* label) {
     Buffer* buffer = &cli->net.send_buffers[id];
     if (buffer_ensure_min_cap(&cli->pool, buffer, BLOB_GET_REQUEST_SIZE) != CLIENT_OK) {
-        networker_free_context(&cli->net, id);
+        networker_close_context(&cli->net, id);
         return CLIENT_ERR;
     }
 
@@ -71,7 +73,7 @@ int blob_handle_response(
     BlobTransfer* transfer = cli->net.states[id].context;
     int result = parse_blob(cli, id, transfer, bytes, size, NULL);
     if (result != CLIENT_OK) {
-        networker_free_context(&cli->net, id);
+        networker_close_context(&cli->net, id);
     }
 
     return result;

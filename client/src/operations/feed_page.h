@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "networking/networker.h"
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
 #include "content/feed.h"
@@ -27,4 +28,4 @@ int feed_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
 );
-void feed_page_cleanup(struct Client* cli, ContextID id);
+CleanupResult feed_page_cleanup(struct Client* cli, ContextID id);

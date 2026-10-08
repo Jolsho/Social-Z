@@ -19,13 +19,18 @@ typedef int (*ResponseParser)(
 // Return CLIENT_OK; stop sending when the request body is complete.
 // An error lets networking cancel and clean the context.
 typedef int (*Sender)(struct Client* cli, ContextID id);
-typedef void (*ParseStateCleanup)(struct Client* cli, ContextID id);
+typedef enum CleanupResult {
+    CLEANUP_DONE,
+    CLEANUP_WAIT,
+} CleanupResult;
+
+typedef CleanupResult (*ParseStateCleanup)(struct Client* cli, ContextID id);
 
 typedef struct HandlerEntry {
     ResponseParser parse_response;
 
-    // Runs once at context close, before networking buffers are released.
-    // Release resources or defer host-owned ones to their completion; do not free the context recursively.
+    // Runs once on close. DONE means operation resources are released.
+    // WAIT keeps context until the last callback calls networker_cleanup_done().
     ParseStateCleanup cleanup;
 
     Sender sender; // Optional; response-only operations leave this NULL.
@@ -43,6 +48,7 @@ typedef enum ContextState {
     CON_IDLE,
     CON_SENDING,
     CON_RECEIVING,
+    CON_CLOSING, // No delivery; operation cleanup or a host buffer return is still pending.
 } ContextState;
 
 typedef struct __attribute__((packed)) {
@@ -50,12 +56,10 @@ typedef struct __attribute__((packed)) {
     uint8_t     handler_id;
     ContextID   next; // Free-list or sender-list link; a context belongs to at most one.
     BufferOwner send_owner;
-    bool        release_pending;
-    bool        receive_pending; // A download file callback still owns its buffers/state.
     bool        response_paused; // Host retains any unconsumed response bytes.
     bool        request_started; // The host accepted begin; cancellation must abort its transport.
 
-    // Shared state for response parsing and sending; cleanup releases its owned resources.
+    // Operation state stays attached through CLOSING until cleanup reports completion.
     void*       context;
 
 #ifndef PLATFORM_WASM
@@ -97,7 +101,11 @@ typedef struct {
 int init_networker(Networker* net);
 void destroy_networker(Networker* net);
 ContextID networker_new_context(Networker* net);
-void networker_free_context(Networker* net, ContextID id);
+// Stop dispatch/sending and run registered cleanup once. Host-owned resources may delay release.
+void networker_close_context(Networker* net, ContextID id);
+// Call only after operation resources are released or handed to their caller.
+// Also finishes a successful operation directly, without running cancellation cleanup.
+void networker_cleanup_done(Networker* net, ContextID id);
 
 int networker_parse_response(
     Networker* net, ContextID id, uint8_t* bytes,

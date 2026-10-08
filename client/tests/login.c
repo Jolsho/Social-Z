@@ -247,7 +247,7 @@ static void failures_and_cleanup(void) {
     reply_metadata(reply, blob, &identity.pub);
     assert(test_parse_response(host.cli, unrelated, reply, ACCOUNT_RESPONSE_METADATA_SIZE) == CLIENT_ERR);
     assert(host.cli->login_id == host.id);
-    networker_free_context(&host.cli->net, unrelated);
+    networker_close_context(&host.cli->net, unrelated);
     resolve(&host, blob, &identity.pub);
     uint8_t first[HASH_SIZE + sizeof(uint64_t) + 1];
     HashT hash = blob_hash(blob);
@@ -356,7 +356,7 @@ static void retained_requests(void) {
 
     // All replies can arrive while the runtime still holds the outgoing buffer.
     assert(deliver_blob(&host, blob, 5) == CLIENT_PARSE_DONE);
-    assert(host.calls == 1 && host.cli->net.states[first].release_pending);
+    assert(host.calls == 1 && host.cli->net.states[first].state == CON_CLOSING);
     assert(memcmp(request->b + 6, "alice", 5) == 0);
     assert(host.cli->net.free_head != first);
     client_return_buffer(host.cli, request);

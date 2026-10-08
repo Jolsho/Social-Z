@@ -17,10 +17,11 @@ static int parse_transfer(struct Client* cli, ContextID id, uint8_t* bytes, uint
     return parse_blob(cli, id, cli->net.states[id].context, bytes, size, NULL);
 }
 
-static void cleanup_transfer(struct Client* cli, ContextID id) {
+static CleanupResult cleanup_transfer(struct Client* cli, ContextID id) {
     BlobTransfer* transfer = cli->net.states[id].context;
     blob_discard_partial(cli, id, transfer);
     free(transfer);
+    return CLEANUP_DONE;
 }
 
 static const HandlerEntry handlers[] = {{parse_transfer, cleanup_transfer}};
@@ -187,7 +188,7 @@ static void test_interleaving_eviction_and_cancel(void)
     assert(chunk(&cli, 2, hb, 4, true, b, 2) == CLIENT_OK);
     assert(chunk(&cli, 1, hb, 4, false, b + 2, 2) == CLIENT_ERR);
     assert(chunk(&cli, 2, hb, 4, false, b + 2, 2) == CLIENT_PARSE_DONE);
-    networker_free_context(&cli.net, 1);
+    networker_close_context(&cli.net, 1);
     assert(!ht_lookup(&cli.blob_store.table, &ha) && cli.blob_store.mem == 64);
 
     cli.blob_store.mem_max = 64;
