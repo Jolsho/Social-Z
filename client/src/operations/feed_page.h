@@ -24,6 +24,13 @@ int feed_page_get(
     ContextID* id
 );
 
+// Snapshot and encrypt a page with the logged-in account's data_key, then queue its PUT.
+// label is the caller's deterministic page locator. The page can change after this call.
+// Completion/failure is reported through client_parse_response, as with blob_put.
+int feed_page_put(
+    struct Client* cli, const HashT* label, const FeedPage* page, ContextID* id
+);
+
 int feed_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed

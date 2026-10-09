@@ -34,6 +34,7 @@ CURRENT IMPLEMENTATION
     Node staging/commit handlers remain unfinished.
     Legacy post requests and the disabled post-feed response slot are removed.
     Feed-page storage/codecs and incremental package parsing/marshaling are implemented.
+    feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its supplied label.
     Feed navigation is declared but awaits loading and scheduling decisions.
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
     Node username resolution, blob request handlers, and client/node integration remain unfinished.

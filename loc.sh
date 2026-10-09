@@ -6,6 +6,8 @@ find . \
      -path './install' -o \
      -path './Development' -o \
      -path './Docs' -o \
+     -path './client/tests' -o \
+     -path './common/tests' -o \
      -path './wasm_install' -o \
      -path './wasm_build' \
   \) -prune -o \
@@ -32,3 +34,7 @@ find . \
 # CHATGPT INTRODUCED
 
 # 10/03/26 = 33,373
+
+# RID OF TESTS
+
+# 10/08/26 = 30,304

@@ -19,6 +19,16 @@ int blob_put(
     const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
 );
 
+// Encrypt a nonempty plaintext blob of at most one crypto chunk, then queue its PUT.
+// buffer is pooled and has room for encrypted_blob_size(buffer->size).
+// Success moves ownership into the uploader and clears the caller's descriptor.
+// Failure leaves ownership with the caller; bytes may have changed and must be wiped.
+// As with blob_put, response parsing reports the eventual storage result.
+int blob_put_plaintext(
+    struct Client* cli, const HashT* label, Buffer* buffer,
+    const Key* key, ContextID* id
+);
+
 // Upload a readable ciphertext file through the same request/response protocol.
 // Borrow its idle session exclusively until networking completes or cancellation drains its read.
 // Restore its callback and leave it open for caller-managed close or retry.

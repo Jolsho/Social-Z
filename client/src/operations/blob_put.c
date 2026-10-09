@@ -5,15 +5,19 @@
 
 #include "client.h"
 #include "operations/blob_put.h"
+#include "codec/encrypted_blob.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
 #include "sz_client/limits.h"
+#include "sz_common/hash.h"
+#include <sodium.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct BlobUpload {
     Request         request;
     const uint8_t*  ciphertext; // Borrowed source; the host only sees pooled copies.
+    Buffer          owned; // Optional pooled ciphertext source, released by upload cleanup.
     size_t          offset;
     StorageID       file;
     ContextID       context;
@@ -28,6 +32,10 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
         file->resume = upload->file_ready;
         file->context = upload->file_context;
         file->buffer = NULL;
+    }
+    if (upload->owned.b) {
+        sodium_memzero(upload->owned.b, upload->owned.cap);
+        buffer_pool_push(&cli->pool, upload->owned.b, upload->owned.cap);
     }
     free(upload);
 }
@@ -127,6 +135,41 @@ int blob_put(
         return CLIENT_ERR;
     }
     return start_upload(cli, label, ciphertext, size, hash, 0, id);
+}
+
+int blob_put_plaintext(
+    struct Client* cli, const HashT* label, Buffer* buffer,
+    const Key* key, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !label || !buffer || !buffer->b || !key || !id ||
+        !buffer->size || buffer->size > CRYPT_RECORD_MAX ||
+        buffer->cap < encrypted_blob_size(buffer->size)) {
+        return CLIENT_ERR;
+    }
+
+    BlobCrypt encryption = {0};
+    uint8_t header[ENCRYPTED_BLOB_HEADER_SIZE];
+    if (encrypt_blob_header(&encryption, header, key) != 0 ||
+        encrypt_blob_chunk(&encryption, buffer, true) != 0) {
+        crypt_clear(&encryption.crypt);
+        return CLIENT_ERR;
+    }
+    // The chunk encrypted in place; prepend its envelope within the same allocation.
+    memmove(buffer->b + sizeof(header), buffer->b, buffer->size);
+    memcpy(buffer->b, header, sizeof(header));
+    buffer->size += sizeof(header);
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, buffer->b, buffer->size);
+    HashT hash = hash_finalize(&hasher);
+
+    int result = blob_put(cli, label, buffer->b, buffer->size, &hash, id);
+    if (result == CLIENT_OK) {
+        // Queuing cannot invoke the host until polling, so install ownership before returning.
+        BlobUpload* upload = cli->net.states[*id].context;
+        upload->owned = *buffer;
+        *buffer = (Buffer){0};
+    }
+    return result;
 }
 
 int blob_put_file(

@@ -1,9 +1,9 @@
 # Feed pages
 
 A feed page groups post references into one owner-managed record.
-The client will encrypt it with user_data_key before storage.
+The client encrypts it with data_key before storage.
 The node only serves the resulting blob.
-Encryption and retrieval are not connected yet.
+Client operations support encrypted retrieval and signed page uploads.
 
 ## Layout
 
@@ -57,6 +57,15 @@ If a valid batch cannot fit, append returns FEED_PAGE_FULL without changing the 
 Publishing can then create a new page with the next index and append the new post there.
 The codec itself does not advance indices or update the account header.
 
+feed_page_put() snapshots the page into a pooled buffer and encrypts it in place.
+It queues a signed blob PUT under the caller's deterministic page label.
+The caller may change or destroy the page after queuing.
+blob_put_plaintext() shares encryption, hashing, and buffer ownership for small blobs.
+Upload cleanup wipes and returns its owned source buffer on success, failure, or cancellation.
+Host-held outgoing copies remain valid until their buffers are returned.
+The response parser reports storage acknowledgement through CLIENT_PARSE_DONE or CLIENT_ERR.
+Feed pages fit one encrypted chunk; large packages use file-backed preparation and upload.
+
 ## Feed manager
 
 Feed owns a vector of loaded FeedPage values, size and capacity, and current_page_number.
@@ -74,11 +83,10 @@ Page views will be borrowed and may move when the vector grows.
 - [client/src/content/feed_page.h](../../client/src/content/feed_page.h) defines the page and ownership contract.
 - [client/src/content/feed_page.c](../../client/src/content/feed_page.c) enforces page limits and owns page lifecycle.
 - [client/src/codec/feed_page.c](../../client/src/codec/feed_page.c) marshals and parses plaintext pages.
+- [client/src/operations/feed_page.c](../../client/src/operations/feed_page.c) retrieves and uploads encrypted pages.
 - [client/tests/feed_page.c](../../client/tests/feed_page.c) checks the format and failure paths.
 
 ## TODO
 
-- Define internal package framing and streaming import behavior.
-- Connect authenticated encryption and verified blob retrieval.
-- Publish page changes through signed owner updates.
-  Page rollover must update the new page and account header atomically.
+- Connect page uploads to post publication and account-header updates on rollover.
+- Define deterministic page labels at the publication layer.

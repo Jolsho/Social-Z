@@ -6,6 +6,8 @@
 #include "client.h"
 #include "operations/feed_page.h"
 #include "operations/blob.h"
+#include "operations/blob_put.h"
+#include "codec/encrypted_blob.h"
 #include "operations/encrypted_blob.h"
 #include "codec/feed_page.h"
 #include "networking/context.h"
@@ -51,6 +53,37 @@ static int feed_page_plaintext(
     memcpy(plaintext->b + plaintext->size, bytes, size);
     plaintext->size += size;
     return CLIENT_OK;
+}
+
+int feed_page_put(
+    struct Client* cli, const HashT* label, const FeedPage* page, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !label || !page || !id ||
+        page->size > page->cap || page->cap > FEED_PAGE_MAX_POSTS) {
+        return CLIENT_ERR;
+    }
+
+    size_t plaintext_size = FEED_PAGE_HEADER_SIZE + page->size * POST_SIZE;
+    size_t capacity = encrypted_blob_size(plaintext_size);
+    Buffer buffer = {0};
+    buffer.b = buffer_pool_pop(&cli->pool, &capacity);
+    buffer.cap = (uint32_t)capacity;
+    if (!buffer.b) {
+        return CLIENT_ERR;
+    }
+
+    size_t written;
+    int result = CLIENT_ERR;
+    if (marshal_feed_page(buffer.b, buffer.cap, &written, page) == FEED_PAGE_OK) {
+        buffer.size = (uint32_t)written;
+        result = blob_put_plaintext(cli, label, &buffer, &cli->account.data_key, id);
+    }
+    // A successful queue moved the buffer into upload state. Errors retain it here.
+    if (buffer.b) {
+        sodium_memzero(buffer.b, buffer.cap);
+        buffer_pool_push(&cli->pool, buffer.b, buffer.cap);
+    }
+    return result;
 }
 
 int feed_page_get(
