@@ -75,7 +75,7 @@ int buffer_ensure_min_cap(
 }
 
 int context_send_request(Networker* net, ContextID id) {
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     state->state = CON_RECEIVING;
     if (request_begin(net->client, id) != CLIENT_OK) {
         networker_close_context(net, id);

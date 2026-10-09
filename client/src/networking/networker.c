@@ -57,9 +57,9 @@ ContextID networker_new_context(Networker* net) {
         return -1;
     }
     ContextID id = net->free_head;
-    ConState* c = &net->states[id];
+    RequestContext* c = &net->states[id];
     net->free_head = c->next;
-    memset(c, 0, sizeof(ConState));
+    memset(c, 0, sizeof(RequestContext));
     c->state = CON_IDLE;
 #ifndef PLATFORM_WASM
     c->fd = -1;
@@ -69,7 +69,7 @@ ContextID networker_new_context(Networker* net) {
 
 // Recycle only after operation cleanup and all host ownership have ended.
 static void release_context(Networker* net, ContextID id) {
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state != CON_CLOSING || state->context ||
         state->send_owner != BUFFER_CLIENT) {
         return;
@@ -88,7 +88,7 @@ void networker_cleanup_done(Networker* net, ContextID id) {
         return;
     }
     networker_stop_sending(net, id);
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     state->state = CON_CLOSING;
     state->context = NULL;
     release_context(net, id);
@@ -98,7 +98,7 @@ void networker_close_context(Networker* net, ContextID id) {
     if (!net || !valid_id(id)) {
         return;
     }
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state == CON_DEAD || state->state == CON_CLOSING) {
         return;
     }
@@ -131,7 +131,7 @@ int networker_parse_response(
         return CLIENT_ERR;
     }
 
-    const ConState* state = &net->states[id];
+    const RequestContext* state = &net->states[id];
     if (state->state == CON_DEAD || state->state == CON_CLOSING ||
         state->handler_id >= net->handlers_count ||
         !net->handlers[state->handler_id].parse_response) {
@@ -151,7 +151,7 @@ void networker_pause_response(Networker* net, ContextID id) {
     if (!net || !valid_id(id)) {
         return;
     }
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state == CON_DEAD || state->state == CON_CLOSING ||
         state->response_paused) {
         return;
@@ -165,7 +165,7 @@ void networker_resume_response(Networker* net, ContextID id) {
     if (!net || !valid_id(id)) {
         return;
     }
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state == CON_DEAD || state->state == CON_CLOSING ||
         !state->response_paused) {
         return;
@@ -181,7 +181,7 @@ void networker_return_buffer(Networker* net, struct Buffer* buff) {
     }
 
     for (ContextID id = 1; id < MAX_CONNS; id++) {
-        ConState* state = &net->states[id];
+        RequestContext* state = &net->states[id];
         if (buff != &net->send_buffers[id] || state->send_owner != BUFFER_TRANSPORT) {
             continue;
         }

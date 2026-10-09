@@ -104,7 +104,7 @@ int feed_page_get(
         return CLIENT_CONN_BUSY;
     }
     // Prepare all operation state before handing the request to the asynchronous host.
-    ConState* state = &cli->net.states[context];
+    RequestContext* state = &cli->net.states[context];
     state->handler_id = HANDLER_ID_FEED_PAGE;
     FeedPageLoad* load = calloc(1, sizeof(*load));
     state->context = load;

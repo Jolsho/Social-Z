@@ -56,7 +56,7 @@ static CleanupResult cleanup(struct Client* cli, ContextID id) {
 }
 
 static int send_next(struct Client* cli, ContextID id) {
-    ConState* state = &cli->net.states[id];
+    RequestContext* state = &cli->net.states[id];
     Transfer* transfer = state->context;
     size_t before = order_size;
     client_poll(cli);

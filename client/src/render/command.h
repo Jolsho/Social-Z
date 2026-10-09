@@ -58,12 +58,12 @@ typedef struct {
 
 typedef struct {
     uint32_t binding;
-    Buffer buffer;
+    GPUBuffer buffer;
     uint64_t offset;
 } CmdSetVertexBuffer;
 
 typedef struct {
-    Buffer buffer;
+    GPUBuffer buffer;
     uint64_t offset;
 } CmdSetIndexBuffer;
 
@@ -130,13 +130,13 @@ void cmd_set_descriptor_set(
 void cmd_set_vertex_buffer(
     CommandBuffer *cmd,
     uint32_t binding,
-    Buffer buffer,
+    GPUBuffer buffer,
     uint64_t offset
 );
 
 void cmd_set_index_buffer(
     CommandBuffer *cmd,
-    Buffer buffer,
+    GPUBuffer buffer,
     uint64_t offset
 );
 

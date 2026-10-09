@@ -75,7 +75,7 @@ static void uploaded(struct Client* cli, ContextID id, int result, void* context
     FileSession* file = &cli->fs.sessions[completion->file];
     assert(cli->net.states[id].state == CON_CLOSING);
     assert(file->state == FS_IDLE && !file->buffer);
-    assert(file->resume == ready && file->context == completion->owner);
+    assert(file->on_ready == ready && file->context == completion->owner);
     completion->calls++;
     completion->result = result;
 }
@@ -312,7 +312,7 @@ static void round_trip(size_t size) {
     assert(completion.result == STORAGE_OK && completion.call == FILE_SEAL);
     assert(completion.state == FS_IDLE && cli->fs.sessions[output].readable);
     assert(cli->pool.buckets[2].available == available && source_completion.calls == source_calls);
-    assert(cli->fs.sessions[source].resume == ready);
+    assert(cli->fs.sessions[source].on_ready == ready);
     assert(cli->fs.sessions[source].context == &source_completion);
     assert(!cli->fs.cache.entries.size && !cli->fs.cache.bytes);
     verify(source, output, &key, &completion);
@@ -379,7 +379,7 @@ static void failures_and_cancellation(void) {
         drive(cli, &completion);
         assert(completion.result != STORAGE_OK);
         assert(cli->pool.buckets[2].available == available);
-        assert(cli->fs.sessions[source].resume == ready);
+        assert(cli->fs.sessions[source].on_ready == ready);
         assert(cli->fs.sessions[source].context == &source_completion);
         assert(cli->fs.sessions[source].state == FS_IDLE && host.files[source].exists);
         if (scenario == 0 || scenario == 1 || scenario == 2 || scenario == 6 || scenario == 10) {
@@ -413,7 +413,7 @@ static void invalid_source(void) {
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
         cli->fs.sessions[source].size = invalid[i];
         assert(package_prepare(cli, source, &key, ready, &completion, &output) == CLIENT_ERR);
-        assert(output == 77 && !host.pending && cli->fs.sessions[source].resume == ready);
+        assert(output == 77 && !host.pending && cli->fs.sessions[source].on_ready == ready);
     }
     cli->fs.sessions[source].size = size;
     close_file(cli, source);
@@ -486,7 +486,7 @@ static void upload_file(bool inline_callbacks) {
     }
     assert(cli->net.states[id].state == CON_DEAD && !transport.aborts);
     assert(upload.calls == 1 && upload.result == CLIENT_PARSE_DONE);
-    assert(cli->fs.sessions[file].resume == ready && cli->fs.sessions[file].context == &completion);
+    assert(cli->fs.sessions[file].on_ready == ready && cli->fs.sessions[file].context == &completion);
     close_file(cli, file);
     close_file(cli, source);
     destroy_client(cli);
@@ -533,7 +533,7 @@ static void canceled_or_failed_file_read(void) {
         assert(!cli->net.send_buffers[id].b && !cli->net.send_head);
         assert(transport.writes == 1 && !transport.ends);
         assert(transport.aborts == (scenario == 1 ? 0 : 1));
-        assert(cli->fs.sessions[file].resume == ready);
+        assert(cli->fs.sessions[file].on_ready == ready);
         host.fail = FILE_NONE;
         close_file(cli, file);
         close_file(cli, source);
@@ -552,7 +552,7 @@ static void cancel_retained_upload_buffer(void) {
     assert(transport.pending);
     assert(client_cancel_request(cli, id) == CLIENT_OK);
     assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
-    assert(cli->fs.sessions[file].resume == ready);
+    assert(cli->fs.sessions[file].on_ready == ready);
 
     // No file read is pending: files may close while transport still retains its header copy.
     close_file(cli, file);
@@ -591,7 +591,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     assert(buffer == &cli->net.send_buffers[id] && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
     if (!transport.writes) {
         assert(parse_request(&transport.request, buffer->b, buffer->size) == 0);
-        assert(transport.request.kind == REQUEST_BLOB_PUT && valid_blob_request(&transport.request));
+        assert(transport.request.kind == REQUEST_BLOB_PUT && verify_blob_request_signature(&transport.request));
         assert(transport.request.data.blob.ciphertext_size == host.files[transport.file].size);
         assert(hash_is_equal(
             &transport.request.data.blob.ciphertext_hash, &cli->fs.sessions[transport.file].name

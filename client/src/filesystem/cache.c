@@ -45,7 +45,7 @@ void file_cache_release(FileCache* cache, const HashT* hash, bool missing) {
     }
 }
 
-StorageResult file_cache_prepare(FileCache* cache, const HashT* hash, uint64_t size) {
+StorageResult file_cache_reserve_commit(FileCache* cache, const HashT* hash, uint64_t size) {
     FileCacheEntry* entry = ht_lookup(&cache->entries, (HashT*)hash);
     if (entry) {
         // Immutable duplicate commits reuse the entry and pin it against eviction.
@@ -81,7 +81,7 @@ StorageResult file_cache_prepare(FileCache* cache, const HashT* hash, uint64_t s
     return STORAGE_OK;
 }
 
-void file_cache_published(FileCache* cache, const HashT* hash, bool success) {
+void file_cache_complete_commit(FileCache* cache, const HashT* hash, bool success) {
     FileCacheEntry* entry = ht_lookup(&cache->entries, (HashT*)hash);
     assert(entry);
     if (entry->state != CACHE_WRITING) {
@@ -102,7 +102,7 @@ void file_cache_published(FileCache* cache, const HashT* hash, bool success) {
     }
 }
 
-bool file_cache_remove(FileCache* cache, const HashT* hash) {
+bool file_cache_begin_remove(FileCache* cache, const HashT* hash) {
     FileCacheEntry* entry = ht_lookup(&cache->entries, (HashT*)hash);
     if (!entry || entry->pins ||
         (entry->state != CACHE_AVAILABLE && entry->state != CACHE_BLOCKED)) {
@@ -113,7 +113,7 @@ bool file_cache_remove(FileCache* cache, const HashT* hash) {
     return true;
 }
 
-void file_cache_removed(FileCache* cache, const HashT* hash, bool success) {
+void file_cache_complete_remove(FileCache* cache, const HashT* hash, bool success) {
     FileCacheEntry* entry = ht_lookup(&cache->entries, (HashT*)hash);
     assert(entry && entry->state == CACHE_REMOVING);
     if (success) {

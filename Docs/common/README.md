@@ -51,7 +51,7 @@ Deletion signs BLAKE3(label || operation:u16).
 Insertion signs BLAKE3(label || operation:u16 || ciphertext_hash).
 Operation uses big-endian encoding.
 The size field frames transfer; the existing signature continues to bind the whole ciphertext hash.
-Parsing validates structure; valid_blob_request() verifies mutation signatures separately.
+Parsing validates structure; verify_blob_request_signature() verifies mutation signatures separately.
 Get remains unsigned, and upload handlers must still verify the actual ciphertext hash before commit.
 Hash-batch kinds register permissions=5, publish vouchers=6, and revoke permissions=7.
 Batches carry the owner key, count, hashes, and signature.

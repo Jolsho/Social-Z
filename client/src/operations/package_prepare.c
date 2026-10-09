@@ -27,7 +27,7 @@ typedef struct PackagePreparation {
     void* context;
 } PackagePreparation;
 
-static void discard(struct Client* cli, PackagePreparation* preparation) {
+static void release_preparation(struct Client* cli, PackagePreparation* preparation) {
     if (preparation->buffer.b) {
         sodium_memzero(preparation->buffer.b, preparation->buffer.cap);
         buffer_pool_push(&cli->pool, preparation->buffer.b, preparation->buffer.cap);
@@ -37,7 +37,7 @@ static void discard(struct Client* cli, PackagePreparation* preparation) {
 }
 
 // Read completion returns ownership before we encrypt and hand the same buffer to output.
-static void plaintext_read(struct Client* cli, StorageID id, void* context) {
+static void plaintext_read_callback(struct Client* cli, StorageID id, void* context) {
     PackagePreparation* preparation = context;
     FileSession* source = &cli->fs.sessions[id];
     assert(source->call == FILE_READ);
@@ -68,7 +68,7 @@ static void plaintext_read(struct Client* cli, StorageID id, void* context) {
 }
 
 // Output completions alternate writes with source reads, then seal the final ciphertext.
-static void prepared(struct Client* cli, StorageID id, void* context) {
+static void ciphertext_file_ready_callback(struct Client* cli, StorageID id, void* context) {
     PackagePreparation* preparation = context;
     FileSession* session = &cli->fs.sessions[id];
 
@@ -120,7 +120,7 @@ failed:
 finished: {
         // No read/write is pending here. Restore the borrowed source before notifying its owner.
         FileSession* source = &cli->fs.sessions[preparation->source];
-        source->resume = preparation->source_ready;
+        source->on_ready = preparation->source_ready;
         source->context = preparation->source_context;
         source->buffer = NULL;
 
@@ -133,10 +133,10 @@ finished: {
             session->result = preparation->result;
         }
 
-        session->resume = ready;
+        session->on_ready = ready;
         session->context = owner;
         session->buffer = NULL;
-        discard(cli, preparation);
+        release_preparation(cli, preparation);
         ready(cli, id, owner);
     }
 }
@@ -167,12 +167,12 @@ int package_prepare(
     preparation->buffer.cap = (uint32_t)capacity;
     if (!preparation->buffer.b ||
         encrypt_blob_header(&preparation->encryption, preparation->buffer.b, key) != 0) {
-        discard(cli, preparation);
+        release_preparation(cli, preparation);
         return CLIENT_ERR;
     }
 
     preparation->source = source;
-    preparation->source_ready = input->resume;
+    preparation->source_ready = input->on_ready;
     preparation->source_context = input->context;
     preparation->plaintext_size = input->size;
     preparation->buffer.size = ENCRYPTED_BLOB_HEADER_SIZE;
@@ -180,21 +180,24 @@ int package_prepare(
     preparation->hasher = new_hasher();
     preparation->ready = ready;
     preparation->context = context;
-    StorageID file = filesystem_open(&cli->fs, STORAGE_CREATE, NULL, prepared, preparation);
+    StorageID file = filesystem_open(
+        &cli->fs, STORAGE_CREATE, NULL, ciphertext_file_ready_callback, preparation
+    );
     if (!file) {
-        discard(cli, preparation);
+        release_preparation(cli, preparation);
         return CLIENT_CONN_BUSY;
     }
 
     preparation->output = file;
-    input->resume = plaintext_read;
+    input->on_ready = plaintext_read_callback;
     input->context = preparation;
     *id = file;
     return CLIENT_OK;
 }
 
 int package_prepare_cancel(struct Client* cli, StorageID id) {
-    if (!cli || !id || id >= FS_SESSION_CAP || cli->fs.sessions[id].resume != prepared) {
+    if (!cli || !id || id >= FS_SESSION_CAP ||
+        cli->fs.sessions[id].on_ready != ciphertext_file_ready_callback) {
         return CLIENT_INVALID_ID;
     }
     PackagePreparation* preparation = cli->fs.sessions[id].context;

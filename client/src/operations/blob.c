@@ -35,7 +35,7 @@ int blob_get(
         return CLIENT_CONN_BUSY;
     }
 
-    ConState* state = &cli->net.states[context];
+    RequestContext* state = &cli->net.states[context];
     state->handler_id = HANDLER_ID_BLOB;
     state->context = calloc(1, sizeof(BlobTransfer));
     if (!state->context) {

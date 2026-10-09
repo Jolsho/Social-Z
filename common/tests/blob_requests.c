@@ -41,32 +41,32 @@ static void hashes_and_authority(Request* request, const KeyPair* keys) {
     assert(blob_request_signing_hash(&actual, request) == 0);
     assert(hash_is_equal(&actual, &expected));
     assert(sign_blob_request(request, &keys->priv) == 0);
-    assert(valid_blob_request(request));
+    assert(verify_blob_request_signature(request));
 
     Request changed = *request;
     changed.data.blob.label.b[0] ^= 1;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
     changed = *request;
     changed.data.blob.owner.b[0] ^= 1;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
     changed = *request;
     changed.data.blob.ciphertext_hash.b[0] ^= 1;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
     changed = *request;
     changed.data.blob.signature.b[0] ^= 1;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
     changed = *request;
     changed.kind = REQUEST_BLOB_DELETE;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
 
     signed_bytes[33] = REQUEST_BLOB_DELETE;
     expected = hash_bytes(signed_bytes, 34);
     assert(blob_request_signing_hash(&actual, &changed) == 0);
     assert(hash_is_equal(&actual, &expected));
     assert(sign_blob_request(&changed, &keys->priv) == 0);
-    assert(valid_blob_request(&changed));
+    assert(verify_blob_request_signature(&changed));
     changed.kind = REQUEST_BLOB_PUT;
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
 
     KeyPair wrong_keys;
     uint8_t seed[32] = {9};
@@ -78,13 +78,13 @@ static void hashes_and_authority(Request* request, const KeyPair* keys) {
 
     changed.kind = REQUEST_BLOB_GET;
     assert(sign_blob_request(&changed, &keys->priv) == -1);
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
     actual = expected;
     assert(blob_request_signing_hash(&actual, &changed) == -1);
     assert(hash_is_equal(&actual, &expected));
     changed.kind = (RequestKind)0xffff;
     assert(sign_blob_request(&changed, &keys->priv) == -1);
-    assert(!valid_blob_request(&changed));
+    assert(!verify_blob_request_signature(&changed));
 }
 
 static void request_bytes(const Request* insertion, const KeyPair* keys) {
@@ -126,7 +126,7 @@ static void request_bytes(const Request* insertion, const KeyPair* keys) {
         if (request.kind == REQUEST_BLOB_GET) {
             assert(sodium_is_zero(parsed.data.blob.signature.b, SIGNATURE_SIZE));
         } else {
-            assert(valid_blob_request(&parsed));
+            assert(verify_blob_request_signature(&parsed));
         }
 
         uint8_t before[sizeof(parsed)];
@@ -146,7 +146,7 @@ static void request_bytes(const Request* insertion, const KeyPair* keys) {
         memset(bytes, 0, sizeof(bytes));
         assert(memcmp(before, &parsed, sizeof(parsed)) == 0);
         if (request.kind != REQUEST_BLOB_GET) {
-            assert(valid_blob_request(&parsed));
+            assert(verify_blob_request_signature(&parsed));
         }
     }
 

@@ -13,7 +13,7 @@ extern "C" {
 
 #define ACCOUNT_HEADER_SIZE 132
 #define LOGIN_PASSWORD_MAX 1024
-#define LOGIN_BLOB_SIZE 213
+#define ENCRYPTED_ACCOUNT_HEADER_SIZE 213
 
 typedef struct AccountHeader {
     uint64_t first_feed_page;
@@ -50,7 +50,7 @@ int parse_account_header(
  * Borrowed inputs are not retained. Return 0 or -1; failed calls leave outputs unchanged.
  */
 int encrypt_account_header(
-    uint8_t out[LOGIN_BLOB_SIZE],
+    uint8_t out[ENCRYPTED_ACCOUNT_HEADER_SIZE],
     const char* username,
     const uint8_t* password,
     size_t password_size,

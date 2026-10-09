@@ -11,7 +11,9 @@
 #include <assert.h>
 #include <sodium.h>
 
-static void uploaded(struct Client* cli, ContextID id, int result, void* context) {
+static void post_upload_complete_callback(
+    struct Client* cli, ContextID id, int result, void* context
+) {
     PostPublication* publication = context;
     assert(publication->request == id);
     publication->request = 0; // Borrowed file and upload state have been released.
@@ -58,7 +60,7 @@ int post_publish_retry(struct Client* cli, PostPublication* publication) {
         );
     }
     if (result == CLIENT_OK) {
-        blob_put_on_complete(cli, publication->request, uploaded, publication);
+        blob_put_on_complete(cli, publication->request, post_upload_complete_callback, publication);
     }
     return result;
 }
@@ -107,7 +109,7 @@ int post_publish(
         return CLIENT_ERR;
     }
     ciphertext->size = (uint32_t)written;
-    if (blob_prepare_plaintext(
+    if (blob_encrypt_in_place(
             ciphertext, &cli->account.data_key, &publication->feed_hash
         ) != CLIENT_OK) {
         post_publish_destroy(cli, publication);

@@ -30,7 +30,7 @@ void blob_locator(HashT* out, const HashT* label, const Key* owner);
 int blob_request_signing_hash(HashT* out, const struct Request* request);
 int sign_blob_request(struct Request* request, const SigningKey* key);
 // Check mutation signatures only. Unsigned retrieval returns false here.
-bool valid_blob_request(const struct Request* request);
+bool verify_blob_request_signature(const struct Request* request);
 
 #ifdef __cplusplus
 }

@@ -140,7 +140,7 @@ void cmd_set_descriptor_set(
 void cmd_set_vertex_buffer(
     CommandBuffer *cmd,
     uint32_t binding,
-    Buffer buffer,
+    GPUBuffer buffer,
     uint64_t offset
 ) {
     CmdSetVertexBuffer *c =
@@ -160,7 +160,7 @@ void cmd_set_vertex_buffer(
 
 void cmd_set_index_buffer(
     CommandBuffer *cmd,
-    Buffer buffer,
+    GPUBuffer buffer,
     uint64_t offset
 ) {
     CmdSetIndexBuffer *c =

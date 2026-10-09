@@ -20,7 +20,7 @@ typedef struct PackageFileLoad {
     StorageResult result;
 } PackageFileLoad;
 
-static void finish(struct Client* cli, StorageID id, PackageFileLoad* load) {
+static void finish_package_load(struct Client* cli, StorageID id, PackageFileLoad* load) {
     FileSession* file = &cli->fs.sessions[id];
     FileReadyCallback ready = load->ready;
     void* context = load->context;
@@ -37,13 +37,13 @@ static void finish(struct Client* cli, StorageID id, PackageFileLoad* load) {
     }
 
     // Restore the caller's callback before handing over the open file or failed close.
-    file->resume = ready;
+    file->on_ready = ready;
     file->context = context;
     free(load);
     ready(cli, id, context);
 }
 
-static void file_ready(struct Client* cli, StorageID id, void* context) {
+static void package_file_ready_callback(struct Client* cli, StorageID id, void* context) {
     PackageFileLoad* load = context;
     FileSession* file = &cli->fs.sessions[id];
 
@@ -51,7 +51,7 @@ static void file_ready(struct Client* cli, StorageID id, void* context) {
         if (load->result == STORAGE_OK) {
             load->result = file->result == STORAGE_OK ? STORAGE_ERROR : file->result;
         }
-        finish(cli, id, load);
+        finish_package_load(cli, id, load);
         return;
     }
     if (file->result != STORAGE_OK) {
@@ -98,7 +98,7 @@ static void file_ready(struct Client* cli, StorageID id, void* context) {
         load->result = STORAGE_ERROR;
         filesystem_cancel(&cli->fs, id);
     } else if (parsed == PACKAGE_DONE) {
-        finish(cli, id, load);
+        finish_package_load(cli, id, load);
     } else {
         remaining = load->staging.blob_count - load->parsed;
         load->buffer.size =
@@ -121,7 +121,7 @@ int package_get_file(
     load->ready = ready;
     load->context = context;
 
-    int result = blob_get_file(cli, owner, hash, hash, key, file_ready, load, id);
+    int result = blob_get_file(cli, owner, hash, hash, key, package_file_ready_callback, load, id);
     if (result != CLIENT_OK) {
         free(load);
     }
@@ -142,7 +142,7 @@ int package_file_read(
     }
 
     FileSession* file = &cli->fs.sessions[package->file];
-    file->resume = ready;
+    file->on_ready = ready;
     file->context = context;
     filesystem_read(&cli->fs, package->file, package->blobs[blob].offset + offset, buffer);
     return CLIENT_OK;
@@ -153,7 +153,7 @@ void package_file_close(
 ) {
     StorageID id = package->file;
     assert(id && cli->fs.sessions[id].state == FS_IDLE);
-    cli->fs.sessions[id].resume = ready;
+    cli->fs.sessions[id].on_ready = ready;
     cli->fs.sessions[id].context = context;
     free(package->blobs);
     *package = (PackageFile){0};

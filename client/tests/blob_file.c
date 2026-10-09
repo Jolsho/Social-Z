@@ -360,8 +360,8 @@ static void lost_cache_and_immediate_reply(void) {
     uint8_t* bytes = ciphertext(&key, 23, &size, &hash);
     struct Client* cli = setup(size);
     host.hash = hash;
-    assert(file_cache_prepare(&cli->fs.cache, &hash, 23) == STORAGE_OK);
-    file_cache_published(&cli->fs.cache, &hash, true);
+    assert(file_cache_reserve_commit(&cli->fs.cache, &hash, 23) == STORAGE_OK);
+    file_cache_complete_commit(&cli->fs.cache, &hash, true);
     // The core index says present, but this host has lost the cached file.
     size_t prefix = HASH_SIZE + sizeof(uint64_t);
     host.reply = malloc(prefix + size);
@@ -569,8 +569,8 @@ static uint8_t* package_bytes(size_t* size) {
 static void cache_package(struct Client* cli, uint8_t* bytes, size_t size) {
     host.hash = (HashT){{91}};
     host.cached = (TestFile){.bytes = bytes, .size = size};
-    assert(file_cache_prepare(&cli->fs.cache, &host.hash, size) == STORAGE_OK);
-    file_cache_published(&cli->fs.cache, &host.hash, true);
+    assert(file_cache_reserve_commit(&cli->fs.cache, &host.hash, size) == STORAGE_OK);
+    file_cache_complete_commit(&cli->fs.cache, &host.hash, true);
 }
 
 static void package_access(bool cached) {

@@ -38,7 +38,7 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
 
     if (upload->file) {
         FileSession* file = &cli->fs.sessions[upload->file];
-        file->resume = upload->file_ready;
+        file->on_ready = upload->file_ready;
         file->context = upload->file_context;
         file->buffer = NULL;
     }
@@ -66,10 +66,10 @@ CleanupResult blob_put_cleanup(struct Client* cli, ContextID id) {
     return CLEANUP_DONE;
 }
 
-static void file_read(struct Client* cli, StorageID file, void* context) {
+static void upload_file_read_callback(struct Client* cli, StorageID file, void* context) {
     BlobUpload* upload = context;
     ContextID id = upload->context;
-    ConState* state = &cli->net.states[id];
+    RequestContext* state = &cli->net.states[id];
     state->send_owner = BUFFER_CLIENT;
     if (state->state == CON_CLOSING) {
         // Cleanup was deferred. No context reuse or buffer release was allowed before this read.
@@ -104,7 +104,7 @@ static int start_upload(
     if (!valid_id(context)) {
         return CLIENT_CONN_BUSY;
     }
-    ConState* state = &cli->net.states[context];
+    RequestContext* state = &cli->net.states[context];
     state->handler_id = HANDLER_ID_BLOB_PUT;
     BlobUpload* upload = calloc(1, sizeof(*upload));
     state->context = upload;
@@ -131,9 +131,9 @@ static int start_upload(
     if (file) {
         FileSession* source = &cli->fs.sessions[file];
         upload->file = file;
-        upload->file_ready = source->resume;
+        upload->file_ready = source->on_ready;
         upload->file_context = source->context;
-        source->resume = file_read;
+        source->on_ready = upload_file_read_callback;
         source->context = upload;
     }
 
@@ -152,7 +152,7 @@ int blob_put(
     return start_upload(cli, label, ciphertext, size, hash, 0, id);
 }
 
-int blob_prepare_plaintext(Buffer* buffer, const Key* key, HashT* hash) {
+int blob_encrypt_in_place(Buffer* buffer, const Key* key, HashT* hash) {
     if (!buffer || !buffer->b || !key || !hash ||
         !buffer->size || buffer->size > CRYPT_RECORD_MAX ||
         buffer->cap < encrypted_blob_size(buffer->size)) {
@@ -182,7 +182,7 @@ int blob_put_plaintext(
 ) {
     HashT hash;
     if (!cli || !cli->logged_in || !label || !id ||
-        blob_prepare_plaintext(buffer, key, &hash) != CLIENT_OK) {
+        blob_encrypt_in_place(buffer, key, &hash) != CLIENT_OK) {
         return CLIENT_ERR;
     }
 
@@ -215,7 +215,7 @@ void blob_put_on_complete(
     struct Client* cli, ContextID id, BlobPutCallback ready, void* context
 ) {
     assert(valid_id(id));
-    ConState* state = &cli->net.states[id];
+    RequestContext* state = &cli->net.states[id];
     assert(state->handler_id == HANDLER_ID_BLOB_PUT &&
         state->state != CON_DEAD && state->state != CON_CLOSING);
     BlobUpload* upload = state->context;
@@ -224,7 +224,7 @@ void blob_put_on_complete(
 }
 
 int blob_put_send_next(struct Client* cli, ContextID id) {
-    ConState* state = &cli->net.states[id];
+    RequestContext* state = &cli->net.states[id];
     BlobUpload* upload = state->context;
     Buffer* buffer = &cli->net.send_buffers[id];
 

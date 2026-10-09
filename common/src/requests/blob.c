@@ -53,7 +53,7 @@ int sign_blob_request(Request* request, const SigningKey* key) {
     return 0;
 }
 
-bool valid_blob_request(const Request* request) {
+bool verify_blob_request_signature(const Request* request) {
     HashT hash;
     if (blob_request_signing_hash(&hash, request) != 0) {
         return false;

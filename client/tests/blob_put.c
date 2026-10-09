@@ -70,7 +70,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     if (!upload->header) {
         assert(parse_request(&upload->request, buffer->b, buffer->size) == 0);
         assert(upload->request.kind == REQUEST_BLOB_PUT);
-        assert(valid_blob_request(&upload->request));
+        assert(verify_blob_request_signature(&upload->request));
         assert(upload->request.data.blob.ciphertext_size == sizeof(source));
         assert(hash_is_equal(&upload->request.data.blob.label, &label));
         assert(hash_is_equal(&upload->request.data.blob.ciphertext_hash, &source_hash));

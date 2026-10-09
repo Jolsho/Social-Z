@@ -31,10 +31,10 @@ typedef struct BlobDownload {
     void* context;
 } BlobDownload;
 
-static void file_ready(struct Client* cli, StorageID id, void* context);
+static void blob_file_ready_callback(struct Client* cli, StorageID id, void* context);
 
 // No filesystem call owns either buffer when this hands the session back to the caller.
-static void finish(struct Client* cli, StorageID id, BlobDownload* download) {
+static void finish_blob_download(struct Client* cli, StorageID id, BlobDownload* download) {
     FileSession* session = &cli->fs.sessions[id];
     FileReadyCallback ready = download->ready;
     void* context = download->context;
@@ -42,7 +42,7 @@ static void finish(struct Client* cli, StorageID id, BlobDownload* download) {
     if (download->result != STORAGE_OK) {
         session->result = download->result;
     }
-    session->resume = ready;
+    session->on_ready = ready;
     session->context = context;
     session->buffer = NULL;
 
@@ -74,19 +74,21 @@ CleanupResult blob_file_cleanup(struct Client* cli, ContextID id) {
     return CLEANUP_WAIT;
 }
 
-static void file_ready(struct Client* cli, StorageID id, void* context) {
+static void blob_file_ready_callback(struct Client* cli, StorageID id, void* context) {
     BlobDownload* download = context;
     FileSession* session = &cli->fs.sessions[id];
 
     if (session->call == FILE_CLOSE || session->canceled) {
-        finish(cli, id, download);
+        finish_blob_download(cli, id, download);
         return;
     }
 
     if (session->call == FILE_OPEN && session->mode == STORAGE_READ &&
         session->result == STORAGE_NOT_FOUND) {
         // Recover if the host unexpectedly lost an indexed file. The failed session is terminal.
-        download->file = filesystem_open(&cli->fs, STORAGE_CREATE, NULL, file_ready, download);
+        download->file = filesystem_open(
+            &cli->fs, STORAGE_CREATE, NULL, blob_file_ready_callback, download
+        );
         if (download->file) {
             return;
         }
@@ -94,7 +96,7 @@ static void file_ready(struct Client* cli, StorageID id, void* context) {
     if (session->result != STORAGE_OK) {
         download->result = session->result;
         if (session->state == FS_FINISHED) {
-            finish(cli, id, download);
+            finish_blob_download(cli, id, download);
         } else {
             networker_cancel_request(&cli->net, download->network);
         }
@@ -104,7 +106,7 @@ static void file_ready(struct Client* cli, StorageID id, void* context) {
     switch (session->call) {
         case FILE_OPEN:
             if (session->mode == STORAGE_READ) {
-                finish(cli, id, download);
+                finish_blob_download(cli, id, download);
             } else {
                 blob_send_get(cli, download->network, &download->owner, &download->label);
             }
@@ -132,11 +134,11 @@ static void file_ready(struct Client* cli, StorageID id, void* context) {
         case FILE_COMMIT:
             // Commit closes staging. Open a pinned cache reader for the caller.
             download->file = filesystem_open(
-                &cli->fs, STORAGE_READ, &download->hash, file_ready, download
+                &cli->fs, STORAGE_READ, &download->hash, blob_file_ready_callback, download
             );
             if (!download->file) {
                 download->result = STORAGE_ERROR;
-                finish(cli, id, download);
+                finish_blob_download(cli, id, download);
             }
             return;
 
@@ -170,7 +172,7 @@ int blob_get_file(
     // Reserve a file session before exposing any network request to the host.
     StorageMode mode = file_cache_contains(&cli->fs.cache, hash) ? STORAGE_READ : STORAGE_CREATE;
     download->file = filesystem_open(
-        &cli->fs, mode, mode == STORAGE_READ ? hash : NULL, file_ready, download
+        &cli->fs, mode, mode == STORAGE_READ ? hash : NULL, blob_file_ready_callback, download
     );
     if (!download->file) {
         sodium_memzero(download, sizeof(*download));
@@ -179,7 +181,7 @@ int blob_get_file(
         return CLIENT_CONN_BUSY;
     }
 
-    ConState* state = &cli->net.states[network];
+    RequestContext* state = &cli->net.states[network];
     state->handler_id = HANDLER_ID_BLOB_FILE;
     state->context = download;
     *id = network;

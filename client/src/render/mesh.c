@@ -159,7 +159,7 @@ static int build_mesh_from_primitive(
         .usage = BUFFER_USAGE_VERTEX
     };
 
-    Buffer vertex_buffer = backend_buffer_create(renderer->backend, &vertex_desc);
+    GPUBuffer vertex_buffer = backend_buffer_create(renderer->backend, &vertex_desc);
 
     if (!vertex_buffer) {
         free(vertices);
@@ -179,7 +179,7 @@ static int build_mesh_from_primitive(
     /*
      * Create index buffer.
      */
-    Buffer index_buffer = 0;
+    GPUBuffer index_buffer = 0;
 
     if (index_count > 0) {
 

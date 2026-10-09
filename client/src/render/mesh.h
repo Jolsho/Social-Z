@@ -18,8 +18,8 @@ extern "C" {
 struct Renderer;
 
 typedef struct {
-    Buffer vertex_buffer;
-    Buffer index_buffer;
+    GPUBuffer vertex_buffer;
+    GPUBuffer index_buffer;
 
     uint32_t vertex_count;
     uint32_t index_count;

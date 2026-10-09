@@ -6,7 +6,7 @@
 #include "networking/context.h"
 
 void networker_start_sending(Networker* net, ContextID id) {
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state == CON_SENDING || state->state == CON_DEAD ||
         state->state == CON_CLOSING ||
         state->handler_id >= net->handlers_count ||
@@ -23,7 +23,7 @@ void networker_start_sending(Networker* net, ContextID id) {
 }
 
 void networker_stop_sending(Networker* net, ContextID id) {
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     if (state->state != CON_SENDING) {
         return;
     }
@@ -52,7 +52,7 @@ bool networker_poll(Networker* net) {
     }
 
     ContextID id = net->send_cursor;
-    ConState* state = &net->states[id];
+    RequestContext* state = &net->states[id];
     // Advance before calling the sender: it may complete or cancel contexts synchronously.
     net->send_cursor = state->next ? state->next : net->send_head;
     net->polling = true;

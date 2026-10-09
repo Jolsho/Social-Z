@@ -14,7 +14,7 @@
 /* Handles                                                                   */
 /* ========================================================================= */
 
-typedef uint32_t Buffer;
+typedef uint32_t GPUBuffer;
 typedef uint32_t Texture;
 typedef uint32_t TextureView;
 typedef uint32_t Sampler;
@@ -179,7 +179,7 @@ typedef struct {
     uint32_t type;
 
     union {
-        Buffer buffer;
+        GPUBuffer buffer;
         TextureView texture;
         Sampler sampler;
     };

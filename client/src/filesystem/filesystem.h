@@ -45,7 +45,7 @@ typedef struct FileSession {
     StorageResult result;
     uint64_t size;
     Buffer* buffer; // Host-owned while read/write is pending; returned on completion.
-    FileReadyCallback resume;
+    FileReadyCallback on_ready;
     void* context;
 
     HashT name; // Copied cache key; no entry pointers survive hash-table growth.
@@ -69,17 +69,17 @@ void filesystem_destroy(FileSystem* fs);
 // Return zero when no session is available. Host rejection becomes a polled error result.
 StorageID filesystem_open(
     FileSystem* fs, StorageMode mode, const HashT* name,
-    FileReadyCallback resume, void* context
+    FileReadyCallback on_ready, void* context
 );
 // Zero also means the file is absent, pinned, or already being written/deleted.
 StorageID filesystem_remove(
-    FileSystem* fs, const HashT* name, FileReadyCallback resume, void* context
+    FileSystem* fs, const HashT* name, FileReadyCallback on_ready, void* context
 );
 // Evict one least recently used, unpinned file. Zero means no candidate/session is available.
-StorageID filesystem_evict(FileSystem* fs, FileReadyCallback resume, void* context);
+StorageID filesystem_evict(FileSystem* fs, FileReadyCallback on_ready, void* context);
 
 // Owner calls these only on an idle session, after consuming its previous completion.
-// Errors are delivered through resume, including immediate host rejection.
+// Errors are delivered through on_ready, including immediate host rejection.
 // Rejected close/commit submissions leave the session open for cleanup or retry.
 void filesystem_read(FileSystem* fs, StorageID id, uint64_t offset, Buffer* buffer);
 void filesystem_write(FileSystem* fs, StorageID id, Buffer* buffer);
@@ -89,7 +89,7 @@ void filesystem_commit(FileSystem* fs, StorageID id, const HashT* name);
 void filesystem_close(FileSystem* fs, StorageID id);
 
 // Wait for pending I/O, then close; suppress intermediate operation callbacks.
-// A rejected close is reported for retry; otherwise resume runs at terminal completion.
+// A rejected close is reported for retry; otherwise on_ready runs at terminal completion.
 void filesystem_cancel(FileSystem* fs, StorageID id);
 
 // Client-thread completion routing; host worker threads must marshal callbacks to this thread.

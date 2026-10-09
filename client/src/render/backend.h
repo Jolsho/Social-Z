@@ -26,10 +26,10 @@ extern void backend_shutdown(struct Backend*);
 /* Buffers                                                                    */
 /* ========================================================================= */
 
-extern Buffer backend_buffer_create(struct Backend*, const BufferDesc *desc);
-extern void backend_buffer_destroy(struct Backend*, Buffer buffer);
+extern GPUBuffer backend_buffer_create(struct Backend*, const BufferDesc *desc);
+extern void backend_buffer_destroy(struct Backend*, GPUBuffer buffer);
 extern void backend_buffer_upload(struct Backend*, 
-    Buffer buffer,
+    GPUBuffer buffer,
     uint64_t offset,
     uint8_t *data,
     uint64_t size

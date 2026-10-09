@@ -30,7 +30,7 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
 }
 
 static int login_send_request(struct Client* cli, ContextID id) {
-    ConState* state = &cli->net.states[id];
+    RequestContext* state = &cli->net.states[id];
     LoginOperation* login = state->context;
     if (state->state != CON_IDLE || state->send_owner != BUFFER_CLIENT) {
         return CLIENT_CONN_BUSY;
@@ -153,14 +153,14 @@ int login_handle_response(
     if (!login->metadata_ready) {
         if (len != ACCOUNT_RESPONSE_METADATA_SIZE ||
             parse_account_response_metadata(&login->metadata, b, (size_t)len) != 0 ||
-            login->metadata.size != LOGIN_BLOB_SIZE) {
+            login->metadata.size != ENCRYPTED_ACCOUNT_HEADER_SIZE) {
             goto done;
         }
         login->metadata_ready = true;
         // The node sends the encrypted header next; no second request is needed.
         return CLIENT_OK;
     }
-    if (len < HASH_SIZE || len > HASH_SIZE + sizeof(uint64_t) + LOGIN_BLOB_SIZE ||
+    if (len < HASH_SIZE || len > HASH_SIZE + sizeof(uint64_t) + ENCRYPTED_ACCOUNT_HEADER_SIZE ||
         memcmp(b, login->metadata.hash.b, HASH_SIZE) != 0) {
         goto done;
     }
@@ -186,7 +186,7 @@ int login_handle_response(
     StoreItem* item = store_get_item(&cli->blob_store, &login->metadata.hash);
     r = CLIENT_ERR;
 
-    if (!item || item->size != LOGIN_BLOB_SIZE || item->received != item->size) {
+    if (!item || item->size != ENCRYPTED_ACCOUNT_HEADER_SIZE || item->received != item->size) {
         goto done;
     }
     if (decrypt_account_header(

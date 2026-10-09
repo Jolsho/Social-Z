@@ -40,7 +40,8 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 
     if (host.writes == 1) {
         assert(parse_request(&host.request, buffer->b, buffer->size) == 0);
-        assert(host.request.kind == REQUEST_BLOB_PUT && valid_blob_request(&host.request));
+        assert(host.request.kind == REQUEST_BLOB_PUT &&
+               verify_blob_request_signature(&host.request));
         assert(hash_is_equal(&host.request.data.blob.label, &label));
         assert(memcmp(host.request.data.blob.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
         assert(host.request.data.blob.ciphertext_size == encrypted_blob_size(host.plaintext_size));

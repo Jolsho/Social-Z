@@ -36,9 +36,9 @@ bool file_cache_pin(FileCache* cache, const HashT* hash);
 void file_cache_release(FileCache* cache, const HashT* hash, bool missing);
 
 // Reserve metadata and budget before submitting commit; completion publishes or rolls back.
-StorageResult file_cache_prepare(FileCache* cache, const HashT* hash, uint64_t size);
-void file_cache_published(FileCache* cache, const HashT* hash, bool success);
+StorageResult file_cache_reserve_commit(FileCache* cache, const HashT* hash, uint64_t size);
+void file_cache_complete_commit(FileCache* cache, const HashT* hash, bool success);
 
-bool file_cache_remove(FileCache* cache, const HashT* hash);
-void file_cache_removed(FileCache* cache, const HashT* hash, bool success);
+bool file_cache_begin_remove(FileCache* cache, const HashT* hash);
+void file_cache_complete_remove(FileCache* cache, const HashT* hash, bool success);
 bool file_cache_lru(const FileCache* cache, HashT* hash);

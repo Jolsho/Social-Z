@@ -15,7 +15,7 @@ enum {
     CIPHER_SIZE = PLAIN_SIZE + 17 
 };
 _Static_assert(CIPHER_SIZE == PLAIN_SIZE + crypto_secretstream_xchacha20poly1305_ABYTES, "Account ciphertext size");
-_Static_assert(LOGIN_BLOB_SIZE == HEADER_SIZE + CIPHER_SIZE, "Account blob size");
+_Static_assert(ENCRYPTED_ACCOUNT_HEADER_SIZE == HEADER_SIZE + CIPHER_SIZE, "Account blob size");
 _Static_assert(crypto_pwhash_SALTBYTES == 16, "Account salt size");
 _Static_assert(crypto_secretstream_xchacha20poly1305_HEADERBYTES == 24, "Account stream header size");
 
@@ -145,7 +145,7 @@ int parse_account_header(
 }
 
 int encrypt_account_header(
-    uint8_t out[LOGIN_BLOB_SIZE],
+    uint8_t out[ENCRYPTED_ACCOUNT_HEADER_SIZE],
     const char* username,
     const uint8_t* password,
     size_t password_size,
@@ -155,7 +155,7 @@ int encrypt_account_header(
         !password || !password_size || password_size > LOGIN_PASSWORD_MAX || sodium_init() < 0)
         return -1;
 
-    uint8_t blob[LOGIN_BLOB_SIZE] = {0};
+    uint8_t blob[ENCRYPTED_ACCOUNT_HEADER_SIZE] = {0};
     Key key = {0};
     uint8_t ad[HEADER_SIZE + 2 + ACCOUNT_USERNAME_MAX];
     CryptCtx crypto = {0};
@@ -201,7 +201,7 @@ int decrypt_account_header(
     const uint8_t* blob,
     size_t blob_size
 ) {
-    if (!header || !keys || !account || !blob || blob_size != LOGIN_BLOB_SIZE ||
+    if (!header || !keys || !account || !blob || blob_size != ENCRYPTED_ACCOUNT_HEADER_SIZE ||
         !account_username_size(username) || sodium_init() < 0)
         return -1;
 

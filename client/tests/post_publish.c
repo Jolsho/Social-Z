@@ -56,7 +56,8 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     assert(!upload->held);
     if (!upload->header) {
         assert(parse_request(&upload->request, buffer->b, buffer->size) == 0);
-        assert(upload->request.kind == REQUEST_BLOB_PUT && valid_blob_request(&upload->request));
+        assert(upload->request.kind == REQUEST_BLOB_PUT &&
+               verify_blob_request_signature(&upload->request));
         bool feed = hash_is_equal(&upload->request.data.blob.label, &feed_label);
         if (feed) {
             host.feed_requests++;
@@ -194,7 +195,7 @@ static void return_buffer(struct Client* cli, ContextID id) {
 
 static void published(struct Client* cli, PostPublication* publication, int result, void* context) {
     assert(context == &host.callbacks && !publication->request);
-    assert(cli->fs.sessions[host.file].resume == file_ready);
+    assert(cli->fs.sessions[host.file].on_ready == file_ready);
     assert(cli->fs.sessions[host.file].state == FS_IDLE);
     host.callbacks++;
     host.result = result;

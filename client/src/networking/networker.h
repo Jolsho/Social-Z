@@ -66,7 +66,7 @@ typedef struct __attribute__((packed)) {
     int         fd;
 #endif
 
-} ConState;
+} RequestContext;
 
 
 #define MAX_CONNS 128
@@ -82,7 +82,7 @@ typedef struct {
     bool        polling; // Prevent host callbacks from polling recursively.
 
     /* Components */
-    ConState    states[MAX_CONNS];
+    RequestContext    states[MAX_CONNS];
     uint32_t    since_used_last[MAX_CONNS];
 
     /* Buffers */

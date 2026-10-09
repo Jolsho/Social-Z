@@ -15,7 +15,7 @@ static const uint8_t password[] = "my test password";
 static KeyPair identity;
 static Key owner_key;
 static AccountHeader account_header;
-static uint8_t blob[LOGIN_BLOB_SIZE];
+static uint8_t blob[ENCRYPTED_ACCOUNT_HEADER_SIZE];
 
 typedef struct Host {
     struct Client* cli;
@@ -30,7 +30,7 @@ typedef struct Host {
 
 static HashT blob_hash(const uint8_t* bytes) {
     Hasher hasher = new_hasher();
-    hash_update(&hasher, bytes, LOGIN_BLOB_SIZE);
+    hash_update(&hasher, bytes, ENCRYPTED_ACCOUNT_HEADER_SIZE);
     return hash_finalize(&hasher);
 }
 
@@ -38,7 +38,7 @@ static void reply_metadata(uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE], const 
     AccountResponseMetadata metadata = {
         .account = *account,
         .hash = blob_hash(bytes),
-        .size = LOGIN_BLOB_SIZE,
+        .size = ENCRYPTED_ACCOUNT_HEADER_SIZE,
     };
     marshal_account_response_metadata(reply, &metadata);
 }
@@ -46,22 +46,22 @@ static void reply_metadata(uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE], const 
 static int deliver_blob(Host* host, const uint8_t* bytes, size_t chunk_size) {
     HashT hash = blob_hash(bytes);
     int r = CLIENT_OK;
-    for (size_t offset = 0; offset < LOGIN_BLOB_SIZE && r == CLIENT_OK;) {
-        uint8_t chunk[HASH_SIZE + sizeof(uint64_t) + LOGIN_BLOB_SIZE];
+    for (size_t offset = 0; offset < ENCRYPTED_ACCOUNT_HEADER_SIZE && r == CLIENT_OK;) {
+        uint8_t chunk[HASH_SIZE + sizeof(uint64_t) + ENCRYPTED_ACCOUNT_HEADER_SIZE];
         memcpy(chunk, hash.b, HASH_SIZE);
         size_t prefix = HASH_SIZE;
         if (!offset) {
-            uint64_t size = LOGIN_BLOB_SIZE;
+            uint64_t size = ENCRYPTED_ACCOUNT_HEADER_SIZE;
             memcpy(chunk + prefix, &size, sizeof(size));
             prefix += sizeof(size);
         }
-        size_t n = LOGIN_BLOB_SIZE - offset;
+        size_t n = ENCRYPTED_ACCOUNT_HEADER_SIZE - offset;
         if (n > chunk_size) n = chunk_size;
         memcpy(chunk + prefix, bytes + offset, n);
         r = test_parse_response(host->cli, host->id, chunk, prefix + n);
         memset(chunk, 0, sizeof(chunk));
         offset += n;
-        if (offset < LOGIN_BLOB_SIZE) assert(!client_is_logged_in(host->cli));
+        if (offset < ENCRYPTED_ACCOUNT_HEADER_SIZE) assert(!client_is_logged_in(host->cli));
     }
     return r;
 }
@@ -204,7 +204,7 @@ static void success_and_retry(void) {
     begin(&host, password, sizeof(password) - 1);
     resolve(&host, blob, &identity.pub);
     /* Cached ciphertext is reused, but still decrypted with this attempt's password. */
-    assert(deliver_blob(&host, blob, LOGIN_BLOB_SIZE) == CLIENT_PARSE_DONE);
+    assert(deliver_blob(&host, blob, ENCRYPTED_ACCOUNT_HEADER_SIZE) == CLIENT_PARSE_DONE);
     destroy_client(host.cli);
 }
 
@@ -251,7 +251,7 @@ static void failures_and_cleanup(void) {
     resolve(&host, blob, &identity.pub);
     uint8_t first[HASH_SIZE + sizeof(uint64_t) + 1];
     HashT hash = blob_hash(blob);
-    uint64_t size = LOGIN_BLOB_SIZE;
+    uint64_t size = ENCRYPTED_ACCOUNT_HEADER_SIZE;
     memcpy(first, hash.b, HASH_SIZE);
     memcpy(first + HASH_SIZE, &size, sizeof(size));
     first[sizeof(first) - 1] = blob[0];
@@ -261,16 +261,16 @@ static void failures_and_cleanup(void) {
 
     begin(&host, password, sizeof(password) - 1);
     resolve(&host, blob, &identity.pub);
-    uint8_t corrupted[HASH_SIZE + sizeof(uint64_t) + LOGIN_BLOB_SIZE];
+    uint8_t corrupted[HASH_SIZE + sizeof(uint64_t) + ENCRYPTED_ACCOUNT_HEADER_SIZE];
     memcpy(corrupted, hash.b, HASH_SIZE);
-    size = LOGIN_BLOB_SIZE + 1;
+    size = ENCRYPTED_ACCOUNT_HEADER_SIZE + 1;
     memcpy(corrupted + HASH_SIZE, &size, sizeof(size));
-    memcpy(corrupted + HASH_SIZE + sizeof(size), blob, LOGIN_BLOB_SIZE);
+    memcpy(corrupted + HASH_SIZE + sizeof(size), blob, ENCRYPTED_ACCOUNT_HEADER_SIZE);
     assert(test_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
     assert_locked(host.cli);
     begin(&host, password, sizeof(password) - 1);
     resolve(&host, blob, &identity.pub);
-    size = LOGIN_BLOB_SIZE;
+    size = ENCRYPTED_ACCOUNT_HEADER_SIZE;
     memcpy(corrupted + HASH_SIZE, &size, sizeof(size));
     corrupted[sizeof(corrupted) - 1] ^= 1;
     assert(test_parse_response(host.cli, host.id, corrupted, sizeof(corrupted)) == CLIENT_ERR);
@@ -385,7 +385,8 @@ static void retained_requests(void) {
 }
 
 static void authenticated_bad_record(uint8_t tag, uint8_t kind, bool invalid_pages) {
-    uint8_t changed[LOGIN_BLOB_SIZE], key[32], plain[ACCOUNT_HEADER_SIZE] = {0}, ad[71];
+    uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE], key[32];
+    uint8_t plain[ACCOUNT_HEADER_SIZE] = {0}, ad[71];
     memcpy(changed, blob, sizeof(changed));
     assert(crypto_pwhash(key, sizeof(key), (const char*)password, sizeof(password) - 1,
                         changed + 20, 2, 64 * 1024 * 1024, crypto_pwhash_ALG_ARGON2ID13) == 0);
@@ -415,10 +416,10 @@ static void authenticated_bad_record(uint8_t tag, uint8_t kind, bool invalid_pag
 static void authenticated_record_checks(void) {
     KeyPair recovered = {0};
     AccountHeader data = {0};
-    uint8_t changed[LOGIN_BLOB_SIZE];
+    uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE];
     assert(decrypt_account_header(&data, &recovered, &identity.pub, "bob", password,
                         sizeof(password) - 1, blob, sizeof(blob)) == -1);
-    const size_t offsets[] = {0, 2, 4, 8, 12, 20, 36, 60, 64, LOGIN_BLOB_SIZE - 1};
+    const size_t offsets[] = {0, 2, 4, 8, 12, 20, 36, 60, 64, ENCRYPTED_ACCOUNT_HEADER_SIZE - 1};
     for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
         size_t offset = offsets[i];
         memcpy(changed, blob, sizeof(blob));
@@ -483,7 +484,7 @@ static void failed_header_outputs(void) {
     assert(memcmp(&header, &before, sizeof(header)) == 0);
     assert(memcmp(&keys, &keys_before, sizeof(keys)) == 0);
 
-    uint8_t out[LOGIN_BLOB_SIZE];
+    uint8_t out[ENCRYPTED_ACCOUNT_HEADER_SIZE];
     memset(out, 0xa5, sizeof(out));
     header = account_header;
     header.first_feed_page = header.current_feed_page + 1;
