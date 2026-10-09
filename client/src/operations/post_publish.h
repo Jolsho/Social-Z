@@ -26,7 +26,7 @@ typedef struct PostPublication {
     PostPublishPhase phase; // Retry resumes the first unacknowledged write.
     ContextID request; // Nonzero until upload completion, including pending file-read cleanup.
     StorageID file; // Borrowed prepared ciphertext; caller closes it after publication/retry.
-    HashT package_hash, feed_label, feed_hash;
+    HashT package_hash, feed_hash;
     FeedPage page; // Provisional posts; moves into the live feed only after acknowledgement.
     Buffer ciphertext; // Encrypted page retained unchanged across failed attempts.
     PostPublishCallback ready;
@@ -42,7 +42,7 @@ typedef struct PostPublication {
 // An immediate error queues nothing and leaves publication empty; FULL requires rollover.
 int post_publish(
     struct Client* cli, PostPublication* publication, StorageID prepared,
-    const uint8_t post[POST_SIZE], const HashT* feed_label,
+    const uint8_t post[POST_SIZE],
     PostPublishCallback ready, void* context
 );
 

@@ -10,14 +10,17 @@
 #include "sz_common/codec.h"
 #include "content/feed.h"
 
+// Stable label: BLAKE3("sz/feed-page" || page_number:u64 big-endian).
+// Owner scoping is applied separately by the shared blob locator.
+void feed_page_label(HashT* label, uint64_t page_number);
+
 // Start a blob GET and load one encrypted feed page using its data key.
-// The caller supplies its storage label; page_number checks the decrypted page's identity.
+// Derive the label from page_number and check that number again after decryption.
 // destination must remain alive at the same address until completion/cancellation.
 // Only a verified, parsed page changes the feed; current navigation stays unchanged.
 int feed_page_get(
     struct Client* cli,
     const Key* owner,
-    const HashT* label,
     const Key* key,
     uint64_t page_number,
     Feed* destination,
@@ -25,10 +28,10 @@ int feed_page_get(
 );
 
 // Snapshot and encrypt a page with the logged-in account's data_key, then queue its PUT.
-// label is the caller's deterministic page locator. The page can change after this call.
+// Derive the label from the page number. The page can change after this call.
 // Completion/failure is reported through client_parse_response, as with blob_put.
 int feed_page_put(
-    struct Client* cli, const HashT* label, const FeedPage* page, ContextID* id
+    struct Client* cli, const FeedPage* page, ContextID* id
 );
 
 int feed_page_handle_response(

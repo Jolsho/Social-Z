@@ -22,7 +22,7 @@ static struct {
     int fail, response;
     bool immediate;
 } host;
-static const HashT label = {{23}};
+static HashT label;
 
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
@@ -140,7 +140,7 @@ static struct Client* setup(size_t count, ContextID* id) {
     assert(marshal_feed_page(
         host.plaintext, sizeof(host.plaintext), &host.plaintext_size, &page
     ) == FEED_PAGE_OK);
-    assert(feed_page_put(cli, &label, &page, id) == CLIENT_OK);
+    assert(feed_page_put(cli, &page, id) == CLIENT_OK);
     feed_page_destroy(&page); // Upload owns a snapshot, never this page's bytes.
     assert(!host.writes);
     return cli;
@@ -215,12 +215,12 @@ static void rejected_start(void) {
     assert(feed_page_init(&page, 9) == FEED_PAGE_OK);
     id = 0;
     cli->logged_in = false;
-    assert(feed_page_put(cli, &label, &page, &id) == CLIENT_ERR);
+    assert(feed_page_put(cli, &page, &id) == CLIENT_ERR);
     cli->logged_in = true;
 
     // Marshaling failure must release the temporary pooled allocation.
     FeedPage invalid = {.size = 1, .cap = 1};
-    assert(feed_page_put(cli, &label, &invalid, &id) == CLIENT_ERR);
+    assert(feed_page_put(cli, &invalid, &id) == CLIENT_ERR);
 
     ContextID reserved[MAX_CONNS];
     size_t count = 0;
@@ -232,7 +232,7 @@ static void rejected_start(void) {
         reserved[count++] = next;
     }
     // Encryption succeeds, but a full networker cannot accept ownership of its result.
-    assert(feed_page_put(cli, &label, &page, &id) == CLIENT_CONN_BUSY);
+    assert(feed_page_put(cli, &page, &id) == CLIENT_CONN_BUSY);
     assert(!id && !host.writes);
     for (size_t i = 0; i < count; i++) {
         networker_close_context(&cli->net, reserved[i]);
@@ -244,7 +244,35 @@ static void rejected_start(void) {
     destroy_client(cli);
 }
 
+static void label_conventions(void) {
+    // An independent byte sequence fixes the namespace, absence of NUL, and byte order.
+    const uint8_t encoded[] = {
+        's', 'z', '/', 'f', 'e', 'e', 'd', '-', 'p', 'a', 'g', 'e',
+        1, 2, 3, 4, 5, 6, 7, 8
+    };
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, encoded, sizeof(encoded));
+    HashT expected = hash_finalize(&hasher), actual;
+    feed_page_label(&actual, UINT64_C(0x0102030405060708));
+    assert(hash_is_equal(&actual, &expected));
+
+    HashT first, last, repeated;
+    feed_page_label(&first, 0);
+    feed_page_label(&last, UINT64_MAX);
+    feed_page_label(&repeated, UINT64_MAX);
+    assert(!hash_is_equal(&first, &last));
+    assert(hash_is_equal(&last, &repeated));
+
+    Key a = {{1}}, b = {{2}};
+    HashT locator_a, locator_b;
+    blob_locator(&locator_a, &actual, &a);
+    blob_locator(&locator_b, &actual, &b);
+    assert(!hash_is_equal(&locator_a, &locator_b));
+}
+
 int main(void) {
+    label_conventions();
+    feed_page_label(&label, 8);
     successful(0, false);
     successful(3, true);
     successful(FEED_PAGE_MAX_POSTS, false);

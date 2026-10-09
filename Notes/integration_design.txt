@@ -34,7 +34,7 @@ CURRENT IMPLEMENTATION
     Node staging/commit handlers remain unfinished.
     Legacy post requests and the disabled post-feed response slot are removed.
     Feed-page codecs, file-backed package metadata parsing, and incremental package marshaling are implemented.
-    feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its supplied label.
+    feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its derived page label.
     Feed navigation is declared but awaits loading and scheduling decisions.
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
     Node username resolution, blob request handlers, and client/node integration remain unfinished.
@@ -153,7 +153,10 @@ AGREED: FEEDS AND PACKAGES
     Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
     Feed-page retrieval checks the requested page number and stores the verified page in Feed.
-    Feed label conventions, navigation requests, and broader client-state integration remain unfinished.
+    Feed labels are BLAKE3("sz/feed-page" || page_number:u64 big-endian), excluding the string terminator.
+    The shared blob locator scopes labels by owner; feed operations derive their labels internally.
+    Account headers retain first/current page numbers, not feed hashes or labels.
+    Navigation requests and broader client-state integration remain unfinished.
 
 
 ENCRYPTION AND TRANSFER CHUNKS
@@ -253,7 +256,7 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    The client chooses request_hash; determine conventions for stable labels and ciphertext-addressed packages.
+    Feed page labels are defined above; conventions for other mutable blobs remain open.
     How are those selectors chosen, and how does a client discover the latest content?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?

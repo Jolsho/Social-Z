@@ -12,6 +12,7 @@
 #include "codec/feed_page.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
+#include "sz_common/hash.h"
 #include <sodium.h>
 #include <stdlib.h>
 
@@ -21,6 +22,20 @@ typedef struct FeedPageLoad {
     uint64_t page_number;
     Feed* destination; // Borrowed Feed stays stable even if its page vector grows.
 } FeedPageLoad;
+
+void feed_page_label(HashT* label, uint64_t page_number) {
+    static const uint8_t prefix[] = "sz/feed-page";
+    uint8_t index[8];
+    for (size_t i = sizeof(index); i > 0; page_number >>= 8) {
+        index[--i] = (uint8_t)page_number;
+    }
+
+    // Exclude the string terminator; the namespace separates feed labels from other blob types.
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, prefix, sizeof(prefix) - 1);
+    hash_update(&hasher, index, sizeof(index));
+    *label = hash_finalize(&hasher);
+}
 
 CleanupResult feed_page_cleanup(struct Client* cli, ContextID id) {
     FeedPageLoad* load = cli->net.states[id].context;
@@ -56,9 +71,9 @@ static int feed_page_plaintext(
 }
 
 int feed_page_put(
-    struct Client* cli, const HashT* label, const FeedPage* page, ContextID* id
+    struct Client* cli, const FeedPage* page, ContextID* id
 ) {
-    if (!cli || !cli->logged_in || !label || !page || !id ||
+    if (!cli || !cli->logged_in || !page || !id ||
         page->size > page->cap || page->cap > FEED_PAGE_MAX_POSTS) {
         return CLIENT_ERR;
     }
@@ -76,7 +91,9 @@ int feed_page_put(
     int result = CLIENT_ERR;
     if (marshal_feed_page(buffer.b, buffer.cap, &written, page) == FEED_PAGE_OK) {
         buffer.size = (uint32_t)written;
-        result = blob_put_plaintext(cli, label, &buffer, &cli->account.data_key, id);
+        HashT label;
+        feed_page_label(&label, page->page_number);
+        result = blob_put_plaintext(cli, &label, &buffer, &cli->account.data_key, id);
     }
     // A successful queue moved the buffer into upload state. Errors retain it here.
     if (buffer.b) {
@@ -89,13 +106,12 @@ int feed_page_put(
 int feed_page_get(
     struct Client* cli,
     const Key* owner,
-    const HashT* label,
     const Key* key,
     uint64_t page_number,
     Feed* destination,
     ContextID* id
 ) {
-    if (!cli || !owner || !label || !key || !destination || !id) {
+    if (!cli || !owner || !key || !destination || !id) {
         return CLIENT_ERR;
     }
 
@@ -122,7 +138,9 @@ int feed_page_get(
     }
 
     *id = context;
-    return blob_send_get(cli, context, owner, label);
+    HashT label;
+    feed_page_label(&label, page_number);
+    return blob_send_get(cli, context, owner, &label);
 }
 
 int feed_page_handle_response(

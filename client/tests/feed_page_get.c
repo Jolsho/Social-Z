@@ -15,7 +15,7 @@
 
 static const Key key = {{1, 2, 3}};
 static const Key owner = {{4}};
-static const HashT label = {{5}};
+static HashT requested_labels[MAX_CONNS];
 static Buffer* pending[MAX_CONNS];
 
 int request_begin(struct Client* cli, ContextID id) {
@@ -42,6 +42,7 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buffer) {
     assert(parse_request(&request, buffer->b, buffer->size) == 0);
     assert(request.kind == REQUEST_BLOB_GET);
     assert(memcmp(request.data.blob.owner.b, owner.b, KEY_SIZE) == 0);
+    requested_labels[id] = request.data.blob.label;
     pending[id] = buffer;
     return CLIENT_OK;
 }
@@ -130,7 +131,10 @@ static void successful_load(size_t fragment) {
     assert(cli);
     cli->feed.current_page_number = 7;
     ContextID id;
-    assert(feed_page_get(cli, &owner, &label, &key, 7, &cli->feed, &id) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &id) == CLIENT_OK);
+    HashT label;
+    feed_page_label(&label, 7);
+    assert(hash_is_equal(&label, &requested_labels[id]));
     for (size_t offset = 0; offset < wire.size;) {
         size_t length = wire.size - offset;
         if (length > fragment) {
@@ -150,7 +154,7 @@ static void successful_load(size_t fragment) {
     return_request(cli, id);
 
     // Loading the cached page replaces its contents without appending a duplicate page.
-    assert(feed_page_get(cli, &owner, &label, &key, 7, &cli->feed, &id) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &id) == CLIENT_OK);
     assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
     assert(cli->feed.size == 1 && feed_find_page(&cli->feed, 7)->posts[0] == 0xaa);
     return_request(cli, id);
@@ -177,7 +181,7 @@ static void failed_loads(void) {
             hash.b[0] ^= 1;
         }
         ContextID id;
-        assert(feed_page_get(cli, &owner, &label, &supplied,
+        assert(feed_page_get(cli, &owner, &supplied,
             failure == 1 ? 8 : 7, &cli->feed, &id) == CLIENT_OK);
         size_t limit = failure == 4 ? wire.size - 1 : wire.size;
         int result = reply(cli, id, &wire, &hash, 0, limit);
@@ -202,10 +206,13 @@ static void overlapping_loads(void) {
     struct Client* cli = init_client(0);
     assert(cli);
     ContextID first, second;
-    HashT other_label = {{9}};
-    assert(feed_page_get(cli, &owner, &label, &key, 7, &cli->feed, &first) == CLIENT_OK);
-    assert(feed_page_get(cli, &owner, &other_label, &key, 9, &cli->feed, &second) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &first) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 9, &cli->feed, &second) == CLIENT_OK);
     assert(first != second);
+    assert(!hash_is_equal(&requested_labels[first], &requested_labels[second]));
+    HashT label;
+    feed_page_label(&label, 9);
+    assert(hash_is_equal(&label, &requested_labels[second]));
     assert(reply(cli, first, &a, &ha, 0, 1) == CLIENT_OK);
     assert(reply(cli, second, &b, &hb, 0, 1) == CLIENT_OK);
     assert(reply(cli, second, &b, &hb, 1, b.size - 1) == CLIENT_PARSE_DONE);

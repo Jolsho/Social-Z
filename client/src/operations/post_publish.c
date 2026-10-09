@@ -6,6 +6,7 @@
 #include "client.h"
 #include "operations/post_publish.h"
 #include "operations/blob_put.h"
+#include "operations/feed_page.h"
 #include "codec/feed_page.h"
 #include "codec/encrypted_blob.h"
 #include <assert.h>
@@ -54,8 +55,10 @@ int post_publish_retry(struct Client* cli, PostPublication* publication) {
             &publication->package_hash, &publication->request
         );
     } else {
+        HashT label;
+        feed_page_label(&label, publication->page.page_number);
         result = blob_put(
-            cli, &publication->feed_label, publication->ciphertext.b,
+            cli, &label, publication->ciphertext.b,
             publication->ciphertext.size, &publication->feed_hash, &publication->request
         );
     }
@@ -67,11 +70,11 @@ int post_publish_retry(struct Client* cli, PostPublication* publication) {
 
 int post_publish(
     struct Client* cli, PostPublication* publication, StorageID prepared,
-    const uint8_t post[POST_SIZE], const HashT* feed_label,
+    const uint8_t post[POST_SIZE],
     PostPublishCallback ready, void* context
 ) {
     assert(publication->phase == POST_PUBLISH_EMPTY && ready);
-    if (!cli->logged_in || !prepared || prepared >= FS_SESSION_CAP || !post || !feed_label) {
+    if (!cli->logged_in || !prepared || prepared >= FS_SESSION_CAP || !post) {
         return CLIENT_ERR;
     }
     FileSession* file = &cli->fs.sessions[prepared];
@@ -119,7 +122,6 @@ int post_publish(
     publication->phase = POST_PUBLISH_PACKAGE;
     publication->file = prepared;
     publication->package_hash = file->name;
-    publication->feed_label = *feed_label;
     publication->ready = ready;
     publication->context = context;
     int result = post_publish_retry(cli, publication);

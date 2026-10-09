@@ -5,6 +5,7 @@
 
 #include "client.h"
 #include "operations/post_publish.h"
+#include "operations/feed_page.h"
 #include "networking/context.h"
 #include "codec/encrypted_blob.h"
 #include "codec/feed_page.h"
@@ -33,7 +34,7 @@ static struct {
     int result;
     bool immediate, fail_read, reject_begin;
 } host;
-static const HashT feed_label = {{25}};
+static HashT feed_label;
 
 static int respond(struct Client* cli, ContextID id, bool accepted) {
     uint8_t bytes[BLOB_PUT_RESPONSE_SIZE];
@@ -304,7 +305,7 @@ static void successful(bool immediate) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     host.immediate = immediate;
     if (immediate) {
@@ -353,7 +354,7 @@ static void retry_failed(bool fail_page, bool lost_reply) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     drive_upload(cli, &publication);
     if (fail_page) {
@@ -406,7 +407,7 @@ static void cancelled(bool page) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     if (page) {
         drive_upload(cli, &publication);
@@ -441,11 +442,11 @@ static void rejected_start(void) {
         assert(feed_page_append_posts(page, post, POST_SIZE) == FEED_PAGE_OK);
     }
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == POST_PUBLISH_FULL);
     post[POST_PACKAGE_HASH_OFFSET] ^= 1;
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_ERR);
     assert(!host.callbacks && publication.phase == POST_PUBLISH_EMPTY && !publication.page.posts);
     destroy(cli, &publication);
@@ -456,7 +457,7 @@ static void local_failure(bool page, bool read) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     if (page) {
         drive_upload(cli, &publication);
@@ -488,7 +489,7 @@ static void full_networker(void) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, &feed_label, published, &host.callbacks
+        cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     drive_upload(cli, &publication);
     ContextID package = publication.request;
@@ -521,6 +522,7 @@ static void full_networker(void) {
 }
 
 int main(void) {
+    feed_page_label(&feed_label, 8);
     successful(false);
     successful(true);
     retry_failed(false, false);

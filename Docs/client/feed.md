@@ -40,6 +40,16 @@ The plaintext page is limited to 64 KiB, including its 16-byte header.
 That fits 606 complete entries, with a little unused room.
 The development layout changed directly; its version remains 1 because the project is not deployed.
 
+## Page labels
+
+feed_page_label() hashes the bytes "sz/feed-page" followed by the page number as a big-endian u64.
+The prefix excludes its string terminator.
+The shared blob locator combines this label with the owner key, keeping users' pages separate.
+Retrieval, page upload, and post publication all derive labels internally.
+The account header stores first/current page numbers, rather than feed hashes or labels.
+Updating a page preserves its label even though its ciphertext and ciphertext hash change.
+Package labels remain their complete ciphertext hashes.
+
 ## Ownership and paging
 
 FeedPage owns one packed post allocation, size and capacity in posts, and a page_number.
@@ -58,7 +68,7 @@ Publishing can then create a new page with the next index and append the new pos
 The codec itself does not advance indices or update the account header.
 
 feed_page_put() snapshots the page into a pooled buffer and encrypts it in place.
-It queues a signed blob PUT under the caller's deterministic page label.
+It queues a signed blob PUT under a label derived from the page number.
 The caller may change or destroy the page after queuing.
 blob_put_plaintext() shares encryption, hashing, and buffer ownership for small blobs.
 Upload cleanup wipes and returns its owned source buffer on success, failure, or cancellation.
@@ -73,7 +83,7 @@ It stages an append to the account's currently loaded feed page without changing
 The package upload must be acknowledged before the staged page is uploaded.
 Only the page acknowledgement installs that staged page in the live feed.
 The caller serializes edits and reloads of that page while publication or retry is pending.
-The supplied feed label stays fixed across attempts.
+The staged page number derives the same feed label across attempts.
 
 Failure retains the provisional page and its exact ciphertext for post_publish_retry().
 An acknowledged package is not uploaded again when only the page needs retrying.
@@ -107,5 +117,5 @@ Page views will be borrowed and may move when the vector grows.
 
 ## TODO
 
-- Connect page uploads to post publication and account-header updates on rollover.
-- Define deterministic page labels at the publication layer.
+- Add account-header updates on rollover.
+- Define feed navigation and user-facing loading behavior.
