@@ -24,9 +24,18 @@ typedef struct BlobUpload {
     FileReadyCallback file_ready;
     void*           file_context;
     bool            read_ready;
+
+    BlobPutCallback ready;
+    void*           ready_context;
+    int             result; // Defaults to failure; only a verified STORED reply changes it.
 } BlobUpload;
 
 static void release_upload(struct Client* cli, BlobUpload* upload) {
+    BlobPutCallback ready = upload->ready;
+    void* context = upload->ready_context;
+    ContextID id = upload->context;
+    int result = upload->result;
+
     if (upload->file) {
         FileSession* file = &cli->fs.sessions[upload->file];
         file->resume = upload->file_ready;
@@ -38,6 +47,11 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
         buffer_pool_push(&cli->pool, upload->owned.b, upload->owned.cap);
     }
     free(upload);
+
+    // Operation ownership has ended. The next step can queue work without retaining this state.
+    if (ready) {
+        ready(cli, id, result, context);
+    }
 }
 
 CleanupResult blob_put_cleanup(struct Client* cli, ContextID id) {
@@ -100,6 +114,8 @@ static int start_upload(
     }
 
     upload->ciphertext = ciphertext;
+    upload->context = context;
+    upload->result = CLIENT_ERR;
     upload->request.kind = REQUEST_BLOB_PUT;
     upload->request.data.blob = (BlobRequest){
         .owner = cli->keys.pub,
@@ -115,7 +131,6 @@ static int start_upload(
     if (file) {
         FileSession* source = &cli->fs.sessions[file];
         upload->file = file;
-        upload->context = context;
         upload->file_ready = source->resume;
         upload->file_context = source->context;
         source->resume = file_read;
@@ -187,6 +202,18 @@ int blob_put_file(
     return start_upload(cli, label, NULL, (size_t)source->size, hash, file, id);
 }
 
+void blob_put_on_complete(
+    struct Client* cli, ContextID id, BlobPutCallback ready, void* context
+) {
+    assert(valid_id(id));
+    ConState* state = &cli->net.states[id];
+    assert(state->handler_id == HANDLER_ID_BLOB_PUT &&
+        state->state != CON_DEAD && state->state != CON_CLOSING);
+    BlobUpload* upload = state->context;
+    upload->ready = ready;
+    upload->ready_context = context;
+}
+
 int blob_put_send_next(struct Client* cli, ContextID id) {
     ConState* state = &cli->net.states[id];
     BlobUpload* upload = state->context;
@@ -253,6 +280,8 @@ int blob_put_handle_response(
         parse_blob_put_response(&status, bytes, size) == 0 && status == BLOB_PUT_STORED) {
         result = CLIENT_PARSE_DONE;
     }
+    BlobUpload* upload = cli->net.states[id].context;
+    upload->result = result;
     networker_close_context(&cli->net, id);
     return result;
 }

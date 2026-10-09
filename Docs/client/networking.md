@@ -127,6 +127,12 @@ Only client ownership permits sending again or returning its allocation to the p
 Cancellation defers upload cleanup until an outstanding filesystem read returns.
 The borrowed file callback is restored afterward, and the caller closes or retries its temporary file.
 
+blob_put_on_complete() attaches a client-side callback before polling the queued upload.
+It runs once after upload resources are released and the borrowed file callback is restored.
+CLIENT_PARSE_DONE means a verified storage acknowledgement; CLIENT_ERR covers other endings.
+The callback can queue the next upload while the old context ID remains reserved.
+Returning a retained transport buffer later does not invoke completion again.
+
 ## Why contexts exist
 
 Different requests can need different response parsers.

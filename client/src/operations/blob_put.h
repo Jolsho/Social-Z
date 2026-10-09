@@ -10,6 +10,14 @@
 #include "sz_common/codec.h"
 #include "sz_client/storage.h"
 
+// Runs once after upload resources are released and a borrowed file is restored.
+// result is CLIENT_PARSE_DONE for a storage acknowledgement, CLIENT_ERR otherwise.
+// Host-held send copies may still be outstanding; the callback may queue another upload.
+// The closing context ID remains reserved until the callback returns.
+typedef void (*BlobPutCallback)(
+    struct Client* cli, ContextID id, int result, void* context
+);
+
 // Queue a signed insertion under the logged-in owner's label; client_poll advances it.
 // Borrow ciphertext until completion, failure, or cancellation; keep its bytes unchanged.
 // The caller supplies its complete hash. Only pooled copies are handed to the host.
@@ -36,6 +44,12 @@ int blob_put_plaintext(
 int blob_put_file(
     struct Client* cli, const HashT* label, StorageID file,
     const HashT* hash, ContextID* id
+);
+
+// Attach completion to a live upload. Call after queuing, before polling or response delivery.
+// context stays alive until the callback, including cancellation and transport failure.
+void blob_put_on_complete(
+    struct Client* cli, ContextID id, BlobPutCallback ready, void* context
 );
 
 int blob_put_send_next(struct Client* cli, ContextID id);

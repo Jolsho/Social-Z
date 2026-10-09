@@ -63,6 +63,23 @@ static void ready(struct Client* cli, StorageID id, void* context) {
     completion->canceled = session->canceled;
 }
 
+typedef struct UploadCompletion {
+    StorageID file;
+    Completion* owner;
+    size_t calls;
+    int result;
+} UploadCompletion;
+
+static void uploaded(struct Client* cli, ContextID id, int result, void* context) {
+    UploadCompletion* completion = context;
+    FileSession* file = &cli->fs.sessions[completion->file];
+    assert(cli->net.states[id].state == CON_CLOSING);
+    assert(file->state == FS_IDLE && !file->buffer);
+    assert(file->resume == ready && file->context == completion->owner);
+    completion->calls++;
+    completion->result = result;
+}
+
 static int queue(StorageID id, FileCall call, Buffer* buffer) {
     assert(!host.pending && !host.buffer);
     host.pending = call;
@@ -438,6 +455,8 @@ static void upload_file(bool inline_callbacks) {
     transport.immediate_return = transport.immediate_reply = inline_callbacks;
     ContextID id;
     assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
+    UploadCompletion upload = {.file = file, .owner = &completion};
+    blob_put_on_complete(cli, id, uploaded, &upload);
 
     for (size_t turns = 0; cli->net.states[id].state == CON_SENDING; turns++) {
         assert(turns < 30);
@@ -466,6 +485,7 @@ static void upload_file(bool inline_callbacks) {
         assert(transport.response == CLIENT_PARSE_DONE);
     }
     assert(cli->net.states[id].state == CON_DEAD && !transport.aborts);
+    assert(upload.calls == 1 && upload.result == CLIENT_PARSE_DONE);
     assert(cli->fs.sessions[file].resume == ready && cli->fs.sessions[file].context == &completion);
     close_file(cli, file);
     close_file(cli, source);
@@ -481,6 +501,8 @@ static void canceled_or_failed_file_read(void) {
         transport.immediate_return = true;
         ContextID id;
         assert(blob_put_file(cli, &completion.hash, file, &completion.hash, &id) == CLIENT_OK);
+        UploadCompletion upload = {.file = file, .owner = &completion};
+        blob_put_on_complete(cli, id, uploaded, &upload);
         client_poll(cli); // Header is sent and returned immediately.
         client_poll(cli); // Source read now owns the network buffer.
         assert(host.pending == FILE_READ && cli->net.states[id].send_owner == BUFFER_FILESYSTEM);
@@ -496,6 +518,7 @@ static void canceled_or_failed_file_read(void) {
             host.fail = FILE_READ;
         }
         if (scenario < 2) {
+            assert(!upload.calls); // The read still owns the buffer and callback state.
             assert(cli->net.states[id].state == CON_CLOSING && cli->net.states[id].context);
             assert(cli->net.send_buffers[id].b == retained.b);
             ContextID other = networker_new_context(&cli->net);
@@ -506,6 +529,7 @@ static void canceled_or_failed_file_read(void) {
         complete(cli);
         client_poll(cli);
         assert(cli->net.states[id].state == CON_DEAD);
+        assert(upload.calls == 1 && upload.result == CLIENT_ERR);
         assert(!cli->net.send_buffers[id].b && !cli->net.send_head);
         assert(transport.writes == 1 && !transport.ends);
         assert(transport.aborts == (scenario == 1 ? 0 : 1));

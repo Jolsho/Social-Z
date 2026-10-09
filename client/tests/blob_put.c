@@ -20,6 +20,27 @@ static HashT source_hash;
 static bool immediate_return, immediate_reply;
 static int fail_stage, response;
 static size_t begins, writes, endings, aborts;
+static size_t completions;
+static int completion_result;
+static bool chain;
+static ContextID next_upload;
+
+static void completed(struct Client* cli, ContextID id, int result, void* context) {
+    assert(context == &completions);
+    assert(cli->net.states[id].state == CON_CLOSING);
+    completions++;
+    completion_result = result;
+
+    if (chain) {
+        chain = false;
+        assert(result == CLIENT_PARSE_DONE);
+        assert(blob_put(
+            cli, &label, source, sizeof(source), &source_hash, &next_upload
+        ) == CLIENT_OK);
+        assert(next_upload != id); // The closing context is still reserved during its callback.
+        blob_put_on_complete(cli, next_upload, completed, &completions);
+    }
+}
 
 typedef struct HostUpload {
     Buffer* pending;
@@ -106,6 +127,9 @@ static struct Client* setup(void) {
     fail_stage = 0;
     immediate_return = immediate_reply = false;
     response = CLIENT_OK;
+    completions = 0;
+    completion_result = CLIENT_OK;
+    chain = false;
     struct Client* cli = init_client(0);
     assert(cli);
     uint8_t seed[32] = {5};
@@ -125,6 +149,7 @@ static void successful_upload(bool inline_callbacks) {
     immediate_return = immediate_reply = inline_callbacks;
     ContextID id;
     assert(blob_put(cli, &label, source, sizeof(source), &source_hash, &id) == CLIENT_OK);
+    blob_put_on_complete(cli, id, completed, &completions);
     assert(!begins && !writes); // Starting only queues; the host controls advancement.
     for (size_t step = 0; step < 4; step++) {
         client_poll(cli);
@@ -143,6 +168,7 @@ static void successful_upload(bool inline_callbacks) {
     if (!inline_callbacks) {
         assert(cli->net.states[id].context); // Body sent, but storage has not been acknowledged.
         assert(reply(cli, id) == CLIENT_PARSE_DONE);
+        assert(completions == 1 && completion_result == CLIENT_PARSE_DONE);
         assert(cli->net.states[id].state == CON_CLOSING);
         return_pending(cli, id);
     } else {
@@ -150,6 +176,7 @@ static void successful_upload(bool inline_callbacks) {
     }
     assert(cli->net.states[id].state == CON_DEAD && !cli->net.states[id].context);
     assert(!aborts);
+    assert(completions == 1 && completion_result == CLIENT_PARSE_DONE);
     destroy_client(cli);
 }
 
@@ -160,6 +187,7 @@ static void failed_uploads(void) {
         immediate_return = immediate_reply = true;
         ContextID id;
         assert(blob_put(cli, &label, source, sizeof(source), &source_hash, &id) == CLIENT_OK);
+        blob_put_on_complete(cli, id, completed, &completions);
         for (size_t step = 0; step < 4 && cli->net.states[id].state == CON_SENDING; step++) {
             client_poll(cli);
         }
@@ -169,6 +197,7 @@ static void failed_uploads(void) {
         if (stage >= 5) {
             assert(response == CLIENT_ERR);
         }
+        assert(completions == 1 && completion_result == CLIENT_ERR);
         destroy_client(cli);
     }
 }
@@ -178,6 +207,7 @@ static void cancelled_uploads(void) {
         struct Client* cli = setup();
         ContextID id;
         assert(blob_put(cli, &label, source, sizeof(source), &source_hash, &id) == CLIENT_OK);
+        blob_put_on_complete(cli, id, completed, &completions);
         client_poll(cli);
         assert(host[id].pending);
         if (asynchronous_failure) {
@@ -186,11 +216,31 @@ static void cancelled_uploads(void) {
             assert(client_cancel_request(cli, id) == CLIENT_OK);
         }
         assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
+        assert(completions == 1 && completion_result == CLIENT_ERR);
         assert(!client_poll(cli) && writes == 1);
         return_pending(cli, id);
         assert(cli->net.states[id].state == CON_DEAD);
+        assert(completions == 1); // Returning a retained transport buffer never notifies twice.
         destroy_client(cli);
     }
+}
+
+static void chained_uploads(void) {
+    struct Client* cli = setup();
+    immediate_return = immediate_reply = true;
+    chain = true;
+    ContextID id;
+    assert(blob_put(cli, &label, source, sizeof(source), &source_hash, &id) == CLIENT_OK);
+    blob_put_on_complete(cli, id, completed, &completions);
+    for (size_t turns = 0; cli->net.send_head; turns++) {
+        assert(turns < 16);
+        client_poll(cli);
+    }
+    assert(completions == 2 && completion_result == CLIENT_PARSE_DONE);
+    assert(begins == 2 && endings == 2);
+    assert(cli->net.states[id].state == CON_DEAD);
+    assert(cli->net.states[next_upload].state == CON_DEAD);
+    destroy_client(cli);
 }
 
 static void concurrent_uploads(void) {
@@ -247,5 +297,6 @@ int main(void) {
     cancelled_uploads();
     concurrent_uploads();
     input_validation();
+    chained_uploads();
     return 0;
 }
