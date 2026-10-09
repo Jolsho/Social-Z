@@ -152,11 +152,8 @@ int blob_put(
     return start_upload(cli, label, ciphertext, size, hash, 0, id);
 }
 
-int blob_put_plaintext(
-    struct Client* cli, const HashT* label, Buffer* buffer,
-    const Key* key, ContextID* id
-) {
-    if (!cli || !cli->logged_in || !label || !buffer || !buffer->b || !key || !id ||
+int blob_prepare_plaintext(Buffer* buffer, const Key* key, HashT* hash) {
+    if (!buffer || !buffer->b || !key || !hash ||
         !buffer->size || buffer->size > CRYPT_RECORD_MAX ||
         buffer->cap < encrypted_blob_size(buffer->size)) {
         return CLIENT_ERR;
@@ -175,7 +172,19 @@ int blob_put_plaintext(
     buffer->size += sizeof(header);
     Hasher hasher = new_hasher();
     hash_update(&hasher, buffer->b, buffer->size);
-    HashT hash = hash_finalize(&hasher);
+    *hash = hash_finalize(&hasher);
+    return CLIENT_OK;
+}
+
+int blob_put_plaintext(
+    struct Client* cli, const HashT* label, Buffer* buffer,
+    const Key* key, ContextID* id
+) {
+    HashT hash;
+    if (!cli || !cli->logged_in || !label || !id ||
+        blob_prepare_plaintext(buffer, key, &hash) != CLIENT_OK) {
+        return CLIENT_ERR;
+    }
 
     int result = blob_put(cli, label, buffer->b, buffer->size, &hash, id);
     if (result == CLIENT_OK) {

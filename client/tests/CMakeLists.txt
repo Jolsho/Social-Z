@@ -74,6 +74,10 @@ target_link_libraries(sz_feed_page_get_test PRIVATE blake3 sodium)
 sz_add_test(client feed_page_put feed_page_put.c ${client_sources})
 target_link_libraries(sz_feed_page_put_test PRIVATE blake3 sodium)
 
+sz_add_test(client post_publish post_publish.c ${whole_slice_sources}
+    ../src/operations/post_publish.c)
+target_link_libraries(sz_post_publish_test PRIVATE blake3 sodium)
+
 set_tests_properties(client.store_eviction PROPERTIES TIMEOUT 10)
 
 sz_add_test(client feed_page feed_page.c ../src/codec/feed_page.c ../src/content/feed_page.c)

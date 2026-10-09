@@ -66,6 +66,24 @@ Host-held outgoing copies remain valid until their buffers are returned.
 The response parser reports storage acknowledgement through CLIENT_PARSE_DONE or CLIENT_ERR.
 Feed pages fit one encrypted chunk; large packages use file-backed preparation and upload.
 
+## Publication
+
+post_publish() takes a prepared package file and one packed post entry.
+It stages an append to the account's currently loaded feed page without changing live posts.
+The package upload must be acknowledged before the staged page is uploaded.
+Only the page acknowledgement installs that staged page in the live feed.
+The caller serializes edits and reloads of that page while publication or retry is pending.
+The supplied feed label stays fixed across attempts.
+
+Failure retains the provisional page and its exact ciphertext for post_publish_retry().
+An acknowledged package is not uploaded again when only the page needs retrying.
+Lost replies can follow successful remote writes, so retries preserve hashes, signatures, and bytes.
+Cancellation waits for any borrowed file read to return before the attempt's callback.
+No failure or cancellation deletes remote data.
+post_publish_destroy() wipes retained staging after an attempt ends.
+The prepared package file remains owned by the caller, who eventually closes it.
+Full pages return POST_PUBLISH_FULL; account-header updates and rollover remain separate work.
+
 ## Feed manager
 
 Feed owns a vector of loaded FeedPage values, size and capacity, and current_page_number.
@@ -84,6 +102,7 @@ Page views will be borrowed and may move when the vector grows.
 - [client/src/content/feed_page.c](../../client/src/content/feed_page.c) enforces page limits and owns page lifecycle.
 - [client/src/codec/feed_page.c](../../client/src/codec/feed_page.c) marshals and parses plaintext pages.
 - [client/src/operations/feed_page.c](../../client/src/operations/feed_page.c) retrieves and uploads encrypted pages.
+- [client/src/operations/post_publish.h](../../client/src/operations/post_publish.h) defines publication, retry, and ownership.
 - [client/tests/feed_page.c](../../client/tests/feed_page.c) checks the format and failure paths.
 
 ## TODO

@@ -37,6 +37,10 @@ int blob_put_plaintext(
     const Key* key, ContextID* id
 );
 
+// Prepare one small plaintext blob in place, retaining caller ownership for later PUT/retry.
+// Same size/capacity requirements as blob_put_plaintext; return CLIENT_OK or CLIENT_ERR.
+int blob_prepare_plaintext(Buffer* buffer, const Key* key, HashT* hash);
+
 // Upload a readable ciphertext file through the same request/response protocol.
 // Borrow its idle session exclusively until networking completes or cancellation drains its read.
 // Restore its callback and leave it open for caller-managed close or retry.
