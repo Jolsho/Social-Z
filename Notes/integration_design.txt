@@ -33,7 +33,7 @@ CURRENT IMPLEMENTATION
     Client blob_put queues signed ciphertext uploads and waits for a stored/rejected reply.
     Node staging/commit handlers remain unfinished.
     Legacy post requests and the disabled post-feed response slot are removed.
-    Feed-page storage/codecs and incremental package parsing/marshaling are implemented.
+    Feed-page codecs, file-backed package metadata parsing, and incremental package marshaling are implemented.
     feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its supplied label.
     Feed navigation is declared but awaits loading and scheduling decisions.
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
@@ -118,13 +118,11 @@ AGREED: FEEDS AND PACKAGES
     The first blob's text and attachment-reference format remains open.
     Package plaintext is version:u16, count:u32, all sizes:u64, then all payloads in order.
     Framing integers are big-endian; there are no individual blob hashes in the size table.
-    Package owns one plaintext payload buffer and its descriptor array.
-    Each descriptor contains size and a borrowed pointer into that shared buffer.
-    Eviction and destruction release the complete package, not individual enclosed blobs.
-    Parse successive slices into staging storage and copy borrowed bytes before returning.
-    Keep staging separate from live contents until parsing and authentication complete.
+    PackageFile holds blob sizes and offsets into a pinned plaintext file.
+    Read payload slices on demand; eviction releases the complete cached package.
+    Package remains a construction input with descriptors and optional owned plaintext storage.
+    Keep received metadata provisional until its lengths account for the exact file size.
     marshal_package fills caller-owned output chunks without allocation.
-    The older in-memory preparation helper remains available while file-backed operations are introduced.
     Use a host-backed file cache with temporary staging and bounded reads/writes.
     Retain plaintext under the complete ciphertext hash; ciphertext is temporary for upload/decryption.
     Commit decrypted plaintext only after authentication and whole-ciphertext hash verification.
@@ -147,12 +145,11 @@ AGREED: FEEDS AND PACKAGES
     Cache-first encrypted blob retrieval uses two pooled buffers and response pause/resume.
     PackageFile retains a pinned plaintext reader and blob sizes/offsets; payloads are read in bounded slices.
     Native/browser host adapters remain unfinished.
-    Whole-ciphertext upload wrappers are stowed pending that design; they are not implemented here.
     Limit encrypted packages to 64 MiB; the current in-memory ciphertext cache has a 128 MiB budget.
     The host supplies the plaintext file budget in bytes to init_client; staging files are outside it.
     Replacing the current in-memory ciphertext cache remains unfinished.
     Retain the package key and ciphertext hash with received post metadata.
-    File-backed retrieval commits verified plaintext to files; the older in-memory retrieval remains during migration.
+    Package retrieval commits verified plaintext to files; feed/login ciphertext still uses the memory store.
     Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
     Feed-page retrieval checks the requested page number and stores the verified page in Feed.

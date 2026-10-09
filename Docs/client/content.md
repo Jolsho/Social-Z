@@ -20,10 +20,12 @@ The feed's encryption under the user's data_key protects the retained package ke
 ## Packages and blobs
 
 The package contains the actual post data and its enclosed blobs.
-Its outer framing has a [streaming parser](package.md).
-Package owns one plaintext buffer and an array of blob descriptors with sizes and pointers into it.
-The whole package is evicted together, matching retrieval by its ciphertext hash.
-The post-data format, package creation, and retrieval integration remain separate work.
+Its [package codec](package.md) reads the header and size table from a verified plaintext file.
+PackageFile retains a pinned reader and blob sizes and offsets.
+Read enclosed payloads in bounded slices rather than allocating the entire package.
+The whole cached package is evicted together, matching retrieval by its ciphertext hash.
+Package remains an input for constructing and marshaling new content.
+The post-data format and user-facing construction flow remain unfinished.
 The node serves the encrypted package by its whole-blob hash without interpreting it.
 A recipient recovers the package key from a voucher's encrypted subsection.
 They retain that key with the post metadata rather than rebuilding the package under data_key.
@@ -36,7 +38,7 @@ Packed feed data is wiped before replacement or destruction because it contains 
 
 ## Where the code lives
 
-The content directory holds PostView, FeedPage, Feed, and Package.
+The content directory holds PostView, FeedPage, Feed, Package, and PackageFile.
 FeedPage owns packed post storage, its size and capacity, and a page_number.
 Feed owns a vector of loaded pages and tracks the current page number.
 Its navigation functions are declared but not implemented yet.
@@ -55,14 +57,15 @@ See [login](login.md) for the bootstrap format and ownership rules.
 Content uses generic blob retrieval, insertion, and deletion rather than post requests.
 Feeds, packages, voucher lists, and permission lists are opaque blobs to the node.
 The client interprets their contents after decryption.
-Encrypted feed-page retrieval is not wired yet.
+Feed-page retrieval decrypts and validates a page before storing it in Feed.
 
 ## How content is represented
 
 A post is a compact description of who published something and when.
 Its package hash identifies the encrypted content rather than embedding it.
 Fixed-size addressing lets layout code find an entry without an offset index.
-The blob store provides the bytes behind a content hash.
+The file cache provides package payloads behind a content hash.
+The memory blob store still serves smaller feed/login responses.
 
 The store has a memory limit and priority information for eviction.
 That is meant to let the client retain useful content within a fixed budget.
@@ -75,8 +78,8 @@ Callers need to account for that when returning network buffers to the pool.
 - [client/src/content/post.h:55](../../client/src/content/post.h#L55) rejects zero blob counts.
 - [client/src/content/feed_page.h](../../client/src/content/feed_page.h) defines the page and direct post access.
 - [client/src/content/feed_page.c](../../client/src/content/feed_page.c) appends entries and owns their storage.
-- [client/src/networking/marshalers/post.c:13](../../client/src/networking/marshalers/post.c#L13) builds the request with a key and feed offset.
-- [client/src/networking/parsers/post.c:11](../../client/src/networking/parsers/post.c#L11) parses a feed response.
+- [client/src/operations/post_publish.c](../../client/src/operations/post_publish.c) uploads a package and its changed feed page.
+- [client/src/operations/package_file.c](../../client/src/operations/package_file.c) retrieves package metadata and reads payload slices.
 - [client/src/codec/blob.c:11](../../client/src/codec/blob.c#L11) parses a blob into the local store.
 - [client/src/utils/store.h:23](../../client/src/utils/store.h#L23) defines the store's memory and priority state.
 - [client/src/utils/store.h:40](../../client/src/utils/store.h#L40) documents ownership when assigning an item.
@@ -85,11 +88,7 @@ Callers need to account for that when returning network buffers to the pool.
 
 ## TODO
 
-- Queue marshaled requests for sending.
-  [client/src/networking/marshalers/post.c:44](../../client/src/networking/marshalers/post.c#L44)
-
+- Define post-data contents and attachment references.
+- Connect feed navigation and content loading to user actions.
 - Implement node username lookup and account-header retrieval.
-  [login](login.md)
-
-- Use the response pagination flag to continue fetching feed pages.
-  [client/src/networking/parsers/post.c:20](../../client/src/networking/parsers/post.c#L20)
+  See [login](login.md).

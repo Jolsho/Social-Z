@@ -108,8 +108,13 @@ static void package_chunks(void) {
     Package package = {
         .blobs = blobs, .blob_count = 2, .bytes = data, .size = sizeof(data),
     };
-    Package staging = {0};
-    PackageParser parser = {.max_size = 128};
+    uint8_t expected[6 + 2 * 8 + sizeof(data)];
+    PackageMarshaler complete = {0};
+    size_t expected_size;
+    assert(marshal_package(
+        &complete, &package, expected, sizeof(expected), &expected_size
+    ) == PACKAGE_DONE);
+    size_t offset = 0;
     PackageMarshaler marshaler = {0};
     BlobCrypt writer = {0}, reader = {0};
     uint8_t header[ENCRYPTED_BLOB_HEADER_SIZE], bytes[8 + ENCRYPTED_CHUNK_OVERHEAD];
@@ -125,16 +130,13 @@ static void package_chunks(void) {
         Buffer buffer = {bytes, sizeof(bytes), written};
         assert(encrypt_blob_chunk(&writer, &buffer, final) == 0);
         assert(decrypt_blob_chunk(&reader, &buffer, final) == 0);
-        assert(parse_package_contents(&parser, &staging, buffer.b, buffer.size)
-            == (final ? PACKAGE_DONE : PACKAGE_MORE));
+        assert(buffer.size == written && buffer.size <= expected_size - offset);
+        assert(memcmp(buffer.b, expected + offset, buffer.size) == 0);
+        offset += buffer.size;
         memset(bytes, 0, sizeof(bytes));
     } while (result != PACKAGE_DONE);
 
-    assert(finish_package(&parser) == PACKAGE_DONE);
-    assert(staging.blob_count == 2);
-    assert(memcmp(staging.blobs[0].bytes, data, 4) == 0);
-    assert(memcmp(staging.blobs[1].bytes, data + 4, sizeof(data) - 4) == 0);
-    package_destroy(&staging);
+    assert(offset == expected_size);
 }
 
 int main(void) {

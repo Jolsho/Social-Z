@@ -26,7 +26,7 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../src/content/feed.c ../src/content/feed_page.c
     ../src/operations/blob_file.c ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
     ../src/networking/dispatch.c
-    ../src/operations/package.c ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
+    ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
     ../src/codec/encrypted_blob.c ../src/codec/package.c ../src/content/package.c
     ../src/codec/blob.c ../src/networking/networker.c ../src/networking/context.c
@@ -65,9 +65,6 @@ target_link_libraries(sz_blob_get_test PRIVATE blake3 sodium)
 sz_add_test(client blob_put blob_put.c ${client_sources})
 target_link_libraries(sz_blob_put_test PRIVATE blake3 sodium)
 
-sz_add_test(client package_get package_get.c ${client_sources})
-target_link_libraries(sz_package_get_test PRIVATE blake3 sodium)
-
 sz_add_test(client feed_page_get feed_page_get.c ${client_sources})
 target_link_libraries(sz_feed_page_get_test PRIVATE blake3 sodium)
 
@@ -104,8 +101,3 @@ sz_add_test(client package_storage package_storage.c ../src/content/package.c ..
 target_link_libraries(sz_package_storage_test PRIVATE sodium)
 target_compile_definitions(sz_package_storage_test PRIVATE
     calloc=package_test_calloc free=package_test_free)
-
-sz_add_test(client package_encryption package_encryption.c
-    ../src/codec/package_encryption.c ../src/codec/package.c ../src/content/package.c
-    ../src/codec/encrypted_blob.c ../src/utils/crypto.c ../../common/src/hash/hash.c)
-target_link_libraries(sz_package_encryption_test PRIVATE sodium blake3)

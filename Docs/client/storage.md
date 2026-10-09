@@ -136,7 +136,6 @@ Only one read may be pending for a package; completion follows the filesystem ca
 package_file_close() releases the descriptors and closes the idle reader, unpinning on completion.
 Cancellation uses the network ContextID during retrieval and destination->file during metadata reads.
 The final callback reports failures after cleanup; rejected closes leave an ID for caller retry.
-The previous in-memory package_get() remains available while callers migrate.
 Post metadata supplies the owner and package key for network misses.
 Feed pages and other small working state can stay in memory.
 

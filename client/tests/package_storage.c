@@ -74,83 +74,28 @@ static void empty_and_failed_setup(void) {
     package_destroy(NULL);
 }
 
-static const uint8_t encoded[] = {
-    0, 1, 0, 0, 0, 3,
-    0, 0, 0, 0, 0, 0, 0, 3,
-    0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 4, 'a', 'b', 'c', 0, 0xff, 1, 2
-};
+static void file_metadata_allocation(void) {
+    const uint8_t header[] = {0, 1, 0, 0, 0, 3};
+    PackageFile package = {0};
+    allocation_count = 0;
+    fail_at = 1;
+    assert(parse_package_file_header(&package, header, 37) == PACKAGE_ERR);
+    assert(package.blobs == NULL && package.blob_count == 0);
 
-static void assembled_chunks(void) {
-    for (size_t split = 0; split <= sizeof(encoded); split++) {
-        Package out = {0};
-        PackageParser parser = {.max_size = sizeof(encoded)};
-        int status = parse_package_contents(&parser, &out, encoded, split);
-        assert(status == (split == sizeof(encoded) ? PACKAGE_DONE : PACKAGE_MORE));
-        assert(parse_package_contents(&parser, &out, encoded + split,
-                                      sizeof(encoded) - split) == PACKAGE_DONE);
-        assert(finish_package(&parser) == PACKAGE_DONE);
-        assert(out.blobs[0].size == 3 && out.blobs[0].bytes == out.bytes);
-        assert(memcmp(out.blobs[0].bytes, "abc", 3) == 0);
-        assert(out.blobs[1].size == 0 && out.blobs[1].bytes == out.bytes + 3);
-        assert(out.blobs[2].size == 4 && out.blobs[2].bytes == out.bytes + 3);
-        assert(memcmp(out.blobs[2].bytes, encoded + 33, 4) == 0);
-        watched_bytes = out.bytes;
-        watched_size = out.size;
-        package_destroy(&out);
-        assert(watched_bytes == NULL);
-    }
-
-    Package out = {0};
-    PackageParser parser = {.max_size = sizeof(encoded)};
-    for (size_t i = 0; i < sizeof(encoded); i++) {
-        uint8_t borrowed = encoded[i];
-        int status = parse_package_contents(&parser, &out, &borrowed, 1);
-        assert(status == (i + 1 == sizeof(encoded) ? PACKAGE_DONE : PACKAGE_MORE));
-        borrowed = 0;
-    }
-    assert(memcmp(out.bytes, "abc", 3) == 0);
-    assert(memcmp(out.bytes + 3, encoded + 33, 4) == 0);
-    assert(finish_package(&parser) == PACKAGE_DONE);
-    package_destroy(&out);
-}
-
-static void assembly_failures(void) {
-    for (size_t n = 0; n < sizeof(encoded); n++) {
-        Package out = {0};
-        PackageParser parser = {.max_size = sizeof(encoded)};
-        assert(parse_package_contents(&parser, &out, encoded, n) == PACKAGE_MORE);
-        assert(finish_package(&parser) == PACKAGE_ERR);
-        watched_bytes = out.bytes;
-        watched_size = out.size;
-        package_destroy(&out);
-        assert(watched_bytes == NULL);
-    }
-    for (size_t failure = 1; failure <= 2; failure++) {
-        Package out = {0};
-        PackageParser parser = {.max_size = sizeof(encoded)};
-        allocation_count = 0;
-        fail_at = failure;
-        assert(parse_package_contents(&parser, &out, encoded, sizeof(encoded)) == PACKAGE_ERR);
-        assert(parse_package_contents(&parser, &out, NULL, 0) == PACKAGE_ERR);
-        package_destroy(&out);
-    }
+    allocation_count = 0;
     fail_at = 0;
-
-    Package out = {0};
-    PackageParser parser = {.max_size = sizeof(encoded)};
-    // All descriptors and one buffer are ready after the table, before any payload.
-    assert(parse_package_contents(&parser, &out, encoded, 30) == PACKAGE_MORE);
-    assert(out.blob_count == 3 && out.size == 7 && out.bytes);
-    assert(sodium_is_zero(out.bytes, out.size));
-    assert(parse_package_contents(&parser, &out, encoded + 30, 7) == PACKAGE_DONE);
-    package_destroy(&out);
+    assert(parse_package_file_header(&package, header, 37) == PACKAGE_MORE);
+    // Metadata needs one descriptor allocation, independent of payload size.
+    assert(allocation_count == 1 && package.blob_count == 3);
+    for (uint32_t i = 0; i < package.blob_count; i++) {
+        assert(package.blobs[i].offset == 0 && package.blobs[i].size == 0);
+    }
+    free(package.blobs);
 }
 
 int main(void) {
     shared_storage();
     empty_and_failed_setup();
-    assembled_chunks();
-    assembly_failures();
+    file_metadata_allocation();
     return 0;
 }
