@@ -3,7 +3,7 @@
 Login retrieves the encrypted account header rather than asking the node to check a password.
 The username identifies the account.
 Authenticated decryption unlocks its signing seed, data_key, and private page references.
-The password-derived key protects this header.
+The password-derived key protects data_key, which decrypts the remaining header.
 data_key protects owner-managed pages and private account data.
 Post packages have their own keys retained in encrypted feed metadata.
 
@@ -48,7 +48,7 @@ The generic node operation framing is still separate work.
 
 Account request: version:u16=1, operation:u16=1, username_length:u16, username bytes.
 Response metadata: version:u16=1, operation:u16=1, account_key:32, blob_hash:32, blob_size:u32.
-The reply is exactly 72 bytes and requires blob_size=213.
+The reply is exactly 72 bytes and requires blob_size=254.
 After the response metadata, the node sends the encrypted header using the existing chunk format.
 The first chunk carries the hash and native uint64_t total size before its payload.
 Continuations carry the whole-blob hash and payload.
@@ -60,23 +60,29 @@ The resolver remains responsible for username normalization, uniqueness, registr
 
 ## Encrypted account header
 
-The 213-byte account blob has a password envelope followed by one final secretstream record.
-Its public header is version:u16=1, suite:u16=1, Argon2id algorithm:u32, passes:u32, memory_bytes:u64.
-Then come salt:16, stream_header:24, and ciphertext_length:u32=149.
+The 254-byte account blob contains two independent final secretstream records.
+The first wraps data_key under the password-derived key.
+Its 64-byte public header contains version:u16=1, suite:u16=1, Argon2id algorithm:u32, passes:u32, memory_bytes:u64.
+Then come salt:16, stream_header:24, and ciphertext_length:u32=49.
+A 49-byte encrypted data_key follows, completing the 113-byte key envelope.
 V1 accepts only Argon2id 1.3 with two passes and 64 MiB.
 Unsupported parameters are rejected before password derivation.
-The header and length-prefixed username are authenticated additional data.
+The public header and length-prefixed username are authenticated additional data.
 
-The 132-byte plaintext uses version:u16=1 and record_kind:u16=2.
-It contains page indices, the inbox locator, signing_seed, and data_key.
+The second stream contains a 24-byte header and 117-byte ciphertext encrypted with data_key.
+Its authenticated additional data is that stream header and the length-prefixed username.
+Its 100-byte plaintext contains version:u16=1, record_kind:u16=2, page indices, inbox locator, and signing_seed.
 See [account header](account.md) for the exact field order.
-The recovered signing identity must match the response's account key.
+The recovered signing identity must match the response's account key before login succeeds.
 Plaintext, derived unlock keys, and stream state are wiped after decoding.
 Only ciphertext enters the blob cache.
 
-encrypt_account_header() creates a fresh salt and stream header.
-Re-encrypting the same signing seed and data key under a new password preserves the account identity.
-Publishing that replacement still requires the planned signed owner update.
+Login retains the username and encrypted key envelope alongside the unlocked account state.
+rewrite_account_header() copies that envelope unchanged and encrypts updated fields with data_key.
+It needs no password and does not publish the result.
+The pending login password is wiped during cleanup.
+Changing a password can replace only the key envelope while preserving the header ciphertext.
+Publishing account updates and password changes remains separate work.
 
 ## Remaining work
 

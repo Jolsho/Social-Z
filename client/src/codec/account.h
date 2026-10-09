@@ -11,9 +11,10 @@
 extern "C" {
 #endif
 
-#define ACCOUNT_HEADER_SIZE 132
+#define ACCOUNT_HEADER_SIZE 100
 #define LOGIN_PASSWORD_MAX 1024
-#define ENCRYPTED_ACCOUNT_HEADER_SIZE 213
+#define ACCOUNT_KEY_ENVELOPE_SIZE 113
+#define ENCRYPTED_ACCOUNT_HEADER_SIZE 254
 
 typedef struct AccountHeader {
     uint64_t first_feed_page;
@@ -25,11 +26,11 @@ typedef struct AccountHeader {
     HashT inbox_head_locator;
 
     Key signing_seed;
-    Key data_key;
+    Key data_key; // Recovered from the password envelope; omitted from the header plaintext.
 } AccountHeader;
 
 /* V1, kind 2 plaintext. Integers are big-endian; first pages cannot exceed current pages.
- * Encryption uses the password-derived key; data_key encrypts private data blobs.
+ * data_key encrypts this header and private data; the password wraps only data_key.
  * Return 0 or -1. Failed calls leave outputs unchanged.
  */
 int marshal_account_header(
@@ -45,7 +46,15 @@ int parse_account_header(
     size_t size
 );
 
-/* Passwords stay local. Fresh salt and stream header on every encryption.
+// Preserve a previously authenticated key envelope and encrypt updated fields with data_key.
+// No password is needed. Keep the envelope and data_key from the same login.
+// Output may overlap the envelope; failure leaves output unchanged.
+int rewrite_account_header(
+    uint8_t out[ENCRYPTED_ACCOUNT_HEADER_SIZE], const char* username,
+    const uint8_t envelope[ACCOUNT_KEY_ENVELOPE_SIZE], const AccountHeader* header
+);
+
+/* Passwords stay local. Fresh salt and stream headers on every encryption.
  * Decryption binds the recovered signing identity to the username lookup's account key.
  * Borrowed inputs are not retained. Return 0 or -1; failed calls leave outputs unchanged.
  */

@@ -193,6 +193,8 @@ int login_handle_response(
         &cli->account, &cli->keys, &login->metadata.account,
         login->username, login->password.b, login->password.size, item->b, item->size
     ) == 0) {
+        memcpy(cli->account_key_envelope, item->b, ACCOUNT_KEY_ENVELOPE_SIZE);
+        memcpy(cli->username, login->username, sizeof(cli->username));
         cli->logged_in = true;
         r = CLIENT_PARSE_DONE;
     }

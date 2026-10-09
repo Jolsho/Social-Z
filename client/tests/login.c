@@ -147,6 +147,8 @@ static void assert_locked(struct Client* cli) {
     assert(!client_is_logged_in(cli) && !cli->login_id);
     assert(memcmp(&cli->keys, &zero, sizeof(zero)) == 0);
     assert(sodium_is_zero((const uint8_t*)&cli->account, sizeof(cli->account)));
+    assert(sodium_is_zero(cli->account_key_envelope, sizeof(cli->account_key_envelope)));
+    assert(cli->username[0] == '\0');
 }
 
 static void password_stays_local(void) {
@@ -385,32 +387,39 @@ static void retained_requests(void) {
 }
 
 static void authenticated_bad_record(uint8_t tag, uint8_t kind, bool invalid_pages) {
-    uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE], key[32];
-    uint8_t plain[ACCOUNT_HEADER_SIZE] = {0}, ad[71];
+    uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE];
+    uint8_t plain[ACCOUNT_HEADER_SIZE] = {0}, ad[31];
     memcpy(changed, blob, sizeof(changed));
-    assert(crypto_pwhash(key, sizeof(key), (const char*)password, sizeof(password) - 1,
-                        changed + 20, 2, 64 * 1024 * 1024, crypto_pwhash_ALG_ARGON2ID13) == 0);
     size_t size;
     assert(marshal_account_header(plain, sizeof(plain), &size, &account_header) == 0);
     plain[3] = kind;
-    if (invalid_pages) plain[11] = 8; // First feed page exceeds current page 7.
+    if (invalid_pages) {
+        plain[11] = 8; // First feed page exceeds current page 7.
+    }
+
+    uint8_t* stream_header = changed + ACCOUNT_KEY_ENVELOPE_SIZE;
     crypto_secretstream_xchacha20poly1305_state stream;
-    assert(crypto_secretstream_xchacha20poly1305_init_push(&stream, changed + 36, key) == 0);
-    memcpy(ad, changed, 64);
-    ad[64] = 0;
-    ad[65] = 5;
-    memcpy(ad + 66, "alice", 5);
-    assert(crypto_secretstream_xchacha20poly1305_push(&stream, changed + 64, NULL,
-                        plain, sizeof(plain), ad, sizeof(ad), tag) == 0);
+    assert(crypto_secretstream_xchacha20poly1305_init_push(
+        &stream, stream_header, account_header.data_key.b
+    ) == 0);
+    memcpy(ad, stream_header, 24);
+    ad[24] = 0;
+    ad[25] = 5;
+    memcpy(ad + 26, "alice", 5);
+    assert(crypto_secretstream_xchacha20poly1305_push(
+        &stream, stream_header + 24, NULL, plain, sizeof(plain), ad, sizeof(ad), tag
+    ) == 0);
+
     KeyPair recovered = {0};
     AccountHeader data = {0};
-    assert(decrypt_account_header(&data, &recovered, &identity.pub, "alice", password,
-                        sizeof(password) - 1, changed, sizeof(changed)) == -1);
-    assert(sodium_is_zero((const uint8_t*)&recovered, sizeof(recovered)));
+    assert(decrypt_account_header(
+        &data, &recovered, &identity.pub, "alice", password,
+        sizeof(password) - 1, changed, sizeof(changed)
+    ) == -1);
     assert(sodium_is_zero((const uint8_t*)&data, sizeof(data)));
-    sodium_memzero(plain, sizeof(plain));
-    sodium_memzero(key, sizeof(key));
+    assert(sodium_is_zero((const uint8_t*)&recovered, sizeof(recovered)));
     sodium_memzero(&stream, sizeof(stream));
+    sodium_memzero(plain, sizeof(plain));
 }
 
 static void authenticated_record_checks(void) {
@@ -419,7 +428,11 @@ static void authenticated_record_checks(void) {
     uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE];
     assert(decrypt_account_header(&data, &recovered, &identity.pub, "bob", password,
                         sizeof(password) - 1, blob, sizeof(blob)) == -1);
-    const size_t offsets[] = {0, 2, 4, 8, 12, 20, 36, 60, 64, ENCRYPTED_ACCOUNT_HEADER_SIZE - 1};
+    const size_t offsets[] = {
+        0, 2, 4, 8, 12, 20, 36, 60, 64,
+        ACCOUNT_KEY_ENVELOPE_SIZE, ACCOUNT_KEY_ENVELOPE_SIZE + 24,
+        ENCRYPTED_ACCOUNT_HEADER_SIZE - 1
+    };
     for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
         size_t offset = offsets[i];
         memcpy(changed, blob, sizeof(blob));
@@ -432,10 +445,39 @@ static void authenticated_record_checks(void) {
         assert(decrypt_account_header(&data, &recovered, &identity.pub, "alice", password,
                             sizeof(password) - 1, blob, size) == -1);
 
+    // A correctly authenticated wrapped key still needs FINAL, just like the header record.
+    uint8_t unlock_key[KEY_SIZE], ad[71];
+    memcpy(changed, blob, sizeof(changed));
+    assert(crypto_pwhash(
+        unlock_key, sizeof(unlock_key), (const char*)password, sizeof(password) - 1,
+        changed + 20, 2, 64 * 1024 * 1024, crypto_pwhash_ALG_ARGON2ID13
+    ) == 0);
+    crypto_secretstream_xchacha20poly1305_state stream;
+    assert(crypto_secretstream_xchacha20poly1305_init_push(
+        &stream, changed + 36, unlock_key
+    ) == 0);
+    memcpy(ad, changed, 64);
+    ad[64] = 0;
+    ad[65] = 5;
+    memcpy(ad + 66, "alice", 5);
+    assert(crypto_secretstream_xchacha20poly1305_push(
+        &stream, changed + 64, NULL, account_header.data_key.b, KEY_SIZE,
+        ad, sizeof(ad), crypto_secretstream_xchacha20poly1305_TAG_MESSAGE
+    ) == 0);
+    assert(decrypt_account_header(
+        &data, &recovered, &identity.pub, "alice", password,
+        sizeof(password) - 1, changed, sizeof(changed)
+    ) == -1);
+    sodium_memzero(unlock_key, sizeof(unlock_key));
+    sodium_memzero(&stream, sizeof(stream));
+
     const uint8_t replacement[] = "replacement password";
     assert(encrypt_account_header(changed, "alice", replacement, sizeof(replacement) - 1, &account_header) == 0);
     assert(memcmp(changed + 20, blob + 20, 16) != 0);
     assert(memcmp(changed + 36, blob + 36, 24) != 0);
+    // Password changes can replace only the wrapped key; the data-key header remains valid.
+    memcpy(changed + ACCOUNT_KEY_ENVELOPE_SIZE, blob + ACCOUNT_KEY_ENVELOPE_SIZE,
+           sizeof(changed) - ACCOUNT_KEY_ENVELOPE_SIZE);
     assert(decrypt_account_header(&data, &recovered, &identity.pub, "alice", password,
                         sizeof(password) - 1, changed, sizeof(changed)) == -1);
     assert(decrypt_account_header(&data, &recovered, &identity.pub, "alice", replacement,
@@ -444,6 +486,60 @@ static void authenticated_record_checks(void) {
     assert(memcmp(&data, &account_header, sizeof(data)) == 0);
     sodium_memzero(&recovered, sizeof(recovered));
     sodium_memzero(&data, sizeof(data));
+}
+
+static void header_updates_without_password(void) {
+    Host host = new_host();
+    host.synchronous = true;
+    active_host = &host;
+    assert(client_login(
+        host.cli, "alice", password, sizeof(password) - 1, &host.id
+    ) == CLIENT_PARSE_DONE);
+    assert(strcmp(host.cli->username, "alice") == 0);
+    assert(memcmp(host.cli->account_key_envelope, blob, ACCOUNT_KEY_ENVELOPE_SIZE) == 0);
+
+    AccountHeader updated = host.cli->account;
+    updated.current_feed_page++;
+    uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE];
+    assert(rewrite_account_header(
+        changed, host.cli->username, host.cli->account_key_envelope, &updated
+    ) == 0);
+    assert(memcmp(changed, blob, ACCOUNT_KEY_ENVELOPE_SIZE) == 0);
+    assert(memcmp(changed + ACCOUNT_KEY_ENVELOPE_SIZE, blob + ACCOUNT_KEY_ENVELOPE_SIZE,
+                  sizeof(changed) - ACCOUNT_KEY_ENVELOPE_SIZE) != 0);
+
+    AccountHeader recovered = {0};
+    KeyPair keys = {0};
+    assert(decrypt_account_header(
+        &recovered, &keys, &identity.pub, "alice", password,
+        sizeof(password) - 1, changed, sizeof(changed)
+    ) == 0);
+    assert(memcmp(&recovered, &updated, sizeof(updated)) == 0);
+    assert(memcmp(&keys, &identity, sizeof(identity)) == 0);
+
+    // An in-place rewrite retains the same key envelope; invalid fields leave all bytes unchanged.
+    assert(rewrite_account_header(changed, "alice", changed, &updated) == 0);
+    uint8_t before[sizeof(changed)];
+    memcpy(before, changed, sizeof(before));
+    updated.first_feed_page = updated.current_feed_page + 1;
+    assert(rewrite_account_header(changed, "alice", changed, &updated) == -1);
+    assert(memcmp(changed, before, sizeof(changed)) == 0);
+
+    // A wrapped key from another account cannot unlock this header.
+    updated = account_header;
+    updated.data_key.b[0] ^= 1;
+    uint8_t other[sizeof(changed)];
+    assert(encrypt_account_header(
+        other, "alice", password, sizeof(password) - 1, &updated
+    ) == 0);
+    memcpy(changed, other, ACCOUNT_KEY_ENVELOPE_SIZE);
+    assert(decrypt_account_header(
+        &recovered, &keys, &identity.pub, "alice", password,
+        sizeof(password) - 1, changed, sizeof(changed)
+    ) == -1);
+    sodium_memzero(&recovered, sizeof(recovered));
+    sodium_memzero(&keys, sizeof(keys));
+    destroy_client(host.cli);
 }
 
 static void synchronous_transport(void) {
@@ -523,6 +619,7 @@ int main(void) {
     authenticated_bad_record(crypto_secretstream_xchacha20poly1305_TAG_FINAL, 99, false);
     authenticated_bad_record(crypto_secretstream_xchacha20poly1305_TAG_FINAL, 2, true);
     synchronous_transport();
+    header_updates_without_password();
     retained_requests();
     sodium_memzero(&identity, sizeof(identity));
     sodium_memzero(&owner_key, sizeof(owner_key));

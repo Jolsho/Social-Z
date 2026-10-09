@@ -98,11 +98,12 @@ AGREED: ACCOUNT AND KEYS
     The implemented profile is Argon2id 1.3, two passes, and 64 MiB with a fresh salt.
     Authenticated decryption and format validation must succeed before installing account state.
     Bind the recovered signing identity to the returned account public key.
-    One password-encrypted account header contains signing seed, data_key, page indices, and inbox locator.
-    Its plaintext is 132 bytes; the current password envelope is 213 bytes.
-    The password-derived key protects this header, not the other content.
+    One account blob contains a password-wrapped data_key and a header encrypted with data_key.
+    The header plaintext is 100 bytes; the key envelope is 113 bytes and the complete account blob is 254 bytes.
+    The password-derived key protects only data_key; data_key protects header fields and private pages.
     data_key protects owner-managed pages and private metadata, including retained package keys.
-    Changing a password re-encrypts the header while preserving signing identity and data_key.
+    Changing a password can replace only the key envelope while preserving header ciphertext, identity, and data_key.
+    Login retains the encrypted key envelope and username for header rewrites without a password.
     Local credential storage, registration, recovery, and password-change publication remain unfinished.
 
 

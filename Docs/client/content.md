@@ -50,7 +50,7 @@ networking/ owns transfer assembly, context buffers, and dispatch.
 
 Login sends one username request for the encrypted account header.
 The response handler copies metadata and assembles incoming chunks through the blob parser.
-Authenticated decryption recovers one account header with the stable signing seed, data_key, and page references.
+Password decryption unlocks data_key, then authenticated header decryption recovers the signing seed and page references.
 The password stays local.
 See [login](login.md) for the bootstrap format and ownership rules.
 

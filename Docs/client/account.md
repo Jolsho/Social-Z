@@ -2,8 +2,8 @@
 
 The account header unlocks the user's identity and locates their private pages.
 It contains the signing seed, data_key, feed-page indices, recipient-page indices, and inbox locator.
-The password-derived key encrypts the whole header.
-data_key encrypts private pages and account data.
+The password-derived key wraps data_key.
+data_key encrypts the remaining header, private pages, and account data.
 Post packages keep their own keys, retained in encrypted feed metadata.
 Login retrieves and decrypts this single header.
 
@@ -12,9 +12,10 @@ Login retrieves and decrypts this single header.
 V1 starts with version:u16=1 and record_kind:u16=2.
 Then come first_feed_page:u64 and current_feed_page:u64.
 Follow with first_recipient_page:u64 and current_recipient_page:u64.
-Next is inbox_head_locator:32, signing_seed:32, and data_key:32.
+Next is inbox_head_locator:32 and signing_seed:32.
+data_key remains in the in-memory AccountHeader but comes from the separate key envelope.
 All integers use big-endian order.
-The record is exactly 132 bytes.
+The record is exactly 100 bytes.
 
 Each first-page index must be at most its current-page index.
 Zero and equal indices are accepted.
@@ -25,7 +26,8 @@ Checking that it resolves to a valid inbox remains separate work.
 ## Encryption and ownership
 
 marshal_account_header() and parse_account_header() handle plaintext in caller-owned storage.
-encrypt_account_header() creates the password-encrypted blob.
+encrypt_account_header() wraps data_key with the password and encrypts the header with data_key.
+rewrite_account_header() preserves the authenticated key envelope and encrypts updated fields without a password.
 decrypt_account_header() authenticates it, validates page ranges, and recovers the signing identity.
 The recovered public key must match the account key returned by username lookup.
 Both the complete header and signing keys are installed only after success.
@@ -34,9 +36,16 @@ Borrowed inputs are never retained.
 None of these functions allocate memory.
 The password wrapper uses the general [buffer encryption](crypto.md) helper for its final record.
 
-The encrypted blob is 213 bytes.
-It uses the existing bounded Argon2id password profile and a single final secretstream record.
-Every encryption generates a fresh salt and stream header.
+The encrypted blob is 254 bytes.
+Its 113-byte password envelope contains a 64-byte KDF/header prefix and 49-byte encrypted data_key.
+Its remaining 141 bytes contain a 24-byte stream header and 117-byte encrypted account record.
+Both streams require a final authenticated record and bind the length-prefixed username.
+The password envelope retains the bounded Argon2id profile.
+Fresh creation generates a new salt and two stream headers.
+Header rewrites retain the key envelope and generate only a new header stream.
+The mutable header does not authenticate the replaceable key envelope as additional data.
+This lets a password change replace the envelope without re-encrypting the header.
+An envelope containing a different data_key cannot decrypt the header.
 Temporary plaintext, derived unlock keys, and stream state are wiped after use.
 See [login](login.md) for the envelope and network ownership rules.
 
@@ -49,9 +58,9 @@ Node username resolution and actual transport routing remain unfinished.
 ## References
 
 - [client/src/codec/account.h:16](../../client/src/codec/account.h#L16) defines the complete account header.
-- [client/src/codec/account.c:74](../../client/src/codec/account.c#L74) marshals the plaintext record.
-- [client/src/codec/account.c:109](../../client/src/codec/account.c#L109) parses and validates its fields.
-- [client/src/codec/account.c:143](../../client/src/codec/account.c#L143) encrypts the header with the password-derived key.
-- [client/src/codec/account.c:190](../../client/src/codec/account.c#L190) decrypts it and verifies the recovered identity.
+- [client/src/codec/account.c](../../client/src/codec/account.c) marshals the plaintext record.
+- [client/src/codec/account.c](../../client/src/codec/account.c) parses and validates its fields.
+- [client/src/codec/account.c](../../client/src/codec/account.c) wraps the key and supports password-free header rewrites.
+- [client/src/codec/account.c](../../client/src/codec/account.c) decrypts it and verifies the recovered identity.
 - [client/tests/account.c:9](../../client/tests/account.c#L9) checks exact plaintext bytes and borrowed-input lifetime.
 - [client/tests/login.c](../../client/tests/login.c) checks encrypted retrieval and failure handling.
