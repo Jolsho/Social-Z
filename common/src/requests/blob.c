@@ -7,6 +7,13 @@
 #include "sz_common/hash.h"
 #include "sz_common/crypto.h"
 
+void account_header_label(HashT* out) {
+    static const uint8_t prefix[] = "sz/account-header";
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, prefix, sizeof(prefix) - 1);
+    *out = hash_finalize(&hasher);
+}
+
 void blob_locator(HashT* out, const HashT* label, const Key* owner) {
     Hasher hasher = new_hasher();
     hash_update(&hasher, label->b, HASH_SIZE);

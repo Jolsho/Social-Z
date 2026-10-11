@@ -104,6 +104,9 @@ AGREED: ACCOUNT AND KEYS
     data_key protects owner-managed pages and private metadata, including retained package keys.
     Changing a password can replace only the key envelope while preserving header ciphertext, identity, and data_key.
     Login retains the encrypted key envelope and username for header rewrites without a password.
+    Account updates use signed blob PUT under BLAKE3("sz/account-header") within the owner's namespace.
+    Username lookup resolves the owner and reads that fixed slot.
+    account_header_put snapshots updated fields; its caller installs them only after acknowledgement.
     Local credential storage, registration, recovery, and password-change publication remain unfinished.
 
 

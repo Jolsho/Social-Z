@@ -24,7 +24,8 @@ sz_add_test(client blobs blobs.c response_host.c ../src/codec/blob.c ../src/netw
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/content/feed.c ../src/content/feed_page.c
-    ../src/operations/blob_file.c ../src/operations/login.c ../src/operations/blob.c ../src/operations/blob_put.c
+    ../src/operations/account.c ../src/operations/blob_file.c ../src/operations/login.c
+    ../src/operations/blob.c ../src/operations/blob_put.c
     ../src/networking/dispatch.c
     ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
@@ -64,6 +65,9 @@ target_link_libraries(sz_blob_get_test PRIVATE blake3 sodium)
 
 sz_add_test(client blob_put blob_put.c ${client_sources})
 target_link_libraries(sz_blob_put_test PRIVATE blake3 sodium)
+
+sz_add_test(client account_put account_put.c ${client_sources})
+target_link_libraries(sz_account_put_test PRIVATE blake3 sodium)
 
 sz_add_test(client feed_page_get feed_page_get.c ${client_sources})
 target_link_libraries(sz_feed_page_get_test PRIVATE blake3 sodium)

@@ -55,6 +55,18 @@ The host uses client_login() rather than calling these codecs directly.
 The node stores encrypted blobs and does not interpret account-header fields.
 Node username resolution and actual transport routing remain unfinished.
 
+## Publishing updates
+
+account_header_put() snapshots updated fields and preserves the logged-in key envelope.
+It queues a signed blob PUT under BLAKE3("sz/account-header"), excluding the string terminator.
+The normal blob locator combines that label with the owner's public key.
+Username lookup resolves the owner and reads this fixed slot.
+The existing uploader sends the account ciphertext unchanged and owns its pooled buffer.
+The caller can release the proposed header after queuing.
+blob_put_on_complete() reports acknowledgement, failure, or cancellation.
+The caller installs updated account state only after acknowledgement.
+This operation keeps the current identity and data_key; key rotation remains separate work.
+
 ## References
 
 - [client/src/codec/account.h:16](../../client/src/codec/account.h#L16) defines the complete account header.
@@ -64,3 +76,5 @@ Node username resolution and actual transport routing remain unfinished.
 - [client/src/codec/account.c](../../client/src/codec/account.c) decrypts it and verifies the recovered identity.
 - [client/tests/account.c:9](../../client/tests/account.c#L9) checks exact plaintext bytes and borrowed-input lifetime.
 - [client/tests/login.c](../../client/tests/login.c) checks encrypted retrieval and failure handling.
+- [client/src/operations/account.c](../../client/src/operations/account.c) queues account-header updates.
+- [client/tests/account_put.c](../../client/tests/account_put.c) checks signed uploads and resource cleanup.

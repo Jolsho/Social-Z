@@ -21,6 +21,10 @@ typedef struct BlobRequest {
 
 struct Request;
 
+// Stable account slot: BLAKE3("sz/account-header"), excluding the string terminator.
+// Username lookup resolves an owner and reads this slot through blob_locator().
+void account_header_label(HashT* out);
+
 // BLAKE3(label || owner); this derives an address, not proof of authority.
 void blob_locator(HashT* out, const HashT* label, const Key* owner);
 

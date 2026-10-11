@@ -82,7 +82,8 @@ rewrite_account_header() copies that envelope unchanged and encrypts updated fie
 It needs no password and does not publish the result.
 The pending login password is wiped during cleanup.
 Changing a password can replace only the key envelope while preserving the header ciphertext.
-Publishing account updates and password changes remains separate work.
+account_header_put() publishes updated fields through a signed blob PUT.
+Password-change publication remains separate work.
 
 ## Remaining work
 

@@ -186,9 +186,20 @@ int blob_put_plaintext(
         return CLIENT_ERR;
     }
 
-    int result = blob_put(cli, label, buffer->b, buffer->size, &hash, id);
+    return blob_put_buffer(cli, label, buffer, &hash, id);
+}
+
+int blob_put_buffer(
+    struct Client* cli, const HashT* label, Buffer* buffer,
+    const HashT* hash, ContextID* id
+) {
+    if (!buffer || buffer->size > buffer->cap) {
+        return CLIENT_ERR;
+    }
+
+    int result = blob_put(cli, label, buffer->b, buffer->size, hash, id);
     if (result == CLIENT_OK) {
-        // Queuing cannot invoke the host until polling, so install ownership before returning.
+        // Queuing cannot call the host before polling; install ownership before returning.
         BlobUpload* upload = cli->net.states[*id].context;
         upload->owned = *buffer;
         *buffer = (Buffer){0};

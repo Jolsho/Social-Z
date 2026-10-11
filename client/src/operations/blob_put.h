@@ -27,6 +27,14 @@ int blob_put(
     const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
 );
 
+// Queue already-encrypted pooled storage and move ownership into the uploader.
+// Success clears the descriptor; failure leaves ownership with the caller.
+// The buffer must come from the client pool; hash covers all ciphertext bytes.
+int blob_put_buffer(
+    struct Client* cli, const HashT* label, Buffer* buffer,
+    const HashT* hash, ContextID* id
+);
+
 // Encrypt a nonempty plaintext blob of at most one crypto chunk, then queue its PUT.
 // buffer is pooled and has room for encrypted_blob_size(buffer->size).
 // Success moves ownership into the uploader and clears the caller's descriptor.
