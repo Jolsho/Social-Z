@@ -5,7 +5,7 @@
 
 #undef calloc
 #undef free
-#include "codec/package.h"
+#include "package/package_codec.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>

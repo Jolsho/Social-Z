@@ -19,6 +19,11 @@ Its internal format and attachment references are still undecided.
 
 ## Reading
 
+Package code lives together in client/src/package/.
+package.* supports construction; package_codec.* handles the byte format.
+package_load.* handles retrieval and file access; package_prepare.* encrypts files for upload.
+package_file.h defines the completed file and blob descriptors.
+
 package_get_file() checks the local plaintext cache before requesting ciphertext.
 On a miss, it decrypts bounded chunks and verifies authentication and the whole ciphertext hash.
 Only verified plaintext is committed to the cache.
@@ -72,10 +77,10 @@ File preparation and retrieval use pooled chunks rather than complete payload al
 
 ## References
 
-- [PackageFile](../../client/src/content/package_file.h) holds file metadata and the pinned session.
-- [Package codec](../../client/src/codec/package.c) parses the header and lengths and marshals creation input.
-- [Package retrieval](../../client/src/operations/package_file.c) reads metadata and exposes bounded blob reads.
-- [Package preparation](../../client/src/operations/package_prepare.c) encrypts plaintext files in chunks.
+- [PackageFile](../../client/src/package/package_file.h) holds file metadata and the pinned session.
+- [Package codec](../../client/src/package/package_codec.c) parses the header and lengths and marshals creation input.
+- [Package retrieval](../../client/src/package/package_load.c) reads metadata and exposes bounded blob reads.
+- [Package preparation](../../client/src/package/package_prepare.c) encrypts plaintext files in chunks.
 - [Post publication](../../client/src/feed/post_publish.c) sequences package and feed-page uploads.
 - [File-backed tests](../../client/tests/package_file.c) cover retrieval, metadata validation, reads, and cancellation.
 - [Codec tests](../../client/tests/package.c) cover length batches, malformed metadata, and output boundaries.

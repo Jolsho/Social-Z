@@ -6,9 +6,9 @@
 #include "client.h"
 #include "networking/context.h"
 #include "sz_client/limits.h"
-#include "operations/package_file.h"
+#include "package/package_load.h"
 #include "networking/dispatch.h"
-#include "codec/package.h"
+#include "package/package_codec.h"
 #include "codec/encrypted_blob.h"
 #include "sz_common/hash.h"
 #include <assert.h>

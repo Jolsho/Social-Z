@@ -27,9 +27,9 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../src/operations/account.c ../src/operations/login.c
     ../src/operations/blob.c ../src/operations/blob_put.c ../src/feed/post_publish.c
     ../src/networking/dispatch.c
-    ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
+    ../src/package/package_load.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/feed/feed_page_requests.c ../src/feed/feed_page_codec.c
-    ../src/codec/encrypted_blob.c ../src/codec/package.c ../src/content/package.c
+    ../src/codec/encrypted_blob.c ../src/package/package_codec.c ../src/package/package.c
     ../src/codec/blob.c ../src/networking/networker.c ../src/networking/context.c
     ../src/networking/poll.c
     ../../common/src/hash/hash.c ../../common/src/requests/requests.c
@@ -42,7 +42,7 @@ target_link_libraries(sz_package_file_test PRIVATE blake3 sodium)
 sz_add_test(client filesystem filesystem.c ${whole_slice_sources})
 target_link_libraries(sz_filesystem_test PRIVATE blake3 sodium)
 sz_add_test(client package_prepare package_prepare.c ${whole_slice_sources}
-    ../src/operations/package_prepare.c)
+    ../src/package/package_prepare.c)
 target_link_libraries(sz_package_prepare_test PRIVATE blake3 sodium)
 list(APPEND client_sources response_host.c storage_host.c)
 
@@ -90,17 +90,17 @@ target_link_libraries(sz_blob_crypto_test PRIVATE sodium)
 
 sz_add_test(client encrypted_blob encrypted_blob.c
     ../src/codec/encrypted_blob.c ../src/utils/crypto.c
-    ../src/codec/package.c ../src/content/package.c)
+    ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_encrypted_blob_test PRIVATE sodium)
 
 sz_add_test(client encrypted_blob_reader encrypted_blob_reader.c
     ../src/codec/encrypted_blob_reader.c ../src/codec/encrypted_blob.c ../src/utils/crypto.c)
 target_link_libraries(sz_encrypted_blob_reader_test PRIVATE sodium)
 
-sz_add_test(client package package.c ../src/codec/package.c ../src/content/package.c)
+sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_package_test PRIVATE sodium)
 
-sz_add_test(client package_storage package_storage.c ../src/content/package.c ../src/codec/package.c)
+sz_add_test(client package_storage package_storage.c ../src/package/package.c ../src/package/package_codec.c)
 target_link_libraries(sz_package_storage_test PRIVATE sodium)
 target_compile_definitions(sz_package_storage_test PRIVATE
     calloc=package_test_calloc free=package_test_free)

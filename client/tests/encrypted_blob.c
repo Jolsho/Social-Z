@@ -4,7 +4,7 @@
  */
 
 #include "codec/encrypted_blob.h"
-#include "codec/package.h"
+#include "package/package_codec.h"
 #include <sodium.h>
 #include <assert.h>
 

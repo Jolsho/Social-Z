@@ -28,16 +28,17 @@ Post metadata views, packed FeedPage storage, and a Feed vector of loaded pages.
 Feed navigation is still a placeholder.
 Feed code is grouped in feed/: storage, post metadata, page encoding, requests, and publication.
 
-### [content](content.md)
+### [package](package.md)
 
-Package construction and the file-backed package result types.
-Package codecs remain in codec/ and loading/preparation operations remain in operations/.
+Construction, encoding, file-backed loading, and preparation for upload live together in package/.
+package_file.h describes the completed file and blob descriptors.
+package_load.* retrieves, validates, and exposes file contents.
 
 ### codec
 
 Client-only plaintext marshaling and parsing.
-The [account header](account.md) and [packages](package.md) are encoded here.
-The [package parser](package.md) reads post contents independently of retrieval.
+The [account header](account.md) and encrypted-blob framing are encoded here.
+Package encoding lives in package/package_codec.* beside package construction and loading.
 Feed-page encoding lives beside its storage and request code in feed/feed_page_codec.*.
 The node receives encrypted blobs and does not interpret these fields.
 

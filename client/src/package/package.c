@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "content/package.h"
+#include "package/package.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sodium.h>

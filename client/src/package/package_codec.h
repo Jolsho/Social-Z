@@ -5,8 +5,8 @@
 
 #pragma once
 
-#include "content/package.h"
-#include "content/package_file.h"
+#include "package/package.h"
+#include "package/package_file.h"
 
 #define PACKAGE_ERR -1
 #define PACKAGE_MORE 0

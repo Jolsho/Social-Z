@@ -283,5 +283,5 @@ VALIDATION AND REFERENCES
     Shared requests: common/include/sz_common/requests/requests.h.
     Account format: client/src/codec/account.h and Docs/client/login.md.
     Feed storage and format: client/src/feed/feed_page.h and client/src/feed/feed_page_codec.h.
-    Package storage and format: client/src/content/package.h and client/src/codec/package.h.
+    Package storage and format: client/src/package/package.h and client/src/package/package_codec.h.
     Crypto and networking ownership: client/src/utils/crypto.h and client/include/sz_client/client.h.

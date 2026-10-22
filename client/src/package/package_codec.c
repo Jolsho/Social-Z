@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "codec/package.h"
+#include "package/package_codec.h"
 #include <stdlib.h>
 #include <string.h>
 

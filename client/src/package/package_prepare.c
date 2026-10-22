@@ -4,7 +4,7 @@
  */
 
 #include "client.h"
-#include "operations/package_prepare.h"
+#include "package/package_prepare.h"
 #include "codec/encrypted_blob.h"
 #include "sz_client/limits.h"
 #include "sz_common/hash.h"

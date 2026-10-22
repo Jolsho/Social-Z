@@ -5,7 +5,7 @@
 
 #include "response_test.h"
 #include "client.h"
-#include "operations/package_prepare.h"
+#include "package/package_prepare.h"
 #include "operations/blob_put.h"
 #include "networking/context.h"
 #include "codec/encrypted_blob.h"

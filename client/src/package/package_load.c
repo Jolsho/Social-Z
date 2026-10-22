@@ -4,10 +4,10 @@
  */
 
 #include "client.h"
-#include "operations/package_file.h"
+#include "package/package_load.h"
 #include "operations/blob.h"
 #include "codec/encrypted_blob_reader.h"
-#include "codec/package.h"
+#include "package/package_codec.h"
 #include "networking/dispatch.h"
 #include "networking/context.h"
 #include "sz_client/limits.h"
