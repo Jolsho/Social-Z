@@ -6,8 +6,8 @@
 #include "client.h"
 #include "networking/context.h"
 #include "sz_client/limits.h"
-#include "operations/blob_file.h"
 #include "operations/package_file.h"
+#include "networking/dispatch.h"
 #include "codec/package.h"
 #include "codec/encrypted_blob.h"
 #include "sz_common/hash.h"
@@ -38,6 +38,7 @@ static struct {
 static StorageID output;
 static StorageResult result;
 static size_t completions;
+static PackageFile downloaded;
 
 static void ready(struct Client* cli, StorageID id, void* context) {
     (void)context;
@@ -227,6 +228,7 @@ static void drain(struct Client* cli) {
 static struct Client* setup(uint64_t budget) {
     memset(&host, 0, sizeof(host));
     output = completions = 0;
+    downloaded = (PackageFile){0};
     struct Client* cli = init_client(budget);
     assert(cli);
     return cli;
@@ -234,11 +236,18 @@ static struct Client* setup(uint64_t budget) {
 
 static void destroy(struct Client* cli) {
     assert(!cli->fs.active_count);
+    assert(!downloaded.file && !downloaded.blobs);
     free(host.cached.bytes);
     destroy_client(cli);
 }
 
 static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, HashT* hash) {
+    assert(plaintext_size >= 14);
+    uint8_t prefix[14] = {0, 1, 0, 0, 0, 1}; // Version 1, one blob, then its u64 size.
+    uint64_t payload = plaintext_size - sizeof(prefix);
+    for (size_t i = sizeof(prefix); i > 6; payload >>= 8) {
+        prefix[--i] = (uint8_t)payload;
+    }
     *size = encrypted_blob_size(plaintext_size);
     uint8_t* bytes = malloc(*size);
     assert(bytes);
@@ -252,7 +261,8 @@ static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, 
         }
         Buffer buffer = {bytes + offset, (uint32_t)(*size - offset), (uint32_t)take};
         for (size_t i = 0; i < take; i++) {
-            buffer.b[i] = (uint8_t)(written + i);
+            size_t position = written + i;
+            buffer.b[i] = position < sizeof(prefix) ? prefix[position] : (uint8_t)position;
         }
         written += take;
         assert(encrypt_blob_chunk(&crypt, &buffer, written == plaintext_size) == 0);
@@ -267,7 +277,9 @@ static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, 
 
 static ContextID start(struct Client* cli, const Key* key, const HashT* hash) {
     ContextID id;
-    assert(blob_get_file(cli, key, hash, hash, key, ready, NULL, &id) == CLIENT_OK);
+    assert(package_get_file(cli, key, hash, key, &downloaded, ready, NULL, &id) == CLIENT_OK);
+    assert(cli->net.states[id].handler_id == HANDLER_ID_PACKAGE_FILE);
+    assert(cli->net.states[id].context);
     drain(cli); // Opening staging initiates GET; a cache hit instead completes without a request.
     return id;
 }
@@ -335,18 +347,20 @@ static void download(bool fragmented) {
     assert(completions == 1 && result == STORAGE_OK);
     assert(cli->fs.sessions[output].readable && host.commits == 1);
     assert(host.cached.size == length);
-    for (size_t i = 0; i < length; i++) {
+    assert(downloaded.file == output && downloaded.blob_count == 1);
+    assert(downloaded.blobs[0].offset == 14 && downloaded.blobs[0].size == length - 14);
+    for (size_t i = 14; i < length; i++) {
         assert(host.cached.bytes[i] == (uint8_t)i);
     }
     assert(!ht_lookup(&cli->blob_store.table, &hash)); // No complete ciphertext enters the old RAM store.
-    filesystem_close(&cli->fs, output);
+    package_file_close(cli, &downloaded, ready, NULL);
     drain(cli);
     completions = 0;
     start(cli, &key, &hash);
     assert(completions == 1 && host.requests == 1); // Cache-first access needs no transport.
     FileCacheEntry* entry = ht_lookup(&cli->fs.cache.entries, &hash);
     assert(entry && entry->pins == 1);
-    filesystem_close(&cli->fs, output);
+    package_file_close(cli, &downloaded, ready, NULL);
     drain(cli);
     assert(entry->pins == 0);
     free(bytes);
@@ -375,7 +389,7 @@ static void lost_cache_and_immediate_reply(void) {
     start(cli, &key, &hash); // end delivers synchronously during the staging-open callback.
     assert(completions == 1 && result == STORAGE_OK && host.requests == 1);
     assert(host.cached.size == 23 && file_cache_contains(&cli->fs.cache, &hash));
-    filesystem_close(&cli->fs, output);
+    package_file_close(cli, &downloaded, ready, NULL);
     drain(cli);
     free(host.reply);
     free(bytes);
@@ -418,7 +432,9 @@ static void failures(void) {
         if (scenario == BEGIN_REJECTED) {
             host.reject_begin = true;
         }
-        assert(blob_get_file(cli, &key, &hash, &hash, &key, ready, NULL, &id) == CLIENT_OK);
+        assert(package_get_file(
+            cli, &key, &hash, &key, &downloaded, ready, NULL, &id
+        ) == CLIENT_OK);
         if (before_open) {
             if (scenario == CANCEL_OPEN) {
                 assert(client_cancel_request(cli, id) == CLIENT_OK);
@@ -573,7 +589,7 @@ static void cache_package(struct Client* cli, uint8_t* bytes, size_t size) {
     file_cache_complete_commit(&cli->fs.cache, &host.hash, true);
 }
 
-static void package_access(bool cached) {
+static void package_access(bool cached, int cancel_stage) {
     size_t size;
     uint8_t* bytes = package_bytes(&size);
     struct Client* cli = setup(size * 2);
@@ -615,6 +631,38 @@ static void package_access(bool cached) {
         cli, &key, &host.hash, &key, &package, ready, &package, &id
     ) == CLIENT_OK);
     assert(!completions && !package.blobs);
+    void* operation = cli->net.states[id].context;
+    assert(operation && cli->net.states[id].handler_id == HANDLER_ID_PACKAGE_FILE);
+    if (cancel_stage) {
+        // Keep the same operation through cache/open or download/commit, then cancel a metadata read.
+        uint64_t target = cancel_stage == 1 ? 0 : 6;
+        for (size_t turns = 0;
+             host.pending != FILE_READ || host.read_offset != target; turns++) {
+            assert(turns < 30 && !completions);
+            assert(cli->net.states[id].context == operation);
+            if (host.pending) {
+                complete(cli);
+            }
+            client_poll(cli);
+        }
+        assert(!package.file && !package.blobs && !completions);
+        Buffer snapshot = *host.buffer;
+        size_t aborts = host.aborts;
+        assert(client_cancel_request(cli, id) == CLIENT_OK);
+        assert(cli->net.states[id].state == CON_CLOSING);
+        assert(cli->net.states[id].context == operation && !completions);
+        assert(host.buffer->b == snapshot.b && host.buffer->size == snapshot.size);
+        assert(host.aborts == aborts); // Transport already finished, or was never needed.
+        drain(cli);
+        assert(completions == 1 && result != STORAGE_OK);
+        assert(cli->net.states[id].state == CON_DEAD);
+        assert(!package.file && !package.blobs);
+        FileCacheEntry* entry = ht_lookup(&cli->fs.cache.entries, &host.hash);
+        assert(entry && entry->pins == 0 && host.cached.bytes);
+        free(host.reply);
+        destroy(cli);
+        return;
+    }
     drain(cli);
     assert(completions == 1 && result == STORAGE_OK);
     assert(host.requests == (cached ? 0 : 1));
@@ -622,7 +670,9 @@ static void package_access(bool cached) {
     assert(package.blobs[0].offset == 566 && package.blobs[0].size == 2000);
     assert(package.blobs[1].size == 0);
     assert(package.blobs[69].offset == 2566 && package.blobs[69].size == 4);
-    assert(host.read_bytes == 566 && host.reads == 4); // Header plus three size-table batches.
+    assert(host.read_bytes == 566);
+    // A miss reuses download scratch; a cache hit uses the smallest pooled buffer.
+    assert(host.reads == (cached ? 4 : 2));
     assert(cli->net.states[id].state == CON_DEAD);
     assert(!ht_lookup(&cli->blob_store.table, &host.hash));
     FileCacheEntry* entry = ht_lookup(&cli->fs.cache.entries, &host.hash);
@@ -694,13 +744,17 @@ static void package_failures(void) {
         } else {
             complete(cli);
             client_poll(cli); // Cached open starts the metadata header read.
-            assert(host.pending == FILE_READ && package.file);
+            assert(host.pending == FILE_READ && !package.file);
+            void* operation = cli->net.states[id].context;
+            assert(operation && cli->net.states[id].state != CON_DEAD);
             if (scenario == READ_ERROR) {
                 host.fail = FILE_READ;
             } else if (scenario == SHORT_HEADER) {
                 host.short_read = true;
             } else if (scenario == CANCEL_HEADER) {
-                filesystem_cancel(&cli->fs, package.file);
+                assert(client_cancel_request(cli, id) == CLIENT_OK);
+                assert(cli->net.states[id].state == CON_CLOSING);
+                assert(cli->net.states[id].context == operation && !completions);
             } else if (scenario == SHORT_TABLE || scenario == CANCEL_TABLE) {
                 complete(cli);
                 client_poll(cli);
@@ -708,7 +762,9 @@ static void package_failures(void) {
                 if (scenario == SHORT_TABLE) {
                     host.short_read = true;
                 } else {
-                    filesystem_cancel(&cli->fs, package.file);
+                    assert(client_cancel_request(cli, id) == CLIENT_OK);
+                    assert(cli->net.states[id].state == CON_CLOSING);
+                    assert(cli->net.states[id].context == operation && !completions);
                 }
             } else if (scenario == REJECT_CLOSE) {
                 host.reject_close = true;
@@ -738,8 +794,12 @@ int main(void) {
     download(true);
     failures();
     lost_cache_and_immediate_reply();
-    package_access(true);
-    package_access(false);
+    package_access(true, 0);
+    package_access(false, 0);
+    package_access(true, 1);
+    package_access(true, 2);
+    package_access(false, 1);
+    package_access(false, 2);
     package_failures();
     return 0;
 }

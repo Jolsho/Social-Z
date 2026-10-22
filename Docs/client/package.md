@@ -20,11 +20,15 @@ Its internal format and attachment references are still undecided.
 ## Reading
 
 package_get_file() checks the local plaintext cache before requesting ciphertext.
-On a miss, blob_get_file() decrypts bounded chunks and verifies authentication and the whole ciphertext hash.
+On a miss, it decrypts bounded chunks and verifies authentication and the whole ciphertext hash.
 Only verified plaintext is committed to the cache.
 The package operation then reads the six-byte header and successive batches of blob lengths.
 The lengths must account for the exact plaintext file size.
 Metadata remains provisional until these checks succeed.
+One PackageLoad is attached directly to the network context through download and metadata reading.
+The same ContextID cancels either stage, waiting for pending file I/O before cleanup.
+Destination remains empty until success; no intermediate operation callback hands it off.
+Metadata reads reuse one download buffer on a miss and acquire small scratch on a cache hit.
 The callback receives a PackageFile with a pinned reader and descriptors containing sizes and file offsets.
 No complete package payload is allocated in memory.
 
@@ -73,7 +77,7 @@ File preparation and retrieval use pooled chunks rather than complete payload al
 - [Package retrieval](../../client/src/operations/package_file.c) reads metadata and exposes bounded blob reads.
 - [Package preparation](../../client/src/operations/package_prepare.c) encrypts plaintext files in chunks.
 - [Post publication](../../client/src/operations/post_publish.c) sequences package and feed-page uploads.
-- [File-backed tests](../../client/tests/blob_file.c) cover retrieval, metadata validation, reads, and cancellation.
+- [File-backed tests](../../client/tests/package_file.c) cover retrieval, metadata validation, reads, and cancellation.
 - [Codec tests](../../client/tests/package.c) cover length batches, malformed metadata, and output boundaries.
 
 ## TODO

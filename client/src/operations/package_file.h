@@ -7,12 +7,14 @@
 
 #include "content/package_file.h"
 #include "filesystem/filesystem.h"
+#include "networking/networker.h"
 
 // Cache-first retrieval, then read only the package header and size table.
 // Keep a zeroed destination alive until ready. On success it owns a pinned reader
 // and descriptors; payload bytes remain in the file. Failure leaves it empty.
-// Cancel retrieval through ContextID; once destination->file is set, cancel that
-// filesystem session instead. ready runs after pending I/O and cleanup finish.
+// The same ContextID remains valid through download, cache commit, and metadata reads.
+// Cancel through client_cancel_request(); ready runs after pending I/O and cleanup finish.
+// Destination remains empty until the complete package index is validated.
 // A rejected close leaves its session open; ready receives its ID for retry.
 int package_get_file(
     struct Client* cli, const Key* owner, const HashT* hash, const Key* key,
@@ -32,3 +34,9 @@ int package_file_read(
 void package_file_close(
     struct Client* cli, PackageFile* package, FileReadyCallback ready, void* context
 );
+
+int package_file_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+);
+CleanupResult package_file_cleanup(struct Client* cli, ContextID id);

@@ -24,7 +24,7 @@ sz_add_test(client blobs blobs.c response_host.c ../src/codec/blob.c ../src/netw
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/content/feed.c ../src/content/feed_page.c
-    ../src/operations/account.c ../src/operations/blob_file.c ../src/operations/login.c
+    ../src/operations/account.c ../src/operations/login.c
     ../src/operations/blob.c ../src/operations/blob_put.c ../src/operations/post_publish.c
     ../src/networking/dispatch.c
     ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
@@ -36,8 +36,8 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../../common/src/requests/blob.c ../../common/src/crypto/crypto.c
     ../src/codec/account.c ../src/utils/crypto.c ${store_sources})
 set(whole_slice_sources ${client_sources} response_host.c)
-sz_add_test(client blob_file blob_file.c ${client_sources})
-target_link_libraries(sz_blob_file_test PRIVATE blake3 sodium)
+sz_add_test(client package_file package_file.c ${client_sources})
+target_link_libraries(sz_package_file_test PRIVATE blake3 sodium)
 
 sz_add_test(client filesystem filesystem.c ${whole_slice_sources})
 target_link_libraries(sz_filesystem_test PRIVATE blake3 sodium)

@@ -67,7 +67,7 @@ Resume schedules later delivery; neither host hook may recursively enter respons
 Other contexts continue independently, although shared transports must handle their own buffering.
 Abort, failure, and completion discard retained input and stop delivery for that request.
 Existing memory-backed operation handlers still consume whole slices.
-blob_get_file() uses partial consumption and resumes delivery from filesystem write completion.
+package_get_file() uses partial consumption and resumes delivery from filesystem write completion.
 
 The design leaves room for native and WebAssembly integration.
 

@@ -117,24 +117,26 @@ Cancellation keeps its network context reserved until any filesystem-owned buffe
 Upload completion restores the file callback and leaves it open for the caller to close or retry.
 After successful acknowledgement, the caller closes the temporary ciphertext session.
 
-blob_get_file() checks cached plaintext by the expected ciphertext hash.
+package_get_file() checks cached plaintext by the expected ciphertext hash.
 A hit opens a pinned reader without sending a request.
 A miss decrypts incoming chunks in place into two pooled buffers, each fitting one encrypted chunk.
 One buffer can receive while the other is owned by a sequential file write.
 When both hold complete chunks, response delivery pauses and the host retains unconsumed input.
 A write completion submits the waiting buffer, recycles the returned one, and resumes delivery.
 Verify authentication, declared length, FINAL, and the whole-ciphertext hash before committing plaintext.
-The completion callback receives a pinned reader after commit and reopen; the caller closes it.
+After commit and reopen, the same operation reads and validates the package metadata.
 Cancellation reserves the network ID until pending filesystem work and cleanup finish.
 Admission failure returns STORAGE_FULL after discarding staging; callers can evict and retry.
-package_get_file() builds on that retrieval and reads only the package header and size table.
+Its completion callback receives the pinned reader and descriptors only after metadata validation.
 Its PackageFile holds the pinned session and each blob's size and offset in the plaintext file.
-Metadata reads use one pooled scratch buffer; no complete package payload is allocated.
+Metadata reads reuse a download buffer, or acquire small pooled scratch on a cache hit.
+No complete package payload is allocated.
 The size table must account for the exact file length before the caller receives success.
 package_file_read() reads a requested slice into a caller-owned buffer and clips it at the blob's end.
 Only one read may be pending for a package; completion follows the filesystem callback contract.
 package_file_close() releases the descriptors and closes the idle reader, unpinning on completion.
-Cancellation uses the network ContextID during retrieval and destination->file during metadata reads.
+One PackageLoad remains attached to the network context throughout retrieval and metadata reads.
+Cancellation uses that same ContextID until the final callback, with destination left empty until success.
 The final callback reports failures after cleanup; rejected closes leave an ID for caller retry.
 Post metadata supplies the owner and package key for network misses.
 Feed pages and other small working state can stay in memory.
