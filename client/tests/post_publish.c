@@ -23,6 +23,8 @@ typedef struct Upload {
     bool header, ended;
 } Upload;
 
+static const HashT feed_id = {{0x42}};
+
 static struct {
     Upload uploads[MAX_CONNS];
     uint8_t* file_bytes;
@@ -230,10 +232,11 @@ static void published(struct Client* cli, PostPublication* publication, int resu
 
 static struct Client* setup(uint8_t post[POST_SIZE]) {
     memset(&host, 0, sizeof(host));
-    feed_page_label(&feed_label, 8);
+    feed_page_label(&feed_label, &feed_id, 8);
     host.initial_posts = 1;
     struct Client* cli = init_client(0);
     assert(cli);
+    cli->feed.id = feed_id;
     uint8_t seed[32] = {9};
     assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
     cli->logged_in = true;
@@ -611,7 +614,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
         assert(feed_page_append_posts(current, post, POST_SIZE) == FEED_PAGE_OK);
     }
     host.initial_posts = current->size;
-    feed_page_label(&feed_label, 9);
+    feed_page_label(&feed_label, &feed_id, 9);
     AccountHeader original = cli->account;
     PostPublication publication = {0};
     assert(post_publish(
@@ -696,7 +699,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
 
 int main(void) {
     account_header_label(&account_label);
-    feed_page_label(&feed_label, 8);
+    feed_page_label(&feed_label, &feed_id, 8);
     successful(false, false);
     successful(true, false);
     successful(false, true);

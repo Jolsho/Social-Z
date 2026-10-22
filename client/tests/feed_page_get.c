@@ -13,6 +13,8 @@
 #include <assert.h>
 #include <stdlib.h>
 
+static const HashT feed_id = {{0x42}};
+
 static const Key key = {{1, 2, 3}};
 static const Key owner = {{4}};
 static HashT requested_labels[MAX_CONNS];
@@ -129,11 +131,12 @@ static void successful_load(size_t fragment) {
     HashT hash = ciphertext_hash(&wire);
     struct Client* cli = init_client(0);
     assert(cli);
+    cli->feed.id = feed_id;
     cli->feed.current_page_number = 7;
     ContextID id;
     assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &id) == CLIENT_OK);
     HashT label;
-    feed_page_label(&label, 7);
+    feed_page_label(&label, &feed_id, 7);
     assert(hash_is_equal(&label, &requested_labels[id]));
     for (size_t offset = 0; offset < wire.size;) {
         size_t length = wire.size - offset;
@@ -168,6 +171,7 @@ static void failed_loads(void) {
         HashT hash = ciphertext_hash(&wire);
         struct Client* cli = init_client(0);
         assert(cli);
+        cli->feed.id = feed_id;
         FeedPage old = {0};
         assert(feed_page_init(&old, 7) == FEED_PAGE_OK);
         assert(feed_store_page(&cli->feed, &old) == FEED_PAGE_OK);
@@ -200,27 +204,37 @@ static void failed_loads(void) {
     }
 }
 
-static void overlapping_loads(void) {
-    Buffer a = encrypted_feed(7, false, false), b = encrypted_feed(9, false, false);
+static void overlapping_loads(bool different_feeds) {
+    uint64_t second_number = different_feeds ? 7 : 9;
+    Buffer a = encrypted_feed(7, false, false);
+    Buffer b = encrypted_feed(second_number, false, false);
     HashT ha = ciphertext_hash(&a), hb = ciphertext_hash(&b);
     struct Client* cli = init_client(0);
     assert(cli);
+    cli->feed.id = feed_id;
+    Feed other = {.id = {{0x43}}};
+    Feed* destination = different_feeds ? &other : &cli->feed;
+
     ContextID first, second;
     assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &first) == CLIENT_OK);
-    assert(feed_page_get(cli, &owner, &key, 9, &cli->feed, &second) == CLIENT_OK);
+    assert(feed_page_get(
+        cli, &owner, &key, second_number, destination, &second
+    ) == CLIENT_OK);
     assert(first != second);
     assert(!hash_is_equal(&requested_labels[first], &requested_labels[second]));
     HashT label;
-    feed_page_label(&label, 9);
+    feed_page_label(&label, &destination->id, second_number);
     assert(hash_is_equal(&label, &requested_labels[second]));
     assert(reply(cli, first, &a, &ha, 0, 1) == CLIENT_OK);
     assert(reply(cli, second, &b, &hb, 0, 1) == CLIENT_OK);
     assert(reply(cli, second, &b, &hb, 1, b.size - 1) == CLIENT_PARSE_DONE);
-    assert(cli->feed.size == 1 && feed_find_page(&cli->feed, 9));
+    assert(destination->size == 1 && feed_find_page(destination, second_number));
     assert(reply(cli, first, &a, &ha, 1, a.size - 1) == CLIENT_PARSE_DONE);
-    assert(cli->feed.size == 2 && feed_find_page(&cli->feed, 7));
+    assert(cli->feed.size == (different_feeds ? 1 : 2));
+    assert(feed_find_page(&cli->feed, 7));
     return_request(cli, second);
     return_request(cli, first);
+    feed_destroy(&other);
     destroy_client(cli);
     free(a.b);
     free(b.b);
@@ -230,6 +244,7 @@ int main(void) {
     successful_load(1);
     successful_load(4096);
     failed_loads();
-    overlapping_loads();
+    overlapping_loads(false);
+    overlapping_loads(true);
     return 0;
 }

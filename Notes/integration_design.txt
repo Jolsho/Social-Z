@@ -165,9 +165,9 @@ AGREED: FEEDS AND PACKAGES
     Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
     Feed-page retrieval checks the requested page number and stores the verified page in Feed.
-    Current single-feed labels are BLAKE3("sz/feed-page" || page_number:u64 big-endian).
-    Multiple-feed labels will add a stable 32-byte feed identity before the page number.
-    Exclude the string terminator; the shared blob locator scopes labels by owner.
+    Feed-page labels are BLAKE3("sz/feed-page" || feed_id:32 bytes || page_number:u64 big-endian).
+    Exclude the string terminator; Feed.id is stable within the owner's namespace.
+    The current single feed defaults to the zero identity until directory creation/loading is implemented.
     The shared blob locator scopes labels by owner; feed operations derive their labels internally.
     Current account headers retain first/current page numbers for one feed, not a feed directory.
     Navigation requests and broader client-state integration remain unfinished.

@@ -10,6 +10,9 @@
 struct Client;
 
 typedef struct Feed {
+    // Stable identity within the owner's namespace; independent of page numbers.
+    HashT id;
+
     // Owned loaded pages; page numbers need not match their positions in this vector.
     FeedPage* pages;
     size_t size;

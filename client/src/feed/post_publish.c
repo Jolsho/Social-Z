@@ -24,7 +24,7 @@ static int prepare_publication_upload(struct Client* cli, PostPublication* publi
         blob.ciphertext_hash = publication->package_hash;
         blob.ciphertext_size = cli->fs.sessions[publication->file].size;
     } else if (publication->phase == POST_PUBLISH_FEED) {
-        feed_page_label(&blob.label, publication->page.page_number);
+        blob.label = publication->feed_label;
         blob.ciphertext_hash = publication->feed_hash;
         blob.ciphertext_size = publication->ciphertext.size;
     } else {
@@ -276,6 +276,9 @@ int post_publish(
     }
 
     publication->phase = POST_PUBLISH_PACKAGE;
+    feed_page_label(
+        &publication->feed_label, &cli->feed.id, publication->page.page_number
+    );
     publication->file = prepared;
     publication->package_hash = file->name;
     publication->ready = ready;

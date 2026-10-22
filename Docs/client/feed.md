@@ -42,7 +42,9 @@ The development layout changed directly; its version remains 1 because the proje
 
 ## Page labels
 
-feed_page_label() hashes the bytes "sz/feed-page" followed by the page number as a big-endian u64.
+feed_page_label() hashes the bytes "sz/feed-page", the 32-byte feed identity, then the page number as a big-endian u64.
+This keeps the same numbered page in different feeds under separate labels.
+The client still holds one feed, with a zero identity until feed-directory creation/loading is implemented.
 The prefix excludes its string terminator.
 The shared blob locator combines this label with the owner key, keeping users' pages separate.
 Retrieval, page upload, and post publication all derive labels internally.
