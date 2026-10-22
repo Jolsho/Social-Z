@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-10-02.
+Updated 2026-10-22.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -39,6 +39,7 @@ CURRENT IMPLEMENTATION
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
     Node username resolution, blob request handlers, and client/node integration remain unfinished.
     The old common owner-update codec still uses identifier/index locators and needs reconciliation.
+    Client feed/account formats currently describe one feed; the multiple-feed design below is not implemented.
     Focused tests do not establish a complete application build or working end-to-end integration.
 
 
@@ -111,7 +112,14 @@ AGREED: ACCOUNT AND KEYS
 
 
 AGREED: FEEDS AND PACKAGES
+    The client holds multiple feeds, such as personal post streams and group conversations.
     A feed contains loaded FeedPages and tracks the current page number.
+    Each feed has a stable identity and selects ALL recipients or its own paged recipient list.
+    ALL reuses the global directory of possible recipients; an empty selected list means nobody.
+    The global directory contains public keys and loads pages through a small range/prefix index.
+    Store private recipient indexes and pages as encrypted blobs.
+    Derive their labels and feed-page labels from feed identity and page index where applicable.
+    Exact feed discovery, directory formats, and recipient-page partitioning remain open.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
     Append while the page has room; on fullness, increment the page number and start a new page.
@@ -157,9 +165,11 @@ AGREED: FEEDS AND PACKAGES
     Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
     Feed-page retrieval checks the requested page number and stores the verified page in Feed.
-    Feed labels are BLAKE3("sz/feed-page" || page_number:u64 big-endian), excluding the string terminator.
+    Current single-feed labels are BLAKE3("sz/feed-page" || page_number:u64 big-endian).
+    Multiple-feed labels will add a stable 32-byte feed identity before the page number.
+    Exclude the string terminator; the shared blob locator scopes labels by owner.
     The shared blob locator scopes labels by owner; feed operations derive their labels internally.
-    Account headers retain first/current page numbers, not feed hashes or labels.
+    Current account headers retain first/current page numbers for one feed, not a feed directory.
     Navigation requests and broader client-state integration remain unfinished.
 
 
@@ -185,30 +195,69 @@ ENCRYPTION AND TRANSFER CHUNKS
 
 
 PERMISSIONS AND VOUCHERS
-    Register batches of permission hashes and publish batches of voucher hashes in FS state.
-    Shared requests support permission registration, permission revocation, and voucher publication.
-    Each batch carries the owner key, count, hashes, and a signature covering the request.
-    Voucher publication carries one UTC expiry in seconds for the whole batch.
-    TODO: adapt node handlers and FS voucher state to this batch expiry when integrating these requests.
+    Register and revoke permission hashes in signed owner-scoped batches.
+    Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
+    Reconcile that older publication request with signed voucher delivery before node integration.
     The client's private permission list remains an ordinary encrypted blob.
-    The remote presents the plaintext record when using a permission or voucher.
-    The local node hashes that record and checks its registered hashes; registration needs no record lookup.
-    AGREED: permissions record recipient consent to incoming voucher delivery.
+    The sender presents the plaintext permission; the recipient node checks its registered hash.
+    Permissions record recipient consent to a particular sender delivering posts into a specified feed_id.
     Sender publication and voucher issuance record sender consent to transfer.
     A voucher offers later retrieval of one complete prepared package.
-    Its node-readable part identifies issuer, recipient, package hash, size, and permission.
+    Use the existing signature approach; no new scalar-based voucher construction is needed.
+    Its node-readable part binds issuer, recipient, post/package identity, size, permission, and destination feed_id.
+    The destination must match the feed authorized by the recipient's permission.
     Its encrypted subsection contains the package key, encrypted with the recipient's shared key.
     Use a fresh nonce for each encrypted key subsection.
     The sender signature binds both portions; the node never needs the package key.
     Recipient feed metadata retains the recovered key under the recipient's data_key.
-    Removing permission stops future deliveries and cancels outstanding vouchers under it.
-    Owner deletion cancels vouchers requiring that data but does not erase retained recipient copies.
+    Redemption requires proof of the named recipient's identity.
+    Voucher authorization can technically be reused; receiver-side repeat redemption is out of scope.
+    Implement one pending delivery through completion, with retries after failure.
+    No spent-voucher registry is required to enforce single-use authorization.
+    Sender signatures establish issuance without requiring a registry of issued voucher hashes.
+    The node still retains pending unredeemed vouchers for delivery and exchange.
+    Keep them regardless of whether the client has been notified; remove expired entries.
+    Notification alone does not mark a voucher redeemed.
+    Permission revocation stops new admission, cancels pending deliveries, and aborts active transfers under it.
+    Persist revocation at the recipient's node before acknowledging success.
+    Recheck permission when admitting a voucher and authorizing or renewing its transfer.
+    Invalidate existing grants and stop forwarding further bytes when revocation takes effect.
+    Revocation survives restart; cancellation cannot recall bytes already forwarded or cached.
+    Owner deletion prevents retrieval of removed data but does not erase retained recipient copies.
     OPEN: reconcile unsigned blob retrieval with voucher authorization and resource limits.
-    PROPOSED: keep issued-voucher state and paged recipient inboxes in the node's durable index.
     Admit an inbox entry only after permission and sender-signature checks.
-    Duplicate delivery must not append the same voucher twice.
-    Revocation stops admission locally and must remain pending for delivery to an unreachable remote node.
+    Duplicate delivery must not append the same post twice to a recipient feed.
+    Notify affected peers of cancellation and retry undelivered notices.
+    Local enforcement does not wait for remote acknowledgement.
+    Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
     Define canonical permission/voucher encoding before replacing existing native-layout codecs.
+
+
+AGREED: INCOMING FEED DELIVERY
+    Different senders may contribute to the same recipient feed through their granted permissions.
+    The node forwards an admitted voucher to the recipient client when online.
+    The client recovers its package key and appends post metadata to the permission's target feed.
+    The client uploads the changed encrypted feed page and required feed metadata.
+    Once that save succeeds, the node initiates package exchange.
+    The recipient client owns these feed writes; senders do not directly mutate its encrypted pages.
+    An explicit client acceptance links the saved feed update to the pending voucher and transfer grant.
+    An opaque blob PUT cannot tell the node which voucher was accepted.
+    The receiving node relays package bytes to the online client instead of retaining the package.
+    While the client is offline, retain pending vouchers; the sender's node retains the source package.
+    A grant binds peer identity, transfer ID, direction, package hash, byte budget, and expiry.
+    Its authorization token is separate from the package encryption key.
+    Charge bytes cumulatively per grant; reconnection does not reset its budget.
+    Completion is client acknowledgement after verification and commit to the local plaintext cache.
+    The node then removes the pending voucher.
+    Delivery identity is sender public key, destination feed_id, and post_id, bound to one package hash.
+    Duplicate notifications reuse the saved feed entry and pending transfer.
+    OPEN: specify grant/acknowledgement messages and recovery between feed save and exchange.
+    Failed package exchange must permit retry without appending another feed entry.
+    No immediate feed rollback is required after a failed transfer.
+    Later package loading checks the cache and attempts retrieval on a miss.
+    An explicit package-unavailable error allows removing the entry and saving the changed feed.
+    Temporary transport failures leave the entry in place.
+    Define the unavailable status code when specifying transfer responses.
 
 
 PROPOSED: PUBLICATION AND REDEMPTION
@@ -217,21 +266,20 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Voucher publication remains unfinished.
     Build and encrypt the package before publishing its feed reference.
     Stage bounded uploads and verify exact hashes and lengths before making references visible.
-    Commit the local feed update, issued vouchers, and pending notifications together.
+    Track pending voucher delivery alongside publication so failures can be retried.
     Include an account-header update when advancing to a new page requires it.
     Notification delivery is separate from publication and can be retried explicitly.
     No atomic transaction spans two home nodes.
     Finalize durable files before publishing references in the local index.
     Record enough state to recover abandoned staging and lost replies after restart.
-    Permit only one active attempt per voucher.
-    One-time redemption means completed retrieval, not merely starting a transfer.
-    Proposed states: Issued -> Transferring -> AwaitingConfirmation -> Redeemed.
+    Avoid duplicate simultaneous transfer attempts for the same pending delivery.
     Failure releases reservations and permits an explicit retry unless expired or canceled.
-    Completion means durable receipt of the complete verified ciphertext, not client rendering.
-    Persist receipts and terminal results so lost replies do not force another download.
-    Revocation and deletion cancel affected attempts; already delivered bytes cannot be recalled.
+    Exchange completion follows verified cache commit at the recipient client, not storage at its node.
+    Persist enough pending-delivery and completion state to recover interrupted exchanges and lost replies.
+    No separate receiver flow for reusing a completed voucher is planned.
+    Already delivered bytes cannot be recalled.
     Same-node transfers use the same validators and ownership rules.
-    They still consume recipient logical quota and the voucher, even without physical file duplication.
+    They still consume recipient logical quota, even without physical file duplication.
 
 
 PROPOSED: LIMITS AND CLEANUP
@@ -261,16 +309,18 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Feed page labels are defined above; conventions for other mutable blobs remain open.
-    How are those selectors chosen, and how does a client discover the latest content?
+    Define the multiple-feed directory, feed identities, and labels for pages and recipient indexes.
+    How are recipient pages partitioned, split, and searched, and where are permissions looked up?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
     Which old owner-update revision rules remain useful under generic blob operations?
     What are username normalization, uniqueness, registration, recovery, and home-node lookup rules?
     What is the first package blob's text and attachment-reference format?
-    How does a voucher provide initial package metadata and the correct owner-scoped locator?
+    Define signed permission/voucher fields, recipient redemption proof, and the package's owner-scoped locator.
+    How does the client acknowledge a saved feed entry and trigger package exchange?
+    Define durable duplicate lookup and grant/cancellation recovery across restarts.
     How does Feed report missing pages and schedule their retrieval?
-    How are node-managed inbox updates expressed through generic blob operations?
+    How are pending vouchers notified, retried offline, and recovered across node/client restarts?
 
 
 VALIDATION AND REFERENCES
