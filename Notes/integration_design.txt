@@ -119,7 +119,8 @@ AGREED: FEEDS AND PACKAGES
     The global directory contains public keys and loads pages through a small range/prefix index.
     Store private recipient indexes and pages as encrypted blobs.
     Derive their labels and feed-page labels from feed identity and page index where applicable.
-    Exact feed discovery, directory formats, and recipient-page partitioning remain open.
+    FeedDirectory's codec stores sorted feed IDs, first/current page numbers, and audience mode.
+    Its storage/loading integration and recipient-page partitioning remain open.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
     Append while the page has room; on fullness, increment the page number and start a new page.
@@ -309,7 +310,7 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Define the multiple-feed directory, feed identities, and labels for pages and recipient indexes.
+    Connect feed-directory storage/loading and define feed creation and recipient-index labels.
     How are recipient pages partitioned, split, and searched, and where are permissions looked up?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?

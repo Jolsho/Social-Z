@@ -5,6 +5,25 @@ The client encrypts it with data_key before storage.
 The node only serves the resulting blob.
 Client operations support encrypted retrieval and signed page uploads.
 
+## Feed directory
+
+FeedDirectory describes which feeds exist without loading their pages.
+Each entry contains its stable feed ID, first/current page numbers, and audience mode.
+SELECTED=0 refers to that feed's recipient list; an empty list delivers to nobody.
+ALL=1 uses the global possible-recipient directory.
+Recipient-list storage is a separate format.
+
+The plaintext header is version:u16=1, kind:u16=4, count:u32.
+Each entry is feed_id:32 bytes, first_page:u64, current_page:u64, audience:u8.
+Integers are big-endian; each entry occupies 49 bytes without struct padding.
+Entries are ordered by feed ID bytes and cannot repeat an ID.
+First page cannot exceed current page.
+
+marshal_feed_directory() borrows the input entries.
+parse_feed_directory() copies input into owned storage and replaces its destination only on success.
+feed_directory_destroy() releases parsed entries.
+Encryption with data_key, deterministic storage, and login loading remain to be connected.
+
 ## Layout
 
 The plaintext begins with a 16-byte header.
@@ -123,6 +142,7 @@ Page views will be borrowed and may move when the vector grows.
 
 ## References
 
+- [client/src/feed/feed_directory.h](../../client/src/feed/feed_directory.h) defines directory metadata and its codec contract.
 - [client/src/feed/feed.h](../../client/src/feed/feed.h) outlines feed ownership and future navigation.
 - [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and ownership contract.
 - [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) enforces page limits and owns page lifecycle.
