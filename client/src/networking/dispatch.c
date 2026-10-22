@@ -10,9 +10,15 @@
 #include "account/login.h"
 #include "feed/feed_page_requests.h"
 #include "feed/feed_directory_requests.h"
+#include "feed/feed_create.h"
 #include "feed/post_publish.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_FEED_CREATE] = {
+        .parse_response = feed_create_handle_response,
+        .cleanup = feed_create_cleanup,
+        .sender = feed_create_send_next,
+    },
     [HANDLER_ID_FEED_DIRECTORY] = {
         .parse_response = feed_directory_handle_response,
         .cleanup = feed_directory_cleanup,

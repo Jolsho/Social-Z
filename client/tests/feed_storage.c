@@ -32,6 +32,14 @@ static void collection_lifecycle(void) {
     assert(feeds.items[1].current_page_number == 3 && !feeds.items[1].pages);
     assert(!feed_collection_find(&feeds, &missing));
 
+    FeedDirectoryEntry* original_entries = feeds.directory.entries;
+    Feed* original_items = feeds.items;
+    fail_resize = true;
+    assert(feed_collection_reserve(&feeds) == FEED_DIRECTORY_ERR);
+    fail_resize = false;
+    assert(feeds.items == original_items && feeds.directory.entries == original_entries);
+    assert(feeds.directory.size == 2 && feeds.cap == 2);
+
     directory.entries = calloc(1, sizeof(*directory.entries));
     assert(directory.entries);
     directory.size = 1;
@@ -45,6 +53,7 @@ static void collection_lifecycle(void) {
 
     assert(feed_collection_load(&feeds, &directory) == FEED_DIRECTORY_OK);
     assert(!feeds.items && !feeds.directory.size);
+    assert(!feeds.cap);
     feed_collection_destroy(&feeds);
 }
 

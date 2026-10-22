@@ -33,7 +33,39 @@ int feed_collection_load(FeedCollection* feeds, FeedDirectory* directory) {
     feed_collection_destroy(feeds);
     feeds->directory = *directory;
     feeds->items = items;
+    feeds->cap = directory->size;
     *directory = (FeedDirectory){0};
+    return FEED_DIRECTORY_OK;
+}
+
+int feed_collection_reserve(FeedCollection* feeds) {
+    if (feeds->directory.size < feeds->cap) {
+        return FEED_DIRECTORY_OK;
+    }
+    if (feeds->cap > SIZE_MAX / 2) {
+        return FEED_DIRECTORY_ERR;
+    }
+
+    size_t capacity = feeds->cap ? feeds->cap * 2 : 4;
+    Feed* items = calloc(capacity, sizeof(*items));
+    FeedDirectoryEntry* entries = calloc(capacity, sizeof(*entries));
+    if (!items || !entries) {
+        free(items);
+        free(entries);
+        return FEED_DIRECTORY_ERR;
+    }
+
+    size_t count = feeds->directory.size;
+    if (count) {
+        memcpy(items, feeds->items, count * sizeof(*items));
+        memcpy(entries, feeds->directory.entries, count * sizeof(*entries));
+    }
+    // Move the containers, preserving ownership of every existing page allocation.
+    free(feeds->items);
+    free(feeds->directory.entries);
+    feeds->items = items;
+    feeds->directory.entries = entries;
+    feeds->cap = capacity;
     return FEED_DIRECTORY_OK;
 }
 

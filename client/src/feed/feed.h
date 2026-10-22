@@ -25,12 +25,15 @@ typedef struct FeedCollection {
     // Install metadata and items together through feed_collection_load, not an in-place directory GET.
     FeedDirectory directory;
     Feed* items; // One loaded-page container per directory entry, at the same index.
+    size_t cap; // Shared capacity of items and directory.entries.
 } FeedCollection;
 
 // Move a parsed directory into an empty-page collection; failure leaves both unchanged.
 // directory must be owned staging storage outside the collection.
 // Replacing a collection invalidates Feed pointers, so no operations may borrow them.
 int feed_collection_load(FeedCollection* feeds, FeedDirectory* directory);
+// Reserve one new entry without changing membership; borrowed Feed pointers may move.
+int feed_collection_reserve(FeedCollection* feeds);
 Feed* feed_collection_find(FeedCollection* feeds, const HashT* id);
 void feed_collection_destroy(FeedCollection* feeds);
 

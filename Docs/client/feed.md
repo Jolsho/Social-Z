@@ -30,8 +30,29 @@ GET/PUT completion follows the existing client response API; failures leave the 
 Login loads this directory after unlocking the account header, then creates an empty loaded-page container for each feed.
 No feed pages are fetched automatically.
 If the directory GET explicitly returns BLOB_GET_NOT_FOUND, login succeeds with no feeds.
-Login does not upload an empty directory; creating the first feed will save it.
+Login does not upload an empty directory; creating the first feed saves it.
 Transport errors and invalid ciphertext do not count as an absent directory.
+
+## Creating a feed
+
+feed_create() starts with a zeroed, caller-owned FeedCreation and an audience mode.
+It generates one random feed ID and prepares an empty page 0.
+The client uploads that encrypted page, then uploads a directory snapshot containing its entry.
+Only both storage acknowledgements make the feed visible in the local collection.
+Existing feeds and their loaded pages are preserved.
+SELECTED starts with no recipients; recipient-list population remains separate work.
+
+One networking context points directly to FeedCreation through both PUTs.
+Its sender uses the existing blob uploader for bytes; no extra host hooks are needed.
+Failure or cancellation leaves local membership unchanged and retains staging for feed_create_retry().
+Retries preserve the feed ID, labels, ciphertext, and the first unacknowledged phase.
+feed_create_destroy() releases staging once no attempt is active.
+Partial failure may already have saved a remote page; cleanup does not delete it automatically.
+Retry state is currently in memory and does not survive restart.
+Losing a new feed ID before its directory is saved can orphan its initial page.
+If both writes succeed, the next login discovers the feed through its saved directory.
+The caller serializes directory changes and operations borrowing Feed pointers through completion or retry.
+Collection capacity is reserved before sending, so installing an acknowledged entry cannot allocate.
 
 ## Layout
 
@@ -159,6 +180,7 @@ Page views will be borrowed and may move when the vector grows.
 
 - [client/src/feed/feed_directory.h](../../client/src/feed/feed_directory.h) defines directory metadata and its codec contract.
 - [client/src/feed/feed_directory_requests.c](../../client/src/feed/feed_directory_requests.c) loads and saves its encrypted blob.
+- [client/src/feed/feed_create.h](../../client/src/feed/feed_create.h) defines feed creation, retry, and ownership.
 - [client/src/feed/feed.h](../../client/src/feed/feed.h) outlines feed ownership and future navigation.
 - [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and ownership contract.
 - [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) enforces page limits and owns page lifecycle.

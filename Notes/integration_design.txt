@@ -128,6 +128,11 @@ AGREED: FEEDS AND PACKAGES
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Recipient-page partitioning remains open.
+    feed_create saves an empty page 0, then its directory entry, before installing local membership.
+    It generates one random feed ID; retries preserve the ID and exact encrypted snapshots.
+    Retry state is currently in memory; a crash before saving the directory can orphan the new page.
+    Deterministic page labels remain recoverable only when their feed ID and page number are known.
+    Durable recovery of new feed IDs and unreferenced package hashes remains open.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
     Append while the page has room; on fullness, increment the page number and start a new page.
@@ -318,7 +323,7 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Define feed creation, recipient-index labels, and removal of obsolete account feed indices.
+    Define recipient-index labels and remove obsolete account feed indices.
     How are recipient pages partitioned, split, and searched, and where are permissions looked up?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
