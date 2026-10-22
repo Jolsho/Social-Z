@@ -91,7 +91,7 @@ int request_end(struct Client* cli, ContextID id) {
     assert(chunk.size == host.plaintext_size);
     assert(memcmp(chunk.b, host.plaintext, chunk.size) == 0);
     FeedPage page = {0};
-    assert(parse_feed_page(&page, chunk.b, chunk.size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&page, chunk.b, chunk.size, &feed_id) == FEED_PAGE_OK);
     assert(page.page_number == 8);
     feed_page_destroy(&page);
 
@@ -120,7 +120,6 @@ static struct Client* setup(size_t count, ContextID* id) {
     memset(&host, 0, sizeof(host));
     struct Client* cli = init_client(0);
     assert(cli);
-    cli->feed.id = feed_id;
     uint8_t seed[32] = {6};
     assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
     cli->account.data_key = (Key){{17}};
@@ -141,7 +140,7 @@ static struct Client* setup(size_t count, ContextID* id) {
         free(posts);
     }
     assert(marshal_feed_page(
-        host.plaintext, sizeof(host.plaintext), &host.plaintext_size, &page
+        host.plaintext, sizeof(host.plaintext), &host.plaintext_size, &page, &feed_id
     ) == FEED_PAGE_OK);
     assert(feed_page_put(cli, &feed_id, &page, id) == CLIENT_OK);
     feed_page_destroy(&page); // Upload owns a snapshot, never this page's bytes.
@@ -161,12 +160,15 @@ static void successful(size_t count, bool immediate) {
     ContextID id;
     struct Client* cli = setup(count, &id);
     host.immediate = immediate;
-    client_poll(cli); // Signed header.
-    if (!immediate) {
-        return_buffer(cli);
+    // A full page's encrypted bytes can cross the 64 KiB transport-write boundary.
+    for (size_t turns = 0; cli->net.states[id].state == CON_SENDING; turns++) {
+        assert(turns < 4);
+        if (host.pending) {
+            return_buffer(cli);
+        }
+        client_poll(cli);
     }
-    client_poll(cli); // Ciphertext and request end.
-    assert(host.writes == 2);
+    assert(host.writes == 1 + (host.received + 65535) / 65536);
     if (!immediate) {
         assert(reply(cli, id) == CLIENT_PARSE_DONE);
         assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);

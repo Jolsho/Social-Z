@@ -13,9 +13,11 @@ target_compile_definitions(sz_context_test PRIVATE calloc=context_test_calloc)
 sz_add_test(client feed_page_storage feed_page_storage.c ../src/feed/feed_page.c)
 target_link_libraries(sz_feed_page_storage_test PRIVATE sodium)
 
-sz_add_test(client feed_storage feed_storage.c ../src/feed/feed.c ../src/feed/feed_page.c)
+sz_add_test(client feed_storage feed_storage.c ../src/feed/feed.c ../src/feed/feed_page.c
+    ../src/feed/feed_directory.c)
 target_link_libraries(sz_feed_storage_test PRIVATE sodium)
-target_compile_definitions(sz_feed_storage_test PRIVATE realloc=feed_test_realloc)
+target_compile_definitions(sz_feed_storage_test PRIVATE
+    realloc=feed_test_realloc calloc=feed_test_calloc)
 sz_add_test(client feed_directory feed_directory.c ../src/feed/feed_directory.c)
 target_compile_definitions(sz_feed_directory_test PRIVATE malloc=feed_directory_test_malloc)
 

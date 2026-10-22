@@ -8,6 +8,8 @@
 #include "account/login.h"
 #include "networking/dispatch.h"
 #include "blob/blob_transfer.h"
+#include "blob/blob_get.h"
+#include "feed/feed_directory_requests.h"
 #include <sodium.h>
 #include <stdlib.h>
 
@@ -15,11 +17,18 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     if (cli->login_id == id) {
         LoginOperation* login = cli->net.states[id].context;
         blob_discard_partial(cli, id, &login->blob);
+        encrypted_blob_clear(cli, id, &login->directory_blob);
 
         Buffer* password = &login->password;
         if (password->b) {
             sodium_memzero(password->b, password->cap);
             buffer_pool_push(&cli->pool, password->b, password->cap);
+        }
+        if (login->directory_plaintext.b) {
+            sodium_memzero(login->directory_plaintext.b, login->directory_plaintext.cap);
+            buffer_pool_push(
+                &cli->pool, login->directory_plaintext.b, login->directory_plaintext.cap
+            );
         }
         sodium_memzero(login, sizeof(*login));
         free(login);
@@ -27,6 +36,29 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     }
 
     return CLEANUP_DONE;
+}
+
+int login_send_directory(struct Client* cli, ContextID id) {
+    LoginOperation* login = cli->net.states[id].context;
+    networker_stop_sending(&cli->net, id);
+
+    HashT label;
+    feed_directory_label(&label);
+    return blob_send_get(cli, id, &login->keys.pub, &label);
+}
+
+static int login_directory_plaintext(
+    struct Client* cli, ContextID id, const uint8_t* bytes, size_t size
+) {
+    LoginOperation* login = cli->net.states[id].context;
+    Buffer* plaintext = &login->directory_plaintext;
+    if (size > CRYPT_RECORD_MAX - plaintext->size) {
+        return CLIENT_ERR;
+    }
+
+    memcpy(plaintext->b + plaintext->size, bytes, size);
+    plaintext->size += size;
+    return CLIENT_OK;
 }
 
 static int login_send_request(struct Client* cli, ContextID id) {
@@ -146,6 +178,50 @@ int login_handle_response(
     LoginOperation* login = cli->net.states[id].context;
     int r = CLIENT_ERR;
 
+    if (login->account_ready) {
+        // The second response uses the same context, with staged keys and its own blob reader.
+        if (cli->net.states[id].state != CON_RECEIVING) {
+            goto done;
+        }
+
+        bool missing = false;
+        if (!login->directory_blob.started && len == BLOB_GET_RESPONSE_SIZE) {
+            BlobGetStatus status;
+            if (parse_blob_get_response(&status, b, (size_t)len) != 0) {
+                goto done;
+            }
+            // An explicit miss means no feeds yet; it never writes an empty directory back.
+            missing = status == BLOB_GET_NOT_FOUND;
+            r = CLIENT_PARSE_DONE;
+        } else {
+            r = encrypted_blob_read(
+                cli, id, &login->directory_blob, b, len, login_directory_plaintext
+            );
+        }
+        if (r == CLIENT_OK) {
+            return r;
+        }
+        if (r == CLIENT_PARSE_DONE) {
+            FeedDirectory directory = {0};
+            Buffer* plaintext = &login->directory_plaintext;
+            if ((!missing && parse_feed_directory(
+                    &directory, plaintext->b, plaintext->size
+                ) != FEED_DIRECTORY_OK) ||
+                feed_collection_load(&cli->feeds, &directory) != FEED_DIRECTORY_OK) {
+                r = CLIENT_ERR;
+            } else {
+                // Install the account and its directory together, after all fallible work.
+                cli->account = login->account;
+                cli->keys = login->keys;
+                memcpy(cli->account_key_envelope, login->key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE);
+                memcpy(cli->username, login->username, sizeof(cli->username));
+                cli->logged_in = true;
+            }
+            feed_directory_destroy(&directory);
+        }
+        goto done;
+    }
+
     if (!b) {
         goto done;
     }
@@ -190,13 +266,27 @@ int login_handle_response(
         goto done;
     }
     if (decrypt_account_header(
-        &cli->account, &cli->keys, &login->metadata.account,
+        &login->account, &login->keys, &login->metadata.account,
         login->username, login->password.b, login->password.size, item->b, item->size
     ) == 0) {
-        memcpy(cli->account_key_envelope, item->b, ACCOUNT_KEY_ENVELOPE_SIZE);
-        memcpy(cli->username, login->username, sizeof(cli->username));
-        cli->logged_in = true;
-        r = CLIENT_PARSE_DONE;
+        memcpy(login->key_envelope, item->b, ACCOUNT_KEY_ENVELOPE_SIZE);
+        sodium_memzero(login->password.b, login->password.cap);
+        buffer_pool_push(&cli->pool, login->password.b, login->password.cap);
+        login->password = (Buffer){0};
+
+        login->directory_blob.key = login->account.data_key;
+        login->directory_blob.transfer.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
+        if (buffer_ensure_min_cap(
+                &cli->pool, &login->directory_plaintext, CRYPT_RECORD_MAX
+            ) != CLIENT_OK) {
+            goto done;
+        }
+
+        // End the account reply now; polling waits for its host-held buffer before the GET.
+        login->account_ready = true;
+        cli->net.states[id].request_started = false;
+        networker_start_sending(&cli->net, id);
+        return CLIENT_PARSE_DONE;
     }
 
 done:

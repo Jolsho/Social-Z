@@ -86,7 +86,7 @@ void destroy_client(struct Client* cli) {
     destroy_networker(&cli->net);
     store_destroy(&cli->blob_store);
     buffer_pool_destroy(&cli->pool);
-    feed_destroy(&cli->feed);
+    feed_collection_destroy(&cli->feeds);
     free(cli->wrld.bvh.nodes);
     free(cli->wrld.bvh.entity_to_leaf);
     volatile uint8_t* bytes = (volatile uint8_t*)cli;

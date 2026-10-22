@@ -27,9 +27,10 @@ int marshal_feed_page(
     uint8_t* out,
     size_t capacity,
     size_t* size,
-    const FeedPage* page
+    const FeedPage* page,
+    const HashT* feed_id
 ) {
-    if (!out || !size || !page ||
+    if (!out || !size || !page || !feed_id ||
         page->size > page->cap || page->cap > FEED_PAGE_MAX_POSTS ||
         (page->size && !page->posts)) {
         return FEED_PAGE_ERR;
@@ -45,6 +46,7 @@ int marshal_feed_page(
     write_uint(out + 2, 3, 2);
     write_uint(out + 4, page->page_number, 8);
     write_uint(out + 12, page->size, 4);
+    memcpy(out + 16, feed_id->b, HASH_SIZE);
 
     for (size_t i = 0; i < page->size; i++) {
         size_t offset = i * POST_SIZE;
@@ -70,13 +72,15 @@ int marshal_feed_page(
 int parse_feed_page(
     FeedPage* out,
     const uint8_t* bytes,
-    size_t size
+    size_t size,
+    const HashT* feed_id
 ) {
-    if (!out || !bytes || size < FEED_PAGE_HEADER_SIZE || size > FEED_PAGE_MAX_SIZE) {
+    if (!out || !bytes || !feed_id || size < FEED_PAGE_HEADER_SIZE || size > FEED_PAGE_MAX_SIZE) {
         return FEED_PAGE_ERR;
     }
 
-    if (read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != 3) {
+    if (read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != 3 ||
+        memcmp(bytes + 16, feed_id->b, HASH_SIZE) != 0) {
         return FEED_PAGE_ERR;
     }
 

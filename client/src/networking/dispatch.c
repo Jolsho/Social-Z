@@ -34,6 +34,7 @@ const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_USER_DATA] = {
         .parse_response = login_handle_response,
         .cleanup = login_cleanup,
+        .sender = login_send_directory,
     },
     [HANDLER_ID_BLOB] = {
         .parse_response = blob_handle_response,

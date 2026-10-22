@@ -84,6 +84,33 @@ static void account_responses(void) {
     assert(memcmp(&parsed, &metadata, sizeof(metadata)) == 0);
 }
 
+static void blob_get_responses(void) {
+    uint8_t bytes[BLOB_GET_RESPONSE_SIZE + 1];
+    const uint8_t expected[] = {0, 1, 0, REQUEST_BLOB_GET, 0, 1};
+    assert(marshal_blob_get_response(bytes, BLOB_GET_NOT_FOUND) == BLOB_GET_RESPONSE_SIZE);
+    assert(memcmp(bytes, expected, sizeof(expected)) == 0);
+
+    BlobGetStatus status = (BlobGetStatus)99;
+    assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == 0);
+    assert(status == BLOB_GET_NOT_FOUND);
+    for (size_t size = 0; size < sizeof(expected); size++) {
+        status = (BlobGetStatus)99;
+        assert(parse_blob_get_response(&status, bytes, size) == -1);
+        assert(status == (BlobGetStatus)99);
+    }
+    assert(parse_blob_get_response(&status, bytes, sizeof(bytes)) == -1);
+
+    const size_t fields[] = {1, 3, 5};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
+        memcpy(bytes, expected, sizeof(expected));
+        bytes[fields[i]] = 0xff;
+        assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == -1);
+        assert(status == (BlobGetStatus)99);
+    }
+    assert(parse_blob_get_response(&status, NULL, sizeof(expected)) == -1);
+    assert(marshal_blob_get_response(bytes, (BlobGetStatus)2) == 0);
+}
+
 static void blob_put_responses(void) {
     uint8_t bytes[BLOB_PUT_RESPONSE_SIZE + 1];
     const BlobPutStatus statuses[] = {BLOB_PUT_STORED, BLOB_PUT_REJECTED};
@@ -140,5 +167,6 @@ int main(void) {
     account_responses();
     request_prefixes();
     blob_put_responses();
+    blob_get_responses();
     return 0;
 }

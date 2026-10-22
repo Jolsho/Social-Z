@@ -4,6 +4,7 @@
  */
 
 #include "client.h"
+#include "feed/feed_directory_requests.h"
 #include "feed/post_publish.h"
 #include "feed/feed_page_requests.h"
 #include "networking/context.h"
@@ -33,14 +34,13 @@ static struct {
     FileCall pending;
     Buffer* buffer;
     uint64_t offset;
-    size_t package_requests, feed_requests, account_requests, callbacks, file_callbacks, aborts;
+    size_t package_requests, feed_requests, directory_requests, callbacks, file_callbacks, aborts;
     size_t initial_posts;
     int result;
     bool immediate, fail_read, reject_begin, destroy_on_ready;
 } host;
 static HashT feed_label;
-static HashT account_label;
-static const uint8_t password[] = "test password";
+static HashT directory_label;
 
 static int respond(struct Client* cli, ContextID id, bool accepted) {
     uint8_t bytes[BLOB_PUT_RESPONSE_SIZE];
@@ -68,8 +68,8 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         bool feed = hash_is_equal(&upload->request.data.blob.label, &feed_label);
         if (feed) {
             host.feed_requests++;
-        } else if (hash_is_equal(&upload->request.data.blob.label, &account_label)) {
-            host.account_requests++;
+        } else if (hash_is_equal(&upload->request.data.blob.label, &directory_label)) {
+            host.directory_requests++;
         } else {
             host.package_requests++;
             assert(hash_is_equal(
@@ -99,22 +99,27 @@ int request_end(struct Client* cli, ContextID id) {
     hash_update(&hasher, upload->bytes, upload->received);
     HashT hash = hash_finalize(&hasher);
     assert(hash_is_equal(&hash, &upload->request.data.blob.ciphertext_hash));
-    if (hash_is_equal(&upload->request.data.blob.label, &account_label)) {
-        AccountHeader account = {0};
-        KeyPair keys = {0};
-        assert(upload->received == ENCRYPTED_ACCOUNT_HEADER_SIZE);
-        assert(memcmp(upload->bytes, cli->account_key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE) == 0);
-        assert(decrypt_account_header(
-            &account, &keys, &cli->keys.pub, cli->username, password,
-            sizeof(password) - 1, upload->bytes, upload->received
+    if (hash_is_equal(&upload->request.data.blob.label, &directory_label)) {
+        uint8_t* copy = malloc(upload->received);
+        assert(copy);
+        memcpy(copy, upload->bytes, upload->received);
+        BlobCrypt crypt = {0};
+        assert(decrypt_blob_header(
+            &crypt, copy, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key
         ) == 0);
-        AccountHeader expected = cli->account;
-        expected.current_feed_page = 9;
-        assert(memcmp(&account, &expected, sizeof(account)) == 0);
-        assert(memcmp(&keys, &cli->keys, sizeof(keys)) == 0);
-        sodium_memzero(&account, sizeof(account));
-        sodium_memzero(&expected, sizeof(expected));
-        sodium_memzero(&keys, sizeof(keys));
+        Buffer plaintext = {
+            copy + ENCRYPTED_BLOB_HEADER_SIZE,
+            (uint32_t)(upload->received - ENCRYPTED_BLOB_HEADER_SIZE),
+            (uint32_t)(upload->received - ENCRYPTED_BLOB_HEADER_SIZE),
+        };
+        assert(decrypt_blob_chunk(&crypt, &plaintext, true) == 0);
+        FeedDirectory directory = {0};
+        assert(parse_feed_directory(&directory, plaintext.b, plaintext.size) == FEED_DIRECTORY_OK);
+        assert(directory.size == cli->feeds.directory.size);
+        assert(directory.entries[0].current_page_number == 9);
+        assert(directory.entries[1].current_page_number == 8);
+        feed_directory_destroy(&directory);
+        free(copy);
     } else if (!hash_is_equal(&upload->request.data.blob.label, &feed_label)) {
         assert(upload->received == host.file_size);
         assert(memcmp(upload->bytes, host.file_bytes, host.file_size) == 0);
@@ -236,20 +241,18 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
     host.initial_posts = 1;
     struct Client* cli = init_client(0);
     assert(cli);
-    cli->feed.id = feed_id;
+    FeedDirectory directory = {.entries = calloc(2, sizeof(FeedDirectoryEntry)), .size = 2};
+    assert(directory.entries);
+    directory.entries[0] = (FeedDirectoryEntry){.id = feed_id, .current_page_number = 8};
+    directory.entries[1] = (FeedDirectoryEntry){.id = {{0x43}}, .current_page_number = 8};
+    assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
     uint8_t seed[32] = {9};
     assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
     cli->logged_in = true;
     cli->account.current_feed_page = 8;
     cli->account.data_key = (Key){{11}};
     memcpy(cli->account.signing_seed.b, seed, sizeof(seed));
-    memcpy(cli->username, "alice", 6);
-    uint8_t account[ENCRYPTED_ACCOUNT_HEADER_SIZE];
-    assert(encrypt_account_header(
-        account, cli->username, password, sizeof(password) - 1, &cli->account
-    ) == 0);
-    memcpy(cli->account_key_envelope, account, ACCOUNT_KEY_ENVELOPE_SIZE);
-    cli->feed.current_page_number = 8;
+    cli->feeds.items[0].current_page_number = 8;
 
     // Fake host provides a prepared encrypted package larger than one upload write.
     size_t plaintext_size = CRYPT_RECORD_MAX + 14;
@@ -301,7 +304,7 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
     FeedPage page = {0};
     assert(feed_page_init(&page, 8) == FEED_PAGE_OK);
     assert(feed_page_append_posts(&page, post, POST_SIZE) == FEED_PAGE_OK);
-    assert(feed_store_page(&cli->feed, &page) == FEED_PAGE_OK);
+    assert(feed_store_page(&cli->feeds.items[0], &page) == FEED_PAGE_OK);
     return cli;
 }
 
@@ -320,7 +323,7 @@ static void drive_upload(struct Client* cli, PostPublication* publication) {
         client_poll(cli);
     }
     assert(host.uploads[id].ended);
-    assert(feed_find_page(&cli->feed, 8)->size == host.initial_posts && !host.callbacks);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == host.initial_posts && !host.callbacks);
 }
 
 static void destroy(struct Client* cli, PostPublication* publication) {
@@ -346,7 +349,7 @@ static void successful(bool immediate, bool destroy_on_ready) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     host.immediate = immediate;
     host.destroy_on_ready = destroy_on_ready;
@@ -369,28 +372,59 @@ static void successful(bool immediate, bool destroy_on_ready) {
         drive_upload(cli, &publication);
         ContextID feed = publication.request;
         Upload* upload = &host.uploads[feed];
+        uint8_t* copy = malloc(upload->received);
+        assert(copy);
+        memcpy(copy, upload->bytes, upload->received);
         BlobCrypt crypt = {0};
         assert(decrypt_blob_header(
-            &crypt, upload->bytes, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key
+            &crypt, copy, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key
         ) == 0);
         Buffer chunk = {
-            upload->bytes + ENCRYPTED_BLOB_HEADER_SIZE,
+            copy + ENCRYPTED_BLOB_HEADER_SIZE,
             (uint32_t)(upload->received - ENCRYPTED_BLOB_HEADER_SIZE),
             (uint32_t)(upload->received - ENCRYPTED_BLOB_HEADER_SIZE),
         };
         assert(decrypt_blob_chunk(&crypt, &chunk, true) == 0);
         FeedPage decoded = {0};
-        assert(parse_feed_page(&decoded, chunk.b, chunk.size) == FEED_PAGE_OK);
+        assert(parse_feed_page(&decoded, chunk.b, chunk.size, &feed_id) == FEED_PAGE_OK);
         assert(decoded.size == 2 && memcmp(decoded.posts + POST_SIZE, post, POST_SIZE) == 0);
         feed_page_destroy(&decoded);
+        free(copy);
         assert(respond(cli, feed, true) == CLIENT_PARSE_DONE);
         assert(host.uploads[feed].held->b); // Publication released its source, not this host copy.
     }
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
     assert(publication.phase == (destroy_on_ready ? POST_PUBLISH_EMPTY : POST_PUBLISH_DONE));
     assert(!publication.ciphertext.b);
-    assert(feed_find_page(&cli->feed, 8)->size == 2);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 2);
     assert(host.package_requests == 1 && host.feed_requests == 1);
+    destroy(cli, &publication);
+}
+
+static void selected_feed(void) {
+    uint8_t post[POST_SIZE];
+    struct Client* cli = setup(post);
+    HashT selected = {{0x43}};
+    FeedPage page = {0};
+    assert(feed_page_init(&page, 8) == FEED_PAGE_OK);
+    assert(feed_page_append_posts(&page, post, POST_SIZE) == FEED_PAGE_OK);
+    assert(feed_store_page(&cli->feeds.items[1], &page) == FEED_PAGE_OK);
+    feed_page_label(&feed_label, &selected, 8);
+
+    PostPublication publication = {0};
+    assert(post_publish(
+        cli, &publication, host.file, &selected, post, published, &host.callbacks
+    ) == CLIENT_OK);
+    assert(publication.feed_index == 1);
+    for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_FEED; phase++) {
+        drive_upload(cli, &publication);
+        ContextID id = publication.request;
+        assert(respond(cli, id, true) == CLIENT_PARSE_DONE);
+        return_buffer(cli, id);
+    }
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
+    assert(feed_find_page(&cli->feeds.items[1], 8)->size == 2);
+    assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
     destroy(cli, &publication);
 }
 
@@ -399,7 +433,7 @@ static void retry_failed(bool fail_page, bool lost_reply) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     drive_upload(cli, &publication);
     if (fail_page) {
@@ -420,7 +454,7 @@ static void retry_failed(bool fail_page, bool lost_reply) {
         assert(respond(cli, failed, false) == CLIENT_ERR);
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR && !publication.request);
-    assert(feed_find_page(&cli->feed, 8)->size == 1);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     assert(publication.phase == (fail_page ? POST_PUBLISH_FEED : POST_PUBLISH_PACKAGE));
     return_buffer(cli, failed);
     host.callbacks = 0;
@@ -443,7 +477,7 @@ static void retry_failed(bool fail_page, bool lost_reply) {
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
     assert(host.package_requests == (fail_page ? 1 : 2));
     assert(host.feed_requests == (fail_page ? 2 : 1));
-    assert(feed_find_page(&cli->feed, 8)->size == 2);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 2);
     destroy(cli, &publication);
 }
 
@@ -452,7 +486,7 @@ static void cancelled(bool page, bool destroy_on_ready) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     host.destroy_on_ready = destroy_on_ready;
     if (page) {
@@ -474,7 +508,7 @@ static void cancelled(bool page, bool destroy_on_ready) {
         client_poll(cli);
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR && !publication.request);
-    assert(feed_find_page(&cli->feed, 8)->size == 1);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     assert((publication.ciphertext.b != NULL) == !destroy_on_ready);
     assert(host.feed_requests == (page ? 1 : 0));
     destroy(cli, &publication);
@@ -484,18 +518,18 @@ static void rejected_start(void) {
     uint8_t post[POST_SIZE];
     struct Client* cli = setup(post);
     PostPublication publication = {0};
-    FeedPage* page = feed_find_page(&cli->feed, 8);
+    FeedPage* page = feed_find_page(&cli->feeds.items[0], 8);
     while (page->size < FEED_PAGE_MAX_POSTS) {
         assert(feed_page_append_posts(page, post, POST_SIZE) == FEED_PAGE_OK);
     }
     page->page_number = UINT64_MAX;
-    cli->account.current_feed_page = UINT64_MAX;
+    cli->feeds.directory.entries[0].current_page_number = UINT64_MAX;
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_ERR);
     post[POST_PACKAGE_HASH_OFFSET] ^= 1;
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_ERR);
     assert(!host.callbacks && publication.phase == POST_PUBLISH_EMPTY && !publication.page.posts);
     destroy(cli, &publication);
@@ -506,7 +540,7 @@ static void local_failure(bool page, bool read) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     if (page) {
         drive_upload(cli, &publication);
@@ -528,7 +562,7 @@ static void local_failure(bool page, bool read) {
         client_poll(cli);
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR);
-    assert(feed_find_page(&cli->feed, 8)->size == 1);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     assert(publication.phase == (page ? POST_PUBLISH_FEED : POST_PUBLISH_PACKAGE));
     destroy(cli, &publication);
 }
@@ -538,7 +572,7 @@ static void full_networker(void) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     drive_upload(cli, &publication);
     ContextID package = publication.request;
@@ -556,7 +590,7 @@ static void full_networker(void) {
     assert(respond(cli, package, true) == CLIENT_PARSE_DONE);
     assert(publication.phase == POST_PUBLISH_FEED && publication.request == package);
     assert(!host.callbacks && !host.feed_requests);
-    assert(feed_find_page(&cli->feed, 8)->size == 1);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     return_buffer(cli, package);
     drive_upload(cli, &publication);
     assert(respond(cli, publication.request, true) == CLIENT_PARSE_DONE);
@@ -573,7 +607,7 @@ static void cancelled_between_uploads(void) {
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     ContextID id = publication.request;
     drive_upload(cli, &publication);
@@ -606,10 +640,10 @@ static void rollover(int failed_phase, int failure, bool immediate) {
     for (uint64_t number = 2; number < 5; number++) {
         FeedPage page = {0};
         assert(feed_page_init(&page, number) == FEED_PAGE_OK);
-        assert(feed_store_page(&cli->feed, &page) == FEED_PAGE_OK);
+        assert(feed_store_page(&cli->feeds.items[0], &page) == FEED_PAGE_OK);
     }
-    assert(cli->feed.size == cli->feed.cap);
-    FeedPage* current = feed_find_page(&cli->feed, 8);
+    assert(cli->feeds.items[0].size == cli->feeds.items[0].cap);
+    FeedPage* current = feed_find_page(&cli->feeds.items[0], 8);
     while (current->size < FEED_PAGE_MAX_POSTS) {
         assert(feed_page_append_posts(current, post, POST_SIZE) == FEED_PAGE_OK);
     }
@@ -618,10 +652,10 @@ static void rollover(int failed_phase, int failure, bool immediate) {
     AccountHeader original = cli->account;
     PostPublication publication = {0};
     assert(post_publish(
-        cli, &publication, host.file, post, published, &host.callbacks
+        cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
     assert(publication.page.page_number == 9 && publication.page.size == 1);
-    assert(cli->feed.size < cli->feed.cap);
+    assert(cli->feeds.items[0].size < cli->feeds.items[0].cap);
     assert(memcmp(publication.page.posts, post, POST_SIZE) == 0);
     ContextID attempt = publication.request;
 
@@ -635,13 +669,13 @@ static void rollover(int failed_phase, int failure, bool immediate) {
             client_poll(cli);
         }
     } else {
-        for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_ACCOUNT; phase++) {
+        for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_DIRECTORY; phase++) {
             assert(publication.phase == phase);
             assert(publication.request == attempt);
             drive_upload(cli, &publication);
             ContextID id = publication.request;
             assert(memcmp(&cli->account, &original, sizeof(original)) == 0);
-            assert(cli->feed.current_page_number == 8 && !feed_find_page(&cli->feed, 9));
+            assert(cli->feeds.items[0].current_page_number == 8 && !feed_find_page(&cli->feeds.items[0], 9));
 
             if (phase == failed_phase) {
                 Upload* upload = &host.uploads[id];
@@ -661,7 +695,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
                 assert(host.callbacks == 1 && host.result == CLIENT_ERR);
                 assert(publication.phase == phase && !publication.request);
                 assert(memcmp(&cli->account, &original, sizeof(original)) == 0);
-                assert(!feed_find_page(&cli->feed, 9));
+                assert(!feed_find_page(&cli->feeds.items[0], 9));
                 return_buffer(cli, id);
                 host.callbacks = 0;
 
@@ -681,25 +715,26 @@ static void rollover(int failed_phase, int failure, bool immediate) {
         }
     }
 
-    original.current_feed_page = 9;
+    assert(cli->feeds.directory.entries[0].current_page_number == 9);
     assert(memcmp(&cli->account, &original, sizeof(original)) == 0);
-    assert(cli->feed.current_page_number == 9);
-    assert(feed_find_page(&cli->feed, 8)->size == FEED_PAGE_MAX_POSTS);
-    FeedPage* next = feed_find_page(&cli->feed, 9);
+    assert(cli->feeds.items[0].current_page_number == 9);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == FEED_PAGE_MAX_POSTS);
+    FeedPage* next = feed_find_page(&cli->feeds.items[0], 9);
     assert(next && next->size == 1 && memcmp(next->posts, post, POST_SIZE) == 0);
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
     assert(publication.phase == POST_PUBLISH_DONE);
-    assert(!publication.ciphertext.b && !publication.account_ciphertext.b);
+    assert(!publication.ciphertext.b && !publication.directory_ciphertext.b);
     assert(host.package_requests == 1 + (failed_phase == POST_PUBLISH_PACKAGE));
     assert(host.feed_requests == 1 + (failed_phase == POST_PUBLISH_FEED));
-    assert(host.account_requests == 1 + (failed_phase == POST_PUBLISH_ACCOUNT));
+    assert(host.directory_requests == 1 + (failed_phase == POST_PUBLISH_DIRECTORY));
     sodium_memzero(&original, sizeof(original));
     destroy(cli, &publication);
 }
 
 int main(void) {
-    account_header_label(&account_label);
+    feed_directory_label(&directory_label);
     feed_page_label(&feed_label, &feed_id, 8);
+    selected_feed();
     successful(false, false);
     successful(true, false);
     successful(false, true);
@@ -720,7 +755,7 @@ int main(void) {
     cancelled_between_uploads();
     rollover(0, 0, false);
     rollover(0, 0, true);
-    for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_ACCOUNT; phase++) {
+    for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_DIRECTORY; phase++) {
         for (int failure = 1; failure <= 3; failure++) {
             rollover(phase, failure, false);
         }

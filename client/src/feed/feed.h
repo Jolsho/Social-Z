@@ -6,6 +6,7 @@
 #pragma once
 
 #include "feed/feed_page.h"
+#include "feed/feed_directory.h"
 
 struct Client;
 
@@ -19,6 +20,19 @@ typedef struct Feed {
     size_t cap;
     uint64_t current_page_number;
 } Feed;
+
+typedef struct FeedCollection {
+    // Install metadata and items together through feed_collection_load, not an in-place directory GET.
+    FeedDirectory directory;
+    Feed* items; // One loaded-page container per directory entry, at the same index.
+} FeedCollection;
+
+// Move a parsed directory into an empty-page collection; failure leaves both unchanged.
+// directory must be owned staging storage outside the collection.
+// Replacing a collection invalidates Feed pointers, so no operations may borrow them.
+int feed_collection_load(FeedCollection* feeds, FeedDirectory* directory);
+Feed* feed_collection_find(FeedCollection* feeds, const HashT* id);
+void feed_collection_destroy(FeedCollection* feeds);
 
 // A zero-initialized Feed is empty; destruction also releases every loaded page.
 void feed_destroy(Feed* feed);

@@ -245,6 +245,30 @@ int parse_account_response_metadata(
     return 0;
 }
 
+size_t marshal_blob_get_response(
+    uint8_t out[BLOB_GET_RESPONSE_SIZE], BlobGetStatus status
+) {
+    if (!out || status != BLOB_GET_NOT_FOUND) {
+        return 0;
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_BLOB_GET, 2);
+    write_uint(out + 4, status, 2);
+    return BLOB_GET_RESPONSE_SIZE;
+}
+
+int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t size) {
+    if (!status || !bytes || size != BLOB_GET_RESPONSE_SIZE ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_BLOB_GET ||
+        read_uint(bytes + 4, 2) != BLOB_GET_NOT_FOUND) {
+        return -1;
+    }
+
+    *status = BLOB_GET_NOT_FOUND;
+    return 0;
+}
+
 size_t marshal_blob_put_response(
     uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status
 ) {

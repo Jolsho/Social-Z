@@ -6,6 +6,46 @@
 #include "feed/feed.h"
 #include <stdlib.h>
 
+void feed_collection_destroy(FeedCollection* feeds) {
+    for (size_t i = 0; i < feeds->directory.size; i++) {
+        feed_destroy(&feeds->items[i]);
+    }
+    free(feeds->items);
+    feed_directory_destroy(&feeds->directory);
+    *feeds = (FeedCollection){0};
+}
+
+int feed_collection_load(FeedCollection* feeds, FeedDirectory* directory) {
+    Feed* items = NULL;
+    if (directory->size) {
+        items = calloc(directory->size, sizeof(*items));
+        if (!items) {
+            return FEED_DIRECTORY_ERR;
+        }
+    }
+
+    for (size_t i = 0; i < directory->size; i++) {
+        items[i].id = directory->entries[i].id;
+        items[i].current_page_number = directory->entries[i].current_page_number;
+    }
+
+    // Loaded pages are deliberately empty; navigation fetches them separately.
+    feed_collection_destroy(feeds);
+    feeds->directory = *directory;
+    feeds->items = items;
+    *directory = (FeedDirectory){0};
+    return FEED_DIRECTORY_OK;
+}
+
+Feed* feed_collection_find(FeedCollection* feeds, const HashT* id) {
+    for (size_t i = 0; i < feeds->directory.size; i++) {
+        if (memcmp(feeds->items[i].id.b, id->b, HASH_SIZE) == 0) {
+            return &feeds->items[i];
+        }
+    }
+    return NULL;
+}
+
 FeedPage* feed_find_page(Feed* feed, uint64_t page_number) {
     // Pages may arrive out of order, so their vector positions are not page numbers.
     for (size_t i = 0; i < feed->size; i++) {

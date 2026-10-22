@@ -9,12 +9,12 @@
 #include "feed/feed_page_requests.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
-#include "account/account.h"
+#include "feed/feed_directory_requests.h"
 #include "feed/feed_page_codec.h"
 #include "crypto/encrypted_blob.h"
-#include "sz_common/hash.h"
 #include "sz_client/limits.h"
 #include <assert.h>
+#include <stdlib.h>
 #include <sodium.h>
 
 static int prepare_publication_upload(struct Client* cli, PostPublication* publication) {
@@ -28,9 +28,9 @@ static int prepare_publication_upload(struct Client* cli, PostPublication* publi
         blob.ciphertext_hash = publication->feed_hash;
         blob.ciphertext_size = publication->ciphertext.size;
     } else {
-        account_header_label(&blob.label);
-        blob.ciphertext_hash = publication->account_hash;
-        blob.ciphertext_size = publication->account_ciphertext.size;
+        feed_directory_label(&blob.label);
+        blob.ciphertext_hash = publication->directory_hash;
+        blob.ciphertext_size = publication->directory_ciphertext.size;
     }
 
     publication->upload = (Request){.kind = REQUEST_BLOB_PUT, .data.blob = blob};
@@ -56,7 +56,7 @@ CleanupResult post_publish_cleanup(struct Client* cli, ContextID id) {
         restore_publication_file(cli, publication);
     }
     if (publication->phase == POST_PUBLISH_DONE) {
-        Buffer* buffers[] = {&publication->ciphertext, &publication->account_ciphertext};
+        Buffer* buffers[] = {&publication->ciphertext, &publication->directory_ciphertext};
         for (size_t i = 0; i < 2; i++) {
             if (buffers[i]->b) {
                 sodium_memzero(buffers[i]->b, buffers[i]->cap);
@@ -99,7 +99,7 @@ static void publication_file_read_callback(struct Client* cli, StorageID file, v
 int post_publish_retry(struct Client* cli, PostPublication* publication) {
     if (!cli->logged_in || publication->request ||
         (publication->phase != POST_PUBLISH_PACKAGE &&
-         publication->phase != POST_PUBLISH_FEED && publication->phase != POST_PUBLISH_ACCOUNT)) {
+         publication->phase != POST_PUBLISH_FEED && publication->phase != POST_PUBLISH_DIRECTORY)) {
         return CLIENT_ERR;
     }
     FileSession* file = &cli->fs.sessions[publication->file];
@@ -136,7 +136,7 @@ int post_publish_send_next(struct Client* cli, ContextID id) {
     const uint8_t* bytes = NULL;
     if (!file) {
         bytes = publication->phase == POST_PUBLISH_FEED
-            ? publication->ciphertext.b : publication->account_ciphertext.b;
+            ? publication->ciphertext.b : publication->directory_ciphertext.b;
     }
     return blob_upload_write_next(
         cli, id, &publication->upload, bytes, file,
@@ -159,12 +159,12 @@ int post_publish_handle_response(
     }
 
     if (publication->phase == POST_PUBLISH_PACKAGE ||
-        (publication->phase == POST_PUBLISH_FEED && publication->account_ciphertext.b)) {
+        (publication->phase == POST_PUBLISH_FEED && publication->directory_ciphertext.b)) {
         if (publication->phase == POST_PUBLISH_PACKAGE) {
             restore_publication_file(cli, publication);
             publication->phase = POST_PUBLISH_FEED;
         } else {
-            publication->phase = POST_PUBLISH_ACCOUNT;
+            publication->phase = POST_PUBLISH_DIRECTORY;
         }
 
         // Reuse this context for the next PUT. Polling waits if the host still owns its buffer.
@@ -179,13 +179,14 @@ int post_publish_handle_response(
 
     // All required writes succeeded; install staging before notifying the caller.
     uint64_t page_number = publication->page.page_number;
-    if (feed_store_page(&cli->feed, &publication->page) != FEED_PAGE_OK) {
+    Feed* feed = &cli->feeds.items[publication->feed_index];
+    if (feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
         networker_close_context(&cli->net, id);
         return CLIENT_ERR;
     }
-    if (publication->phase == POST_PUBLISH_ACCOUNT) {
-        cli->account.current_feed_page = page_number;
-        cli->feed.current_page_number = page_number;
+    if (publication->phase == POST_PUBLISH_DIRECTORY) {
+        cli->feeds.directory.entries[publication->feed_index].current_page_number = page_number;
+        feed->current_page_number = page_number;
     }
     publication->phase = POST_PUBLISH_DONE;
     publication->result = CLIENT_PARSE_DONE;
@@ -195,15 +196,24 @@ int post_publish_handle_response(
 
 int post_publish(
     struct Client* cli, PostPublication* publication, StorageID prepared,
-    const uint8_t post[POST_SIZE],
+    const HashT* feed_id, const uint8_t post[POST_SIZE],
     PostPublishCallback ready, void* context
 ) {
     assert(publication->phase == POST_PUBLISH_EMPTY && ready);
-    if (!cli->logged_in || !prepared || prepared >= FS_SESSION_CAP || !post) {
+    if (!cli->logged_in || !prepared || prepared >= FS_SESSION_CAP || !feed_id || !post ||
+        cli->feeds.directory.size >
+            (CRYPT_RECORD_MAX - FEED_DIRECTORY_HEADER_SIZE) / FEED_DIRECTORY_ENTRY_SIZE) {
         return CLIENT_ERR;
     }
+    Feed* feed = feed_collection_find(&cli->feeds, feed_id);
+    if (!feed) {
+        return CLIENT_ERR;
+    }
+    size_t feed_index = (size_t)(feed - cli->feeds.items);
     FileSession* file = &cli->fs.sessions[prepared];
-    FeedPage* current = feed_find_page(&cli->feed, cli->account.current_feed_page);
+    FeedPage* current = feed_find_page(
+        feed, cli->feeds.directory.entries[feed_index].current_page_number
+    );
     if (!current || file->state != FS_IDLE || !file->readable ||
         file->mode != STORAGE_CREATE || file->canceled ||
         memcmp(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE) != 0 ||
@@ -213,7 +223,7 @@ int post_publish(
     bool rollover = current->size == FEED_PAGE_MAX_POSTS;
     if (rollover &&
         (current->page_number == UINT64_MAX ||
-         feed_find_page(&cli->feed, current->page_number + 1))) {
+         feed_find_page(feed, current->page_number + 1))) {
         return CLIENT_ERR;
     }
 
@@ -235,7 +245,7 @@ int post_publish(
     ciphertext->cap = (uint32_t)capacity;
     size_t written;
     if (!ciphertext->b || marshal_feed_page(
-            ciphertext->b, ciphertext->cap, &written, &publication->page
+            ciphertext->b, ciphertext->cap, &written, &publication->page, feed_id
         ) != FEED_PAGE_OK) {
         post_publish_destroy(cli, publication);
         return CLIENT_ERR;
@@ -249,35 +259,44 @@ int post_publish(
     }
 
     if (rollover) {
-        Buffer* header = &publication->account_ciphertext;
-        capacity = ENCRYPTED_ACCOUNT_HEADER_SIZE;
+        FeedDirectory directory = cli->feeds.directory;
+        directory.entries = malloc(directory.size * sizeof(*directory.entries));
+        if (!directory.entries) {
+            post_publish_destroy(cli, publication);
+            return CLIENT_ERR;
+        }
+        memcpy(directory.entries, cli->feeds.directory.entries,
+               directory.size * sizeof(*directory.entries));
+        directory.entries[feed_index].current_page_number = publication->page.page_number;
+
+        // Snapshot the changed directory without altering live metadata before acknowledgement.
+        Buffer* header = &publication->directory_ciphertext;
+        size_t plaintext_size = FEED_DIRECTORY_HEADER_SIZE +
+            directory.size * FEED_DIRECTORY_ENTRY_SIZE;
+        capacity = encrypted_blob_size(plaintext_size);
         header->b = buffer_pool_pop(&cli->pool, &capacity);
         header->cap = (uint32_t)capacity;
-        if (!header->b) {
+        int marshaled = header->b ? marshal_feed_directory(
+            header->b, header->cap, &written, &directory
+        ) : FEED_DIRECTORY_ERR;
+        feed_directory_destroy(&directory);
+        if (marshaled != FEED_DIRECTORY_OK || feed_reserve_page(feed) != FEED_PAGE_OK) {
             post_publish_destroy(cli, publication);
             return CLIENT_ERR;
         }
-
-        AccountHeader account = cli->account;
-        account.current_feed_page = publication->page.page_number;
-        int rewritten = rewrite_account_header(
-            header->b, cli->username, cli->account_key_envelope, &account
-        );
-        sodium_memzero(&account, sizeof(account));
-        if (rewritten != 0 || feed_reserve_page(&cli->feed) != FEED_PAGE_OK) {
+        header->size = (uint32_t)written;
+        if (blob_encrypt_in_place(
+                header, &cli->account.data_key, &publication->directory_hash
+            ) != CLIENT_OK) {
             post_publish_destroy(cli, publication);
             return CLIENT_ERR;
         }
-        // Preserve this ciphertext across retries, including a lost storage acknowledgement.
-        header->size = ENCRYPTED_ACCOUNT_HEADER_SIZE;
-        Hasher hasher = new_hasher();
-        hash_update(&hasher, header->b, header->size);
-        publication->account_hash = hash_finalize(&hasher);
     }
 
     publication->phase = POST_PUBLISH_PACKAGE;
+    publication->feed_index = feed_index;
     feed_page_label(
-        &publication->feed_label, &cli->feed.id, publication->page.page_number
+        &publication->feed_label, feed_id, publication->page.page_number
     );
     publication->file = prepared;
     publication->package_hash = file->name;
@@ -298,7 +317,7 @@ int post_publish_cancel(struct Client* cli, PostPublication* publication) {
 void post_publish_destroy(struct Client* cli, PostPublication* publication) {
     assert(!publication->request);
     feed_page_destroy(&publication->page);
-    Buffer* buffers[] = {&publication->ciphertext, &publication->account_ciphertext};
+    Buffer* buffers[] = {&publication->ciphertext, &publication->directory_ciphertext};
     for (size_t i = 0; i < 2; i++) {
         if (buffers[i]->b) {
             sodium_memzero(buffers[i]->b, buffers[i]->cap);

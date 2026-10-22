@@ -29,11 +29,20 @@ Incoming response memory is borrowed only during parsing.
 Retained metadata fields and chunks are copied into client-owned storage.
 Replies may arrive synchronously or asynchronously.
 The node resolves the username and sends metadata followed by encrypted header chunks.
-No second request is sent, and replies can finish before the outgoing buffer is returned.
+The account response can finish before its outgoing buffer is returned.
+After unlocking the header, login wipes the password and stages the recovered account and keys.
+client_poll() sends a directory blob GET on the same ContextID once the host returns the previous buffer.
+The client decrypts and parses that directory before installing account state and the feed collection.
+An explicit BLOB_GET_NOT_FOUND response instead installs an empty feed collection for a new account.
+This response is accepted only before any directory bytes arrive.
+Login does not save an empty directory; first-feed creation will do that.
+Directory failure or cancellation leaves the client locked.
 Cancellation and completion reserve a context until its host-held buffer is returned.
 
 CLIENT_OK means more work is pending.
-CLIENT_PARSE_DONE means login succeeded.
+CLIENT_PARSE_DONE ends the current response.
+The account response returns it before the directory request begins.
+Use client_is_logged_in() to distinguish completed login from that intermediate step.
 Failures close the login context without installing account keys.
 client_is_logged_in() and client_get_public_key() expose the resulting public state.
 client_cancel_login() wipes the pending password and releases partial retrieval state.

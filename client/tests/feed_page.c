@@ -10,6 +10,8 @@
 #include <assert.h>
 #include <sodium.h>
 
+static const HashT feed_id = {{0x42}};
+
 static size_t allocation_count, fail_at;
 static uint8_t* watched_data;
 static size_t watched_size;
@@ -56,12 +58,14 @@ static void metadata_and_wire(void) {
 
     uint8_t bytes[FEED_PAGE_MAX_SIZE];
     size_t size;
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     assert(size == FEED_PAGE_HEADER_SIZE + sizeof(posts));
     const uint8_t header[] = {
         0, 1, 0, 3,
         0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
         0, 0, 0, 2,
+        0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     };
     assert(memcmp(bytes, header, sizeof(header)) == 0);
     uint8_t expected[2 * POST_SIZE];
@@ -73,7 +77,7 @@ static void metadata_and_wire(void) {
         memcpy(expected + i * POST_SIZE + POST_BLOB_COUNT_OFFSET, counts[i], 4);
     }
     assert(memcmp(bytes + FEED_PAGE_HEADER_SIZE, expected, sizeof(expected)) == 0);
-    assert(parse_feed_page(&parsed, bytes, size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
     memset(bytes, 0, size);
     assert(parsed.page_number == page.page_number && parsed.size == 2);
     assert(memcmp(parsed.posts, posts, sizeof(posts)) == 0);
@@ -92,11 +96,11 @@ static void metadata_and_wire(void) {
     assert(memcmp(key.b, posts + POST_PACKAGE_KEY_OFFSET, KEY_SIZE) == 0);
 
     // Parsing can replace its own old allocation after copying the borrowed input.
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &parsed) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &parsed, &feed_id) == FEED_PAGE_OK);
     assert(page.cap * POST_SIZE >= size);
     memcpy(page.posts, bytes, size);
     watch(&page);
-    assert(parse_feed_page(&page, page.posts, size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&page, page.posts, size, &feed_id) == FEED_PAGE_OK);
     assert(watched_data == NULL);
     assert(memcmp(page.posts, posts, sizeof(posts)) == 0);
     watch(&parsed);
@@ -109,7 +113,7 @@ static void rejected(FeedPage* page, const uint8_t* bytes, size_t size) {
     FeedPage before = *page;
     uint8_t post[POST_SIZE];
     memcpy(post, page->posts, sizeof(post));
-    assert(parse_feed_page(page, bytes, size) == FEED_PAGE_ERR);
+    assert(parse_feed_page(page, bytes, size, &feed_id) == FEED_PAGE_ERR);
     assert(page->page_number == before.page_number && page->cap == before.cap);
     assert(page->posts == before.posts && page->size == before.size);
     assert(memcmp(page->posts, post, sizeof(post)) == 0);
@@ -123,14 +127,14 @@ static void malformed_and_allocation_failure(void) {
     assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
     uint8_t bytes[FEED_PAGE_HEADER_SIZE + sizeof(post) + 1];
     size_t size;
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     for (size_t n = 0; n < size; n++) rejected(&page, bytes, n);
     rejected(&page, bytes, size + 1);
     rejected(&page, bytes, FEED_PAGE_MAX_SIZE + 1);
     rejected(&page, NULL, size);
-    assert(parse_feed_page(NULL, bytes, size) == FEED_PAGE_ERR);
+    assert(parse_feed_page(NULL, bytes, size, &feed_id) == FEED_PAGE_ERR);
 
-    const size_t fields[] = {0, 1, 2, 3, 12, 15};
+    const size_t fields[] = {0, 1, 2, 3, 12, 15, 16};
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
         bytes[fields[i]] ^= 1;
         rejected(&page, bytes, size);
@@ -139,7 +143,7 @@ static void malformed_and_allocation_failure(void) {
     bytes[1] = 2; // Unsupported versions are still rejected.
     rejected(&page, bytes, size);
     FeedPage empty = {0};
-    assert(parse_feed_page(&empty, bytes, FEED_PAGE_HEADER_SIZE) == FEED_PAGE_ERR);
+    assert(parse_feed_page(&empty, bytes, FEED_PAGE_HEADER_SIZE, &feed_id) == FEED_PAGE_ERR);
     bytes[1] = 1;
     memset(bytes + FEED_PAGE_HEADER_SIZE + POST_BLOB_COUNT_OFFSET, 0, 4);
     rejected(&page, bytes, size);
@@ -152,12 +156,12 @@ static void malformed_and_allocation_failure(void) {
     uint8_t out[sizeof(bytes)];
     memset(out, 0xa5, sizeof(out));
     size_t unchanged_size = 999;
-    assert(marshal_feed_page(out, size - 1, &unchanged_size, &page) == FEED_PAGE_ERR);
+    assert(marshal_feed_page(out, size - 1, &unchanged_size, &page, &feed_id) == FEED_PAGE_ERR);
     assert(unchanged_size == 999);
     for (size_t i = 0; i < sizeof(out); i++) assert(out[i] == 0xa5);
     size_t saved_size = page.size;
     page.size = page.cap + 1;
-    assert(marshal_feed_page(out, sizeof(out), &unchanged_size, &page) == FEED_PAGE_ERR);
+    assert(marshal_feed_page(out, sizeof(out), &unchanged_size, &page, &feed_id) == FEED_PAGE_ERR);
     page.size = saved_size;
     assert(feed_page_append_posts(&page, post, sizeof(post) - 1) == FEED_PAGE_ERR);
     assert(page.size == 1);
@@ -181,9 +185,9 @@ static void page_capacity(void) {
     assert(feed_page_init(&page, UINT64_MAX) == FEED_PAGE_OK);
     uint8_t bytes[FEED_PAGE_MAX_SIZE];
     size_t size;
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     assert(size == FEED_PAGE_HEADER_SIZE);
-    assert(parse_feed_page(&parsed, bytes, size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
     assert(parsed.size == 0 && parsed.page_number == UINT64_MAX);
     assert(feed_page_append_posts(&parsed, NULL, 0) == FEED_PAGE_OK);
 
@@ -194,9 +198,9 @@ static void page_capacity(void) {
     assert(feed_page_append_posts(&page, posts, sizeof(posts)) == FEED_PAGE_OK);
     assert(watched_data == NULL);
     assert(page.size == COUNT && COUNT == 606);
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     assert(size == FEED_PAGE_HEADER_SIZE + sizeof(posts));
-    assert(parse_feed_page(&parsed, bytes, size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
     assert(memcmp(parsed.posts, posts, sizeof(posts)) == 0);
     uint8_t next[POST_SIZE];
     write_post(next, 8, 42);

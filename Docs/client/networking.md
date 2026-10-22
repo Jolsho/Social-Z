@@ -138,7 +138,7 @@ Returning a retained transport buffer later does not invoke completion again.
 
 Post publication has its own handler instead of chaining BlobUpload completion callbacks.
 RequestContext.context points directly to its caller-owned PostPublication.
-One context survives the package, feed-page, and optional account-header PUTs within an attempt.
+One context survives the package, feed-page, and optional feed-directory PUTs within an attempt.
 The response parser advances the phase; the sender starts the next request on a later poll.
 It waits for the previous send buffer before reusing the same ID with request_begin().
 A terminal parse result ends delivery for that request; a later begin starts a new request lifetime.

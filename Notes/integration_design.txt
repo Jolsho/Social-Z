@@ -25,7 +25,10 @@ GOAL AND SCOPE
 CURRENT IMPLEMENTATION
     Core client initialization, cleanup, pooled buffers, and blob assembly are implemented.
     Signing uses Ed25519; pairwise encryption uses supported Ed25519-to-X25519 conversion.
-    Login sends one username request and unlocks the returned encrypted account header locally.
+    Login unlocks the account header locally, then loads the encrypted feed directory on the same context.
+    Account state and its feed collection are installed together only after directory validation.
+    An explicit directory NOT_FOUND instead completes login with no feeds and does not queue a write.
+    First-feed creation saves the directory; transport/decryption failures never imply an empty directory.
     Account request and response metadata codecs are shared in common.
     parse_request handles account retrieval and blob get/put/delete request headers.
     Shared blob locators and mutation signature helpers are implemented.
@@ -39,7 +42,7 @@ CURRENT IMPLEMENTATION
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
     Node username resolution, blob request handlers, and client/node integration remain unfinished.
     The old common owner-update codec still uses identifier/index locators and needs reconciliation.
-    Client feed/account formats currently describe one feed; the multiple-feed design below is not implemented.
+    The client owns a FeedCollection with directory metadata and loaded-page containers for each feed.
     Focused tests do not establish a complete application build or working end-to-end integration.
 
 
@@ -65,6 +68,8 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     Verify the exact length and signed hash before storage; discard staging on rejection/interruption.
     Reply is version:u16, kind:u16, status:u16; status is STORED=0 or REJECTED=1.
     STORED confirms storage, while request_end only completes the outgoing body.
+    An absent GET returns version:u16=1, kind:u16=BLOB_GET, status:u16=NOT_FOUND(1).
+    This six-byte terminal reply precedes any blob data; successful GET chunk framing stays unchanged.
 
 
 AGREED: HOST BOUNDARY AND OWNERSHIP
@@ -121,7 +126,7 @@ AGREED: FEEDS AND PACKAGES
     Derive their labels and feed-page labels from feed identity and page index where applicable.
     FeedDirectory's codec stores sorted feed IDs, first/current page numbers, and audience mode.
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
-    These small snapshots are limited to 64 KiB plaintext; login/collection integration remains unfinished.
+    These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Recipient-page partitioning remains open.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
@@ -167,12 +172,13 @@ AGREED: FEEDS AND PACKAGES
     Package retrieval commits verified plaintext to files; feed/login ciphertext still uses the memory store.
     Retrieval replaces its destination only on success.
     Its caller keeps the destination alive and at a stable address until completion or cancellation.
-    Feed-page retrieval checks the requested page number and stores the verified page in Feed.
+    Feed-page retrieval checks the requested feed ID and page number before storing the verified page in Feed.
+    The 48-byte encrypted plaintext header includes the feed ID to reject cross-feed substitution.
     Feed-page labels are BLAKE3("sz/feed-page" || feed_id:32 bytes || page_number:u64 big-endian).
     Exclude the string terminator; Feed.id is stable within the owner's namespace.
-    The current single feed defaults to the zero identity until directory creation/loading is implemented.
+    Feed identities and page bounds come from the directory; login does not load individual pages.
     The shared blob locator scopes labels by owner; feed operations derive their labels internally.
-    Current account headers retain first/current page numbers for one feed, not a feed directory.
+    The account codec still retains its old feed indices; feed operations no longer use them.
     Navigation requests and broader client-state integration remain unfinished.
 
 
@@ -264,13 +270,13 @@ AGREED: INCOMING FEED DELIVERY
 
 
 PROPOSED: PUBLICATION AND REDEMPTION
-    Client post_publish uploads a prepared package, then its feed page, then the account header on rollover.
+    Client post_publish uploads a prepared package, then its feed page, then the feed directory on rollover.
     Local state advances only after all required acknowledgements; retries retain exact ciphertext.
     Voucher publication remains unfinished.
     Build and encrypt the package before publishing its feed reference.
     Stage bounded uploads and verify exact hashes and lengths before making references visible.
     Track pending voucher delivery alongside publication so failures can be retried.
-    Include an account-header update when advancing to a new page requires it.
+    Update only the selected feed's directory entry when advancing to a new page.
     Notification delivery is separate from publication and can be retried explicitly.
     No atomic transaction spans two home nodes.
     Finalize durable files before publishing references in the local index.
@@ -312,7 +318,7 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Connect feed-directory storage/loading and define feed creation and recipient-index labels.
+    Define feed creation, recipient-index labels, and removal of obsolete account feed indices.
     How are recipient pages partitioned, split, and searched, and where are permissions looked up?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?

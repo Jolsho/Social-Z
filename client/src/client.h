@@ -40,7 +40,7 @@ struct Client {
     ContextID       login_id;
 
     ///////// DATA STORES ///////////
-    Feed            feed;
+    FeedCollection  feeds;
     Store           blob_store;
 
 

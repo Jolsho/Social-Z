@@ -21,6 +21,7 @@ extern "C" {
 #define BLOB_DELETE_REQUEST_SIZE (BLOB_GET_REQUEST_SIZE + SIGNATURE_SIZE)
 #define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE + 8)
 #define BLOB_PUT_RESPONSE_SIZE 6
+#define BLOB_GET_RESPONSE_SIZE 6
 
 typedef enum RequestKind {
     REQUEST_ACCOUNT = 1,
@@ -63,6 +64,17 @@ typedef enum BlobPutStatus {
     BLOB_PUT_STORED = 0,
     BLOB_PUT_REJECTED = 1,
 } BlobPutStatus;
+
+typedef enum BlobGetStatus {
+    BLOB_GET_NOT_FOUND = 1,
+} BlobGetStatus;
+
+// An absent blob replies with version:u16=1, kind:u16=BLOB_GET, status:u16.
+// A found blob keeps the existing hash-prefixed transfer format, without this status frame.
+// NOT_FOUND is terminal and must precede any blob bytes. Unknown statuses are rejected.
+// Report absence only; authorization and transport failures must not use NOT_FOUND.
+size_t marshal_blob_get_response(uint8_t out[BLOB_GET_RESPONSE_SIZE], BlobGetStatus status);
+int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t size);
 
 // Reply: version:u16=1, kind:u16=BLOB_PUT, status:u16, all big-endian.
 // STORED confirms exact length/hash validation and completed storage, not transport receipt.

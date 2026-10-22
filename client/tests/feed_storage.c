@@ -4,6 +4,7 @@
  */
 
 #undef realloc
+#undef calloc
 #include "feed/feed.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -14,7 +15,41 @@ void* feed_test_realloc(void* bytes, size_t size) {
     return fail_resize ? NULL : realloc(bytes, size);
 }
 
+void* feed_test_calloc(size_t count, size_t size) {
+    return fail_resize ? NULL : calloc(count, size);
+}
+
+static void collection_lifecycle(void) {
+    FeedDirectory directory = {.entries = calloc(2, sizeof(FeedDirectoryEntry)), .size = 2};
+    assert(directory.entries);
+    directory.entries[0] = (FeedDirectoryEntry){.id = {{1}}, .current_page_number = 7};
+    directory.entries[1] = (FeedDirectoryEntry){.id = {{2}}, .current_page_number = 3};
+    FeedCollection feeds = {0};
+    assert(feed_collection_load(&feeds, &directory) == FEED_DIRECTORY_OK);
+    assert(!directory.entries && !directory.size);
+    HashT id = {{2}}, missing = {{3}};
+    assert(feed_collection_find(&feeds, &id) == &feeds.items[1]);
+    assert(feeds.items[1].current_page_number == 3 && !feeds.items[1].pages);
+    assert(!feed_collection_find(&feeds, &missing));
+
+    directory.entries = calloc(1, sizeof(*directory.entries));
+    assert(directory.entries);
+    directory.size = 1;
+    Feed* original = feeds.items;
+    fail_resize = true;
+    assert(feed_collection_load(&feeds, &directory) == FEED_DIRECTORY_ERR);
+    fail_resize = false;
+    assert(feeds.items == original && feeds.directory.size == 2);
+    assert(directory.entries && directory.size == 1);
+    feed_directory_destroy(&directory);
+
+    assert(feed_collection_load(&feeds, &directory) == FEED_DIRECTORY_OK);
+    assert(!feeds.items && !feeds.directory.size);
+    feed_collection_destroy(&feeds);
+}
+
 int main(void) {
+    collection_lifecycle();
     Feed feed = {.current_page_number = 7};
     FeedPage staging = {0};
     assert(!feed_find_page(&feed, 7));

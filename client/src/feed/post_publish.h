@@ -14,7 +14,7 @@ typedef enum PostPublishPhase {
     POST_PUBLISH_EMPTY,
     POST_PUBLISH_PACKAGE,
     POST_PUBLISH_FEED,
-    POST_PUBLISH_ACCOUNT,
+    POST_PUBLISH_DIRECTORY,
     POST_PUBLISH_DONE,
 } PostPublishPhase;
 
@@ -31,8 +31,9 @@ typedef struct PostPublication {
     HashT feed_label; // Snapshot the destination label so retries address the same slot.
     FeedPage page; // Provisional posts; moves into the live feed only after acknowledgement.
     Buffer ciphertext; // Encrypted page retained unchanged across failed attempts.
-    Buffer account_ciphertext; // Empty without rollover; exact header bytes retained for retry.
-    HashT account_hash;
+    Buffer directory_ciphertext; // Empty without rollover; exact directory bytes retained for retry.
+    HashT directory_hash;
+    size_t feed_index; // Collection and directory stay stable through publication and retries.
 
     Request upload; // Signed PUT for the current phase; no separate uploader object.
     size_t upload_offset;
@@ -45,18 +46,18 @@ typedef struct PostPublication {
     void* context;
 } PostPublication;
 
-// Append one post to the logged-in user's currently loaded account feed page.
+// Append one post to the selected feed, whose latest page must already be loaded.
 // Start with a zeroed publication and keep its address stable until destroyed.
 // The network context points directly here; sender, response parser, and cleanup share this state.
 // The prepared file's hash and account identity must match the post metadata.
-// Caller serializes feed changes and account updates through completion and retries.
+// Caller serializes collection, directory, and feed changes through completion and retries.
 // A full page starts the next numbered page; UINT64_MAX cannot advance.
 // Do not close or modify the prepared file while this publication may still need it.
 // CLIENT_OK queues work; ready reports CLIENT_PARSE_DONE or CLIENT_ERR for that attempt.
 // An immediate error queues nothing and leaves publication empty.
 int post_publish(
     struct Client* cli, PostPublication* publication, StorageID prepared,
-    const uint8_t post[POST_SIZE],
+    const HashT* feed_id, const uint8_t post[POST_SIZE],
     PostPublishCallback ready, void* context
 );
 

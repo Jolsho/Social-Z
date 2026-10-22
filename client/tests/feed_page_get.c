@@ -20,6 +20,18 @@ static const Key owner = {{4}};
 static HashT requested_labels[MAX_CONNS];
 static Buffer* pending[MAX_CONNS];
 
+static void test_load_feed(struct Client* cli, const HashT* id, uint64_t current_page) {
+    FeedDirectory directory = {
+        .entries = calloc(1, sizeof(FeedDirectoryEntry)),
+        .size = 1,
+    };
+    assert(directory.entries);
+    directory.entries[0].id = *id;
+    directory.entries[0].current_page_number = current_page;
+    assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
+}
+
+
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
@@ -49,7 +61,9 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buffer) {
     return CLIENT_OK;
 }
 
-static Buffer encrypted_feed(uint64_t page_number, bool malformed, bool oversized) {
+static Buffer encrypted_feed(
+    const HashT* feed_id, uint64_t page_number, bool malformed, bool oversized
+) {
     uint8_t* plaintext = calloc(FEED_PAGE_MAX_SIZE + 1, 1);
     assert(plaintext);
     FeedPage page = {0};
@@ -59,7 +73,7 @@ static Buffer encrypted_feed(uint64_t page_number, bool malformed, bool oversize
     memcpy(post + POST_BLOB_COUNT_OFFSET, &count, sizeof(count));
     assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
     size_t size;
-    assert(marshal_feed_page(plaintext, FEED_PAGE_MAX_SIZE, &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(plaintext, FEED_PAGE_MAX_SIZE, &size, &page, feed_id) == FEED_PAGE_OK);
     feed_page_destroy(&page);
     if (malformed) {
         plaintext[1] = 2;
@@ -127,14 +141,14 @@ static void return_request(struct Client* cli, ContextID id) {
 }
 
 static void successful_load(size_t fragment) {
-    Buffer wire = encrypted_feed(7, false, false);
+    Buffer wire = encrypted_feed(&feed_id, 7, false, false);
     HashT hash = ciphertext_hash(&wire);
     struct Client* cli = init_client(0);
     assert(cli);
-    cli->feed.id = feed_id;
-    cli->feed.current_page_number = 7;
+    test_load_feed(cli, &feed_id, 7);
+    cli->feeds.items[0].current_page_number = 7;
     ContextID id;
-    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &id) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feeds.items[0], &id) == CLIENT_OK);
     HashT label;
     feed_page_label(&label, &feed_id, 7);
     assert(hash_is_equal(&label, &requested_labels[id]));
@@ -146,37 +160,40 @@ static void successful_load(size_t fragment) {
         int result = reply(cli, id, &wire, &hash, offset, length);
         offset += length;
         assert(result == (offset == wire.size ? CLIENT_PARSE_DONE : CLIENT_OK));
-        assert(cli->feed.size == (offset == wire.size ? 1 : 0));
+        assert(cli->feeds.items[0].size == (offset == wire.size ? 1 : 0));
     }
-    FeedPage* page = feed_find_page(&cli->feed, 7);
+    FeedPage* page = feed_find_page(&cli->feeds.items[0], 7);
     assert(page && page->size == 1 && page->posts[0] == 0xaa);
-    assert(cli->feed.current_page_number == 7);
+    assert(cli->feeds.items[0].current_page_number == 7);
     StoreItem* cached = store_get_item(&cli->blob_store, &hash);
     assert(cached && memcmp(cached->b, wire.b, wire.size) == 0);
     assert(cli->net.states[id].state == CON_CLOSING);
     return_request(cli, id);
 
     // Loading the cached page replaces its contents without appending a duplicate page.
-    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &id) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feeds.items[0], &id) == CLIENT_OK);
     assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
-    assert(cli->feed.size == 1 && feed_find_page(&cli->feed, 7)->posts[0] == 0xaa);
+    assert(cli->feeds.items[0].size == 1 && feed_find_page(&cli->feeds.items[0], 7)->posts[0] == 0xaa);
     return_request(cli, id);
     destroy_client(cli);
     free(wire.b);
 }
 
 static void failed_loads(void) {
-    for (size_t failure = 0; failure < 6; failure++) {
-        Buffer wire = encrypted_feed(7, failure == 3, failure == 5);
+    for (size_t failure = 0; failure < 7; failure++) {
+        Buffer wire = encrypted_feed(&feed_id, 7, failure == 3, failure == 5);
         HashT hash = ciphertext_hash(&wire);
         struct Client* cli = init_client(0);
         assert(cli);
-        cli->feed.id = feed_id;
+        test_load_feed(cli, &feed_id, 7);
         FeedPage old = {0};
         assert(feed_page_init(&old, 7) == FEED_PAGE_OK);
-        assert(feed_store_page(&cli->feed, &old) == FEED_PAGE_OK);
-        Feed before = cli->feed;
-        uint8_t* old_posts = feed_find_page(&cli->feed, 7)->posts;
+        assert(feed_store_page(&cli->feeds.items[0], &old) == FEED_PAGE_OK);
+        if (failure == 6) {
+            cli->feeds.items[0].id.b[0] = 0x43; // Same page number, wrong feed in the reply.
+        }
+        Feed before = cli->feeds.items[0];
+        uint8_t* old_posts = feed_find_page(&cli->feeds.items[0], 7)->posts;
         Key supplied = key;
         if (failure == 0) {
             supplied.b[0] ^= 1;
@@ -186,7 +203,7 @@ static void failed_loads(void) {
         }
         ContextID id;
         assert(feed_page_get(cli, &owner, &supplied,
-            failure == 1 ? 8 : 7, &cli->feed, &id) == CLIENT_OK);
+            failure == 1 ? 8 : 7, &cli->feeds.items[0], &id) == CLIENT_OK);
         size_t limit = failure == 4 ? wire.size - 1 : wire.size;
         int result = reply(cli, id, &wire, &hash, 0, limit);
         if (failure == 4) {
@@ -196,8 +213,8 @@ static void failed_loads(void) {
         } else {
             assert(result == CLIENT_ERR);
         }
-        assert(memcmp(&cli->feed, &before, sizeof(before)) == 0);
-        assert(feed_find_page(&cli->feed, 7)->posts == old_posts);
+        assert(memcmp(&cli->feeds.items[0], &before, sizeof(before)) == 0);
+        assert(feed_find_page(&cli->feeds.items[0], 7)->posts == old_posts);
         return_request(cli, id);
         destroy_client(cli);
         free(wire.b);
@@ -206,17 +223,18 @@ static void failed_loads(void) {
 
 static void overlapping_loads(bool different_feeds) {
     uint64_t second_number = different_feeds ? 7 : 9;
-    Buffer a = encrypted_feed(7, false, false);
-    Buffer b = encrypted_feed(second_number, false, false);
-    HashT ha = ciphertext_hash(&a), hb = ciphertext_hash(&b);
+    Buffer a = encrypted_feed(&feed_id, 7, false, false);
+
     struct Client* cli = init_client(0);
     assert(cli);
-    cli->feed.id = feed_id;
+    test_load_feed(cli, &feed_id, 7);
     Feed other = {.id = {{0x43}}};
-    Feed* destination = different_feeds ? &other : &cli->feed;
+    Feed* destination = different_feeds ? &other : &cli->feeds.items[0];
+    Buffer b = encrypted_feed(&destination->id, second_number, false, false);
+    HashT ha = ciphertext_hash(&a), hb = ciphertext_hash(&b);
 
     ContextID first, second;
-    assert(feed_page_get(cli, &owner, &key, 7, &cli->feed, &first) == CLIENT_OK);
+    assert(feed_page_get(cli, &owner, &key, 7, &cli->feeds.items[0], &first) == CLIENT_OK);
     assert(feed_page_get(
         cli, &owner, &key, second_number, destination, &second
     ) == CLIENT_OK);
@@ -230,8 +248,8 @@ static void overlapping_loads(bool different_feeds) {
     assert(reply(cli, second, &b, &hb, 1, b.size - 1) == CLIENT_PARSE_DONE);
     assert(destination->size == 1 && feed_find_page(destination, second_number));
     assert(reply(cli, first, &a, &ha, 1, a.size - 1) == CLIENT_PARSE_DONE);
-    assert(cli->feed.size == (different_feeds ? 1 : 2));
-    assert(feed_find_page(&cli->feed, 7));
+    assert(cli->feeds.items[0].size == (different_feeds ? 1 : 2));
+    assert(feed_find_page(&cli->feeds.items[0], 7));
     return_request(cli, second);
     return_request(cli, first);
     feed_destroy(&other);

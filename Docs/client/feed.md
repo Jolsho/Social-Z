@@ -27,11 +27,15 @@ feed_directory_get() retrieves and validates the encrypted directory before repl
 Both use BLAKE3("sz/feed-directory") within the logged-in owner's namespace.
 Transfers are limited to a 64 KiB plaintext directory, matching the small-blob encryption path.
 GET/PUT completion follows the existing client response API; failures leave the caller's directory unchanged.
-Login loading and the client collection of feeds remain to be connected.
+Login loads this directory after unlocking the account header, then creates an empty loaded-page container for each feed.
+No feed pages are fetched automatically.
+If the directory GET explicitly returns BLOB_GET_NOT_FOUND, login succeeds with no feeds.
+Login does not upload an empty directory; creating the first feed will save it.
+Transport errors and invalid ciphertext do not count as an absent directory.
 
 ## Layout
 
-The plaintext begins with a 16-byte header.
+The plaintext begins with a 48-byte header.
 All integers use big-endian byte order.
 
 | Field | Bytes |
@@ -40,6 +44,7 @@ All integers use big-endian byte order.
 | Record kind, feed page is 3 | 2 |
 | Page index | 8 |
 | Post count | 4 |
+| Feed identity | 32 |
 
 Fixed-size metadata entries follow directly after the header.
 Each entry occupies 108 bytes.
@@ -60,7 +65,7 @@ The feed is protected by that user's data_key.
 The package keeps its original package key and need not be rebuilt for private storage or delivery.
 
 There are no empty slots or fixed post-count policy.
-The plaintext page is limited to 64 KiB, including its 16-byte header.
+The plaintext page is limited to 64 KiB, including its 48-byte header.
 That fits 606 complete entries, with a little unused room.
 The development layout changed directly; its version remains 1 because the project is not deployed.
 
@@ -68,11 +73,13 @@ The development layout changed directly; its version remains 1 because the proje
 
 feed_page_label() hashes the bytes "sz/feed-page", the 32-byte feed identity, then the page number as a big-endian u64.
 This keeps the same numbered page in different feeds under separate labels.
-The client still holds one feed, with a zero identity until feed-directory creation/loading is implemented.
+The client obtains feed identities from its loaded directory.
 The prefix excludes its string terminator.
 The shared blob locator combines this label with the owner key, keeping users' pages separate.
 Retrieval, page upload, and post publication all derive labels internally.
-The account header stores first/current page numbers, rather than feed hashes or labels.
+The encrypted page header also includes its feed ID; parsing rejects a valid page from another feed.
+The directory stores first/current page numbers for each feed.
+The account header still encodes its old feed indices, but client feed operations no longer use them.
 Updating a page preserves its label even though its ciphertext and ciphertext hash change.
 Package labels remain their complete ciphertext hashes.
 
@@ -105,15 +112,15 @@ Feed pages fit one encrypted chunk; large packages use file-backed preparation a
 
 ## Publication
 
-post_publish() takes a prepared package file and one packed post entry.
-It stages an append to the account's currently loaded feed page without changing live posts.
+post_publish() takes a prepared package file, a feed ID, and one packed post entry.
+It stages an append to the selected feed's latest loaded page without changing live posts.
 The package upload must be acknowledged before the staged page is uploaded.
 For an existing page, its acknowledgement installs the staged page in the live feed.
 A full page starts the next numbered page with just the new post.
-After uploading that page, publication uploads the account header pointing to its number.
-Only the header acknowledgement installs the new page and advances the local account and feed.
+After uploading that page, publication uploads a directory snapshot with the selected feed's new current page number.
+Only the directory acknowledgement installs the new page and advances its live directory entry.
 Local feed capacity is reserved before upload so final installation needs no allocation.
-The caller serializes feed changes and account updates while publication or retry is pending.
+The caller serializes collection, directory, and feed changes while publication or retry is pending.
 The staged page number derives the same feed label across attempts.
 
 One network context points directly to the caller-owned PostPublication for the entire attempt.
@@ -125,8 +132,8 @@ That function does not allocate operation state or install callbacks.
 
 Failure retains the provisional page and its exact ciphertext for post_publish_retry().
 An acknowledged package is not uploaded again when only the page needs retrying.
-An acknowledged page is not uploaded again when only the account header needs retrying.
-The proposed header retains the password-wrapped key envelope and its exact encrypted bytes.
+An acknowledged page is not uploaded again when only the directory needs retrying.
+The directory snapshot retains its exact encrypted bytes across retries.
 Lost replies can follow successful remote writes, so retries preserve hashes, signatures, and bytes.
 Cancellation waits for any borrowed file read to return before the attempt's callback.
 No failure or cancellation deletes remote data.
@@ -138,7 +145,10 @@ A full page numbered UINT64_MAX cannot advance and returns CLIENT_ERR before que
 
 Feed owns a vector of loaded FeedPage values, size and capacity, and current_page_number.
 Loaded page numbers need not match their vector positions.
-The client starts with an empty Feed and releases all loaded pages on shutdown.
+The client owns a FeedCollection: its directory metadata and an array of Feed values at corresponding indices.
+feed_collection_find() selects a feed by its stable ID.
+Replacing a collection invalidates borrowed Feed pointers and requires that no operations use them.
+Shutdown releases the directory, every feed, and their loaded pages.
 feed_get_current_page() and feed_next_page() are declarations only.
 Their pending-load behavior is still undecided.
 They may initiate client requests or queue tasks for the networker.

@@ -5,7 +5,8 @@ It contains the signing seed, data_key, feed-page indices, recipient-page indice
 The password-derived key wraps data_key.
 data_key encrypts the remaining header, private pages, and account data.
 Post packages keep their own keys, retained in encrypted feed metadata.
-Login retrieves and decrypts this single header.
+Login retrieves and decrypts this header, then loads the encrypted feed directory.
+The old feed-index fields remain encoded but no longer control feed loading or rollover.
 
 ## Plaintext format
 

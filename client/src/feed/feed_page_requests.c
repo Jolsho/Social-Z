@@ -90,7 +90,7 @@ int feed_page_put(
 
     size_t written;
     int result = CLIENT_ERR;
-    if (marshal_feed_page(buffer.b, buffer.cap, &written, page) == FEED_PAGE_OK) {
+    if (marshal_feed_page(buffer.b, buffer.cap, &written, page, feed_id) == FEED_PAGE_OK) {
         buffer.size = (uint32_t)written;
         HashT label;
         feed_page_label(&label, feed_id, page->page_number);
@@ -159,7 +159,9 @@ int feed_page_handle_response(
     if (result == CLIENT_PARSE_DONE) {
         // Parse and check the requested page number before changing the live Feed.
         FeedPage page = {0};
-        if (parse_feed_page(&page, load->plaintext.b, load->plaintext.size) != FEED_PAGE_OK ||
+        if (parse_feed_page(
+                &page, load->plaintext.b, load->plaintext.size, &load->destination->id
+            ) != FEED_PAGE_OK ||
             page.page_number != load->page_number ||
             feed_store_page(load->destination, &page) != FEED_PAGE_OK) {
             result = CLIENT_ERR;

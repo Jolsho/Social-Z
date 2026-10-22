@@ -15,7 +15,7 @@
 void feed_page_label(HashT* label, const HashT* feed_id, uint64_t page_number);
 
 // Start a blob GET and load one encrypted feed page using its data key.
-// Derive the label from destination->id and page_number; verify the parsed page number.
+// Derive the label from destination->id and page_number; verify both in the parsed header.
 // destination and its identity must stay stable until completion/cancellation.
 // Only a verified, parsed page changes the feed; current navigation stays unchanged.
 int feed_page_get(

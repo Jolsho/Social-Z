@@ -8,6 +8,8 @@
 #include <sodium.h>
 #include <assert.h>
 
+static const HashT feed_id = {{0x42}};
+
 static const Key key = {{1, 2, 3}};
 static const uint8_t ad[] = {0, 1, 0, 1, 0, 0, 0, 7};
 
@@ -174,7 +176,7 @@ static void feed_record(void) {
 
     uint8_t bytes[FEED_PAGE_HEADER_SIZE + sizeof(post) + CRYPT_RECORD_OVERHEAD];
     size_t size;
-    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page) == FEED_PAGE_OK);
+    assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     Buffer buffer = {bytes, sizeof(bytes), size};
     CryptCtx writer = {0}, reader = {0};
     uint8_t header[CRYPT_HEADER_SIZE];
@@ -182,7 +184,7 @@ static void feed_record(void) {
     assert(encrypt(&writer, &buffer, NULL, 0, true) == 0);
     assert(crypt_init_decrypt(&reader, header, &key) == 0);
     assert(decrypt(&reader, &buffer, NULL, 0, true) == 0);
-    assert(parse_feed_page(&parsed, buffer.b, buffer.size) == FEED_PAGE_OK);
+    assert(parse_feed_page(&parsed, buffer.b, buffer.size, &feed_id) == FEED_PAGE_OK);
     memset(bytes, 0, sizeof(bytes));
     assert(parsed.page_number == 7 && parsed.size == 1);
     assert(memcmp(parsed.posts, post, sizeof(post)) == 0);
