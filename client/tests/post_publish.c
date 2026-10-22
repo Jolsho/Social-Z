@@ -7,6 +7,7 @@
 #include "operations/post_publish.h"
 #include "operations/feed_page.h"
 #include "networking/context.h"
+#include "networking/dispatch.h"
 #include "codec/encrypted_blob.h"
 #include "codec/feed_page.h"
 #include "sz_common/hash.h"
@@ -30,10 +31,10 @@ static struct {
     FileCall pending;
     Buffer* buffer;
     uint64_t offset;
-    size_t package_requests, feed_requests, account_requests, callbacks, file_callbacks;
+    size_t package_requests, feed_requests, account_requests, callbacks, file_callbacks, aborts;
     size_t initial_posts;
     int result;
-    bool immediate, fail_read, reject_begin;
+    bool immediate, fail_read, reject_begin, destroy_on_ready;
 } host;
 static HashT feed_label;
 static HashT account_label;
@@ -126,6 +127,7 @@ int request_end(struct Client* cli, ContextID id) {
 void request_abort(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
+    host.aborts++;
 }
 
 static int queue(StorageID id, FileCall call, Buffer* buffer) {
@@ -221,6 +223,9 @@ static void published(struct Client* cli, PostPublication* publication, int resu
     assert(cli->fs.sessions[host.file].state == FS_IDLE);
     host.callbacks++;
     host.result = result;
+    if (host.destroy_on_ready) {
+        post_publish_destroy(cli, publication);
+    }
 }
 
 static struct Client* setup(uint8_t post[POST_SIZE]) {
@@ -299,6 +304,8 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
 
 static void drive_upload(struct Client* cli, PostPublication* publication) {
     ContextID id = publication->request;
+    assert(cli->net.states[id].context == publication);
+    assert(cli->net.states[id].handler_id == HANDLER_ID_POST_PUBLISH);
     for (size_t turns = 0; cli->net.states[id].state == CON_SENDING; turns++) {
         assert(turns < 40);
         if (host.uploads[id].held) {
@@ -331,7 +338,7 @@ static void destroy(struct Client* cli, PostPublication* publication) {
     destroy_client(cli);
 }
 
-static void successful(bool immediate) {
+static void successful(bool immediate, bool destroy_on_ready) {
     uint8_t post[POST_SIZE];
     struct Client* cli = setup(post);
     PostPublication publication = {0};
@@ -339,6 +346,7 @@ static void successful(bool immediate) {
         cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
     host.immediate = immediate;
+    host.destroy_on_ready = destroy_on_ready;
     if (immediate) {
         for (size_t turns = 0; publication.request; turns++) {
             assert(turns < 40);
@@ -351,8 +359,10 @@ static void successful(bool immediate) {
         ContextID package = publication.request;
         drive_upload(cli, &publication);
         assert(respond(cli, package, true) == CLIENT_PARSE_DONE);
-        assert(publication.phase == POST_PUBLISH_FEED && publication.request != package);
-        assert(host.uploads[package].held); // Page upload can proceed while this copy is retained.
+        assert(publication.phase == POST_PUBLISH_FEED && publication.request == package);
+        assert(host.uploads[package].held);
+        client_poll(cli);
+        assert(!host.feed_requests); // The same context must wait for the previous send copy.
         drive_upload(cli, &publication);
         ContextID feed = publication.request;
         Upload* upload = &host.uploads[feed];
@@ -374,7 +384,8 @@ static void successful(bool immediate) {
         assert(host.uploads[feed].held->b); // Publication released its source, not this host copy.
     }
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
-    assert(publication.phase == POST_PUBLISH_DONE && !publication.ciphertext.b);
+    assert(publication.phase == (destroy_on_ready ? POST_PUBLISH_EMPTY : POST_PUBLISH_DONE));
+    assert(!publication.ciphertext.b);
     assert(feed_find_page(&cli->feed, 8)->size == 2);
     assert(host.package_requests == 1 && host.feed_requests == 1);
     destroy(cli, &publication);
@@ -433,13 +444,14 @@ static void retry_failed(bool fail_page, bool lost_reply) {
     destroy(cli, &publication);
 }
 
-static void cancelled(bool page) {
+static void cancelled(bool page, bool destroy_on_ready) {
     uint8_t post[POST_SIZE];
     struct Client* cli = setup(post);
     PostPublication publication = {0};
     assert(post_publish(
         cli, &publication, host.file, post, published, &host.callbacks
     ) == CLIENT_OK);
+    host.destroy_on_ready = destroy_on_ready;
     if (page) {
         drive_upload(cli, &publication);
         ContextID id = publication.request;
@@ -460,7 +472,8 @@ static void cancelled(bool page) {
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR && !publication.request);
     assert(feed_find_page(&cli->feed, 8)->size == 1);
-    assert(publication.ciphertext.b && host.feed_requests == (page ? 1 : 0));
+    assert((publication.ciphertext.b != NULL) == !destroy_on_ready);
+    assert(host.feed_requests == (page ? 1 : 0));
     destroy(cli, &publication);
 }
 
@@ -536,21 +549,50 @@ static void full_networker(void) {
         assert(count < MAX_CONNS);
         reserved[count++] = next;
     }
-    // Package acknowledgement cannot queue the page until another context becomes available.
+    // Publication reuses its context even when every other slot is occupied.
     assert(respond(cli, package, true) == CLIENT_PARSE_DONE);
-    assert(publication.phase == POST_PUBLISH_FEED && !publication.request);
-    assert(host.callbacks == 1 && host.result == CLIENT_ERR && !host.feed_requests);
+    assert(publication.phase == POST_PUBLISH_FEED && publication.request == package);
+    assert(!host.callbacks && !host.feed_requests);
     assert(feed_find_page(&cli->feed, 8)->size == 1);
     return_buffer(cli, package);
-    for (size_t i = 0; i < count; i++) {
-        networker_close_context(&cli->net, reserved[i]);
-    }
-    host.callbacks = 0;
-    assert(post_publish_retry(cli, &publication) == CLIENT_OK);
     drive_upload(cli, &publication);
     assert(respond(cli, publication.request, true) == CLIENT_PARSE_DONE);
     assert(host.package_requests == 1 && host.feed_requests == 1);
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
+    for (size_t i = 0; i < count; i++) {
+        networker_close_context(&cli->net, reserved[i]);
+    }
+    destroy(cli, &publication);
+}
+
+static void cancelled_between_uploads(void) {
+    uint8_t post[POST_SIZE];
+    struct Client* cli = setup(post);
+    PostPublication publication = {0};
+    assert(post_publish(
+        cli, &publication, host.file, post, published, &host.callbacks
+    ) == CLIENT_OK);
+    ContextID id = publication.request;
+    drive_upload(cli, &publication);
+    assert(respond(cli, id, true) == CLIENT_PARSE_DONE);
+    assert(publication.phase == POST_PUBLISH_FEED && publication.request == id);
+
+    Buffer* held = host.uploads[id].held;
+    assert(held && cli->net.states[id].send_owner == BUFFER_TRANSPORT);
+    client_poll(cli);
+    assert(!host.feed_requests);
+    host.destroy_on_ready = true;
+    assert(post_publish_cancel(cli, &publication) == CLIENT_OK);
+    assert(host.callbacks == 1 && host.result == CLIENT_ERR);
+    assert(publication.phase == POST_PUBLISH_EMPTY);
+    assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
+    // The prior request was acknowledged; cancellation must not abort it again.
+    assert(!host.aborts);
+    assert(memcmp(
+        held->b, host.file_bytes + host.file_size - held->size, held->size
+    ) == 0);
+    return_buffer(cli, id);
+    assert(cli->net.states[id].state == CON_DEAD && host.callbacks == 1);
     destroy(cli, &publication);
 }
 
@@ -578,6 +620,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
     assert(publication.page.page_number == 9 && publication.page.size == 1);
     assert(cli->feed.size < cli->feed.cap);
     assert(memcmp(publication.page.posts, post, POST_SIZE) == 0);
+    ContextID attempt = publication.request;
 
     host.immediate = immediate;
     if (immediate) {
@@ -591,6 +634,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
     } else {
         for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_ACCOUNT; phase++) {
             assert(publication.phase == phase);
+            assert(publication.request == attempt);
             drive_upload(cli, &publication);
             ContextID id = publication.request;
             assert(memcmp(&cli->account, &original, sizeof(original)) == 0);
@@ -619,6 +663,7 @@ static void rollover(int failed_phase, int failure, bool immediate) {
                 host.callbacks = 0;
 
                 assert(post_publish_retry(cli, &publication) == CLIENT_OK);
+                attempt = publication.request;
                 drive_upload(cli, &publication);
                 id = publication.request;
                 upload = &host.uploads[id];
@@ -652,19 +697,24 @@ static void rollover(int failed_phase, int failure, bool immediate) {
 int main(void) {
     account_header_label(&account_label);
     feed_page_label(&feed_label, 8);
-    successful(false);
-    successful(true);
+    successful(false, false);
+    successful(true, false);
+    successful(false, true);
+    successful(true, true);
     retry_failed(false, false);
     retry_failed(true, false);
     retry_failed(false, true);
     retry_failed(true, true);
-    cancelled(false);
-    cancelled(true);
+    cancelled(false, false);
+    cancelled(true, false);
+    cancelled(false, true);
+    cancelled(true, true);
     rejected_start();
     local_failure(false, false);
     local_failure(true, false);
     local_failure(false, true);
     full_networker();
+    cancelled_between_uploads();
     rollover(0, 0, false);
     rollover(0, 0, true);
     for (int phase = POST_PUBLISH_PACKAGE; phase <= POST_PUBLISH_ACCOUNT; phase++) {

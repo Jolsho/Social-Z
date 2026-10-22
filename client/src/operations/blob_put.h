@@ -9,6 +9,7 @@
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
 #include "sz_client/storage.h"
+#include "sz_common/requests/requests.h"
 
 // Runs once after upload resources are released and a borrowed file is restored.
 // result is CLIENT_PARSE_DONE for a storage acknowledgement, CLIENT_ERR otherwise.
@@ -65,6 +66,15 @@ void blob_put_on_complete(
 );
 
 int blob_put_send_next(struct Client* cli, ContextID id);
+
+// Shared byte-sending step; the operation owns all progress and installs its file callback.
+// file selects a borrowed ciphertext file; otherwise ciphertext supplies the source bytes.
+// Called only with client ownership of the send buffer; no operation allocation or callback setup.
+// May submit a file read or call request_end(), which can synchronously finish the operation.
+int blob_upload_write_next(
+    struct Client* cli, ContextID id, const Request* request,
+    const uint8_t* ciphertext, StorageID file, size_t* offset, bool* read_ready
+);
 int blob_put_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed

@@ -235,8 +235,18 @@ void blob_put_on_complete(
 }
 
 int blob_put_send_next(struct Client* cli, ContextID id) {
+    BlobUpload* upload = cli->net.states[id].context;
+    return blob_upload_write_next(
+        cli, id, &upload->request, upload->ciphertext, upload->file,
+        &upload->offset, &upload->read_ready
+    );
+}
+
+int blob_upload_write_next(
+    struct Client* cli, ContextID id, const Request* request,
+    const uint8_t* ciphertext, StorageID file, size_t* offset, bool* read_ready
+) {
     RequestContext* state = &cli->net.states[id];
-    BlobUpload* upload = state->context;
     Buffer* buffer = &cli->net.send_buffers[id];
 
     if (!state->request_started) {
@@ -244,33 +254,33 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
         if (buffer_ensure_min_cap(&cli->pool, buffer, BLOB_PUT_REQUEST_SIZE) != CLIENT_OK) {
             return CLIENT_ERR;
         }
-        buffer->size = marshal_blob_request(buffer->b, &upload->request);
+        buffer->size = marshal_blob_request(buffer->b, request);
         if (request_begin(cli, id) != CLIENT_OK) {
             return CLIENT_ERR;
         }
         state->request_started = true;
     } else {
         // Bound each body write to 64 KiB, independently of encrypted chunk boundaries.
-        size_t take = upload->request.data.blob.ciphertext_size - upload->offset;
+        size_t take = request->data.blob.ciphertext_size - *offset;
         if (take > 64 * 1024) {
             take = 64 * 1024;
         }
         if (buffer_ensure_min_cap(&cli->pool, buffer, (uint32_t)take) != CLIENT_OK) {
             return CLIENT_ERR;
         }
-        if (upload->file) {
-            if (!upload->read_ready) {
+        if (file) {
+            if (!*read_ready) {
                 buffer->size = (uint32_t)take;
                 state->send_owner = BUFFER_FILESYSTEM;
-                filesystem_read(&cli->fs, upload->file, upload->offset, buffer);
+                filesystem_read(&cli->fs, file, *offset, buffer);
                 return CLIENT_OK;
             }
-            upload->read_ready = false;
+            *read_ready = false;
         } else {
-            memcpy(buffer->b, upload->ciphertext + upload->offset, take);
+            memcpy(buffer->b, ciphertext + *offset, take);
             buffer->size = (uint32_t)take;
         }
-        upload->offset += buffer->size;
+        *offset += buffer->size;
     }
 
     // Install ownership before the callback, which may return this buffer immediately.
@@ -279,11 +289,11 @@ int blob_put_send_next(struct Client* cli, ContextID id) {
         state->send_owner = BUFFER_CLIENT;
         return CLIENT_ERR;
     }
-    if (upload->offset != upload->request.data.blob.ciphertext_size) {
+    if (*offset != request->data.blob.ciphertext_size) {
         return CLIENT_OK;
     }
 
-    // End may synchronously parse a reply and free upload; do not touch it afterward.
+    // End may synchronously finish the operation; do not touch its fields afterward.
     networker_stop_sending(&cli->net, id);
     return request_end(cli, id);
 }

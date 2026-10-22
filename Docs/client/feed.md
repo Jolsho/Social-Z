@@ -89,6 +89,13 @@ Local feed capacity is reserved before upload so final installation needs no all
 The caller serializes feed changes and account updates while publication or retry is pending.
 The staged page number derives the same feed label across attempts.
 
+One network context points directly to the caller-owned PostPublication for the entire attempt.
+Its sender, response parser, and cleanup share that publication state; there is no nested BlobUpload.
+Each acknowledgement selects the next signed PUT on the same context ID.
+The next request begins on a later poll, after the previous outgoing buffer is returned.
+Publication and standalone blob PUT share blob_upload_write_next() for byte sending only.
+That function does not allocate operation state or install callbacks.
+
 Failure retains the provisional page and its exact ciphertext for post_publish_retry().
 An acknowledged package is not uploaded again when only the page needs retrying.
 An acknowledged page is not uploaded again when only the account header needs retrying.

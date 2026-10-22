@@ -71,6 +71,8 @@ extern int request_end(struct Client* cli, ContextID id);
 // A failed write retains nothing. Only one buffer per context may be outstanding.
 // end may be called while that buffer is retained; it must follow its bytes.
 // An accepted end returns CLIENT_OK even if a synchronous response fails parsing.
+// An operation may reuse its ContextID for another begin/write/end after a terminal reply.
+// The core waits for the previous outgoing buffer to return before beginning that request.
 
 // Abort stops further delivery for this context. It may return the send buffer,
 // or retain it until later, but must not deliver responses or failure callbacks.
@@ -92,7 +94,8 @@ extern void response_resume(struct Client* cli, ContextID id);
 // bytes are borrowed only for this call. consumed is required and reports accepted bytes.
 // On CLIENT_OK, retain bytes[consumed..size) and redeliver them after response_resume.
 // Partial consumption requires the handler to pause before returning; full consumption may pause too.
-// On completion or error, discard any remainder and stop delivery for this context.
+// On completion or error, discard any remainder and stop delivery for this request.
+// A later request_begin with the same ContextID starts a new delivery lifetime.
 // Cancel/failure remain valid while paused; abort discards retained response bytes.
 int client_parse_response(
     struct Client* cli, ContextID id, uint8_t* bytes,

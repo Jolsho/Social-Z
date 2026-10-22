@@ -25,7 +25,7 @@ target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/content/feed.c ../src/content/feed_page.c
     ../src/operations/account.c ../src/operations/blob_file.c ../src/operations/login.c
-    ../src/operations/blob.c ../src/operations/blob_put.c
+    ../src/operations/blob.c ../src/operations/blob_put.c ../src/operations/post_publish.c
     ../src/networking/dispatch.c
     ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
     ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
@@ -75,8 +75,7 @@ target_link_libraries(sz_feed_page_get_test PRIVATE blake3 sodium)
 sz_add_test(client feed_page_put feed_page_put.c ${client_sources})
 target_link_libraries(sz_feed_page_put_test PRIVATE blake3 sodium)
 
-sz_add_test(client post_publish post_publish.c ${whole_slice_sources}
-    ../src/operations/post_publish.c)
+sz_add_test(client post_publish post_publish.c ${whole_slice_sources})
 target_link_libraries(sz_post_publish_test PRIVATE blake3 sodium)
 
 set_tests_properties(client.store_eviction PROPERTIES TIMEOUT 10)
