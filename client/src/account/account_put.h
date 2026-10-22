@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "codec/account.h"
+#include "account/account.h"
 #include "sz_client/client.h"
 
 // Snapshot updated fields, retain the logged-in password envelope, and queue a signed blob PUT.

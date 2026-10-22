@@ -7,7 +7,7 @@
 #include "operations/blob.h"
 #include "package/package_load.h"
 #include "operations/blob_put.h"
-#include "operations/login.h"
+#include "account/login.h"
 #include "feed/feed_page_requests.h"
 #include "feed/post_publish.h"
 

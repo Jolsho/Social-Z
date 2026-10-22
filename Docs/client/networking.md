@@ -16,7 +16,7 @@ Released contexts are put back on a free list.
 ## Files
 
 networking/ holds contexts, networking buffers, and response dispatch.
-operations/login.c groups username request preparation, sending, and reply handling.
+account/login.c groups username request preparation, sending, and reply handling.
 common/src/requests/requests.c holds the username request and response metadata byte formats.
 codec/blob.* currently assembles encrypted transfer chunks in client-owned storage.
 codec/ also handles account, feed-page, and package plaintext after decryption.

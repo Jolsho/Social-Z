@@ -10,7 +10,7 @@
 #include "utils/store.h"
 #include "feed/feed.h"
 #include "filesystem/filesystem.h"
-#include "codec/account.h"
+#include "account/account.h"
 
 #ifdef NATIVE
 

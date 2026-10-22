@@ -43,9 +43,10 @@ package/ holds Package construction, the PackageFile result type, encoding, load
 FeedPage owns packed post storage, its size and capacity, and a page_number.
 Feed owns a vector of loaded pages and tracks the current page number.
 Its navigation functions are declared but not implemented yet.
-codec/ holds the other client-only formats.
+account/ holds the account format, encryption, login, and header updates.
+codec/ retains encrypted-blob framing and memory-backed transfer assembly.
 Feed and package encoding live beside their feature code in feed/ and package/.
-operations/login.c owns login requests and response handling.
+account/login.c owns login requests and response handling.
 networking/ owns transfer assembly, context buffers, and dispatch.
 
 ## User data
@@ -85,8 +86,8 @@ Callers need to account for that when returning network buffers to the pool.
 - [client/src/codec/blob.c:11](../../client/src/codec/blob.c#L11) parses a blob into the local store.
 - [client/src/utils/store.h:23](../../client/src/utils/store.h#L23) defines the store's memory and priority state.
 - [client/src/utils/store.h:40](../../client/src/utils/store.h#L40) documents ownership when assigning an item.
-- [client/src/operations/login.c](../../client/src/operations/login.c) marshals the username request for encrypted account-header retrieval.
-- [client/src/operations/login.c](../../client/src/operations/login.c) parses lookup replies and unlocks verified user data.
+- [client/src/account/login.c](../../client/src/account/login.c) marshals the username request for encrypted account-header retrieval.
+- [client/src/account/login.c](../../client/src/account/login.c) parses lookup replies and unlocks verified user data.
 
 ## TODO
 

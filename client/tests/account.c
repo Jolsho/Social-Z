@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "codec/account.h"
+#include "account/account.h"
 #include <assert.h>
 
 static void exact_format(void) {

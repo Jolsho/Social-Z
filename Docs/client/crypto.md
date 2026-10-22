@@ -40,6 +40,6 @@ The caller must not install a page until decryption and plaintext parsing both s
 
 - [client/src/utils/crypto.h](../../client/src/utils/crypto.h) defines the private context and buffer contract.
 - [client/src/utils/crypto.c](../../client/src/utils/crypto.c) handles in-place records and state cleanup.
-- [client/src/codec/account.c](../../client/src/codec/account.c) uses the helper after local password derivation.
+- [client/src/account/account.c](../../client/src/account/account.c) uses the helper after local password derivation.
 - [client/tests/crypto.c](../../client/tests/crypto.c) checks capacities, exact overlap, tampering, record order, and feed codec reuse.
 - [libsodium secretstream](https://doc.libsodium.org/secret-key_cryptography/secretstream) describes the underlying stream primitive.

@@ -22,6 +22,12 @@ Login and blob response parsers are enabled while the feed format is being repai
 
 ## Components
 
+### [account](account.md)
+
+Account format, encryption, login, and header updates live together in account/.
+account.* handles the format and encryption; login.* retrieves and unlocks the header.
+account_put.* publishes updated header fields through signed blob PUT.
+
 ### [feed](feed.md)
 
 Post metadata views, packed FeedPage storage, and a Feed vector of loaded pages.
@@ -36,8 +42,8 @@ package_load.* retrieves, validates, and exposes file contents.
 
 ### codec
 
-Client-only plaintext marshaling and parsing.
-The [account header](account.md) and encrypted-blob framing are encoded here.
+Encrypted-blob framing, chunk reading, and memory-backed transfer assembly.
+Account encoding lives with login and updates in account/account.*.
 Package encoding lives in package/package_codec.* beside package construction and loading.
 Feed-page encoding lives beside its storage and request code in feed/feed_page_codec.*.
 The node receives encrypted blobs and does not interpret these fields.
@@ -45,7 +51,7 @@ The node receives encrypted blobs and does not interpret these fields.
 ### [networking](networking.md)
 
 Request contexts, connection state, and response dispatch.
-operations/login.c coordinates login, prepares its requests, and handles its replies.
+account/login.c coordinates login, prepares its requests, and handles its replies.
 common/src/requests contains shared request formats, starting with account retrieval.
 networking/networker.c handles returned send buffers independently of login replies.
 

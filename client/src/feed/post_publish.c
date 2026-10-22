@@ -9,7 +9,7 @@
 #include "feed/feed_page_requests.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
-#include "codec/account.h"
+#include "account/account.h"
 #include "feed/feed_page_codec.h"
 #include "codec/encrypted_blob.h"
 #include "sz_common/hash.h"

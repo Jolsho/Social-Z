@@ -5,7 +5,7 @@
 
 #include "response_test.h"
 #include "client.h"
-#include "operations/login.h"
+#include "account/login.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
 #include <sodium.h>

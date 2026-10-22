@@ -49,8 +49,8 @@ An envelope containing a different data_key cannot decrypt the header.
 Temporary plaintext, derived unlock keys, and stream state are wiped after use.
 See [login](login.md) for the envelope and network ownership rules.
 
-Plaintext marshaling, parsing, encryption, and decryption live together in client/src/codec/account.c.
-Their declarations and AccountHeader type are private in client/src/codec/account.h.
+Plaintext marshaling, parsing, encryption, and decryption live together in client/src/account/account.c.
+Their declarations and AccountHeader type are private in client/src/account/account.h.
 The host uses client_login() rather than calling these codecs directly.
 The node stores encrypted blobs and does not interpret account-header fields.
 Node username resolution and actual transport routing remain unfinished.
@@ -69,12 +69,12 @@ This operation keeps the current identity and data_key; key rotation remains sep
 
 ## References
 
-- [client/src/codec/account.h:16](../../client/src/codec/account.h#L16) defines the complete account header.
-- [client/src/codec/account.c](../../client/src/codec/account.c) marshals the plaintext record.
-- [client/src/codec/account.c](../../client/src/codec/account.c) parses and validates its fields.
-- [client/src/codec/account.c](../../client/src/codec/account.c) wraps the key and supports password-free header rewrites.
-- [client/src/codec/account.c](../../client/src/codec/account.c) decrypts it and verifies the recovered identity.
+- [client/src/account/account.h:16](../../client/src/account/account.h#L16) defines the complete account header.
+- [client/src/account/account.c](../../client/src/account/account.c) marshals the plaintext record.
+- [client/src/account/account.c](../../client/src/account/account.c) parses and validates its fields.
+- [client/src/account/account.c](../../client/src/account/account.c) wraps the key and supports password-free header rewrites.
+- [client/src/account/account.c](../../client/src/account/account.c) decrypts it and verifies the recovered identity.
 - [client/tests/account.c:9](../../client/tests/account.c#L9) checks exact plaintext bytes and borrowed-input lifetime.
 - [client/tests/login.c](../../client/tests/login.c) checks encrypted retrieval and failure handling.
-- [client/src/operations/account.c](../../client/src/operations/account.c) queues account-header updates.
+- [client/src/account/account_put.c](../../client/src/account/account_put.c) queues account-header updates.
 - [client/tests/account_put.c](../../client/tests/account_put.c) checks signed uploads and resource cleanup.

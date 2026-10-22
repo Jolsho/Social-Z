@@ -12,7 +12,7 @@ Post packages have their own keys retained in encrypted feed metadata.
 The host implements the request_begin(), request_write(), and request_end() hooks.
 Call client_login() with the username, password bytes, their length, and an output ContextID.
 The client copies the password into its pool.
-login_send_request() in operations/login.c uses marshal_account_request() and sends one username request.
+login_send_request() in account/login.c uses marshal_account_request() and sends one username request.
 The request uses the context's send buffer.
 login.c coordinates sending, credentials, and cancellation.
 The send hook receives that buffer with ownership of its pooled bytes.
@@ -23,7 +23,7 @@ Return all outstanding buffers before destroying the client.
 A failed send can call client_cancel_login().
 
 Pass replies to client_parse_response() with the supplied ContextID.
-login_handle_response() in operations/login.c parses response metadata through parse_account_response_metadata().
+login_handle_response() in account/login.c parses response metadata through parse_account_response_metadata().
 It delegates blob assembly to parse_blob() in codec/blob.c.
 Incoming response memory is borrowed only during parsing.
 Retained metadata fields and chunks are copied into client-owned storage.
@@ -91,8 +91,8 @@ Implement the node-side username resolver and bounded pre-login access policy.
 Connect the bootstrap bodies to the node-side resolver and operation framing.
 Add protected local credential storage and password-change publication.
 Registration, recovery, and retrieval of the referenced private pages are still unfinished.
-Password encryption and plaintext interpretation live together in client/src/codec/account.c.
-client/src/operations/login.c coordinates requests, responses, and cancellation.
+Password encryption and plaintext interpretation live together in client/src/account/account.c.
+client/src/account/login.c coordinates requests, responses, and cancellation.
 Shared username request and response metadata helpers live in common/src/requests/requests.c.
 Their public declarations live in common/include/sz_common/requests/requests.h.
 parse_request() validates the request identifier and copies fields into the node caller's Request.

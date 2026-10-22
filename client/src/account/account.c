@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "codec/account.h"
+#include "account/account.h"
 #include "utils/crypto.h"
 #include <stdbool.h>
 #include <sodium.h>

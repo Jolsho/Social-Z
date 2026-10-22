@@ -4,7 +4,7 @@
  */
 
 #include "client.h"
-#include "operations/account.h"
+#include "account/account_put.h"
 #include "operations/blob_put.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
