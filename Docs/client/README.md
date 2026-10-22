@@ -22,19 +22,23 @@ Login and blob response parsers are enabled while the feed format is being repai
 
 ## Components
 
-### [content](content.md)
+### [feed](feed.md)
 
 Post metadata views, packed FeedPage storage, and a Feed vector of loaded pages.
 Feed navigation is still a placeholder.
-Networking handles contexts, buffers, and dispatch.
-Login request preparation and response handling live together under operations.
+Feed code is grouped in feed/: storage, post metadata, page encoding, requests, and publication.
+
+### [content](content.md)
+
+Package construction and the file-backed package result types.
+Package codecs remain in codec/ and loading/preparation operations remain in operations/.
 
 ### codec
 
 Client-only plaintext marshaling and parsing.
-The [account header](account.md) and [feed pages](feed.md) are encoded here.
+The [account header](account.md) and [packages](package.md) are encoded here.
 The [package parser](package.md) reads post contents independently of retrieval.
-Feed-page encoding lives in codec/feed_page.*; storage and paging live in content.
+Feed-page encoding lives beside its storage and request code in feed/feed_page_codec.*.
 The node receives encrypted blobs and does not interpret these fields.
 
 ### [networking](networking.md)

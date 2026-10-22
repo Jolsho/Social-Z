@@ -6,7 +6,7 @@
 #undef malloc
 #undef calloc
 #undef free
-#include "codec/feed_page.h"
+#include "feed/feed_page_codec.h"
 #include <assert.h>
 #include <sodium.h>
 

@@ -4,7 +4,7 @@
  */
 
 #undef realloc
-#include "content/feed.h"
+#include "feed/feed.h"
 #include <assert.h>
 #include <stdlib.h>
 

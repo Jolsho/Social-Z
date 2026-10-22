@@ -10,10 +10,10 @@ sz_add_test(client context context.c
     ../src/networking/context.c ../src/networking/networker.c
     ../src/networking/poll.c ${store_sources})
 target_compile_definitions(sz_context_test PRIVATE calloc=context_test_calloc)
-sz_add_test(client feed_page_storage feed_page_storage.c ../src/content/feed_page.c)
+sz_add_test(client feed_page_storage feed_page_storage.c ../src/feed/feed_page.c)
 target_link_libraries(sz_feed_page_storage_test PRIVATE sodium)
 
-sz_add_test(client feed_storage feed_storage.c ../src/content/feed.c ../src/content/feed_page.c)
+sz_add_test(client feed_storage feed_storage.c ../src/feed/feed.c ../src/feed/feed_page.c)
 target_link_libraries(sz_feed_storage_test PRIVATE sodium)
 target_compile_definitions(sz_feed_storage_test PRIVATE realloc=feed_test_realloc)
 sz_add_test(client account account.c ../src/codec/account.c ../../common/src/requests/requests.c ../src/utils/crypto.c)
@@ -23,12 +23,12 @@ sz_add_test(client blobs blobs.c response_host.c ../src/codec/blob.c ../src/netw
     ../src/networking/context.c ../../common/src/hash/hash.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
-    ../src/content/feed.c ../src/content/feed_page.c
+    ../src/feed/feed.c ../src/feed/feed_page.c
     ../src/operations/account.c ../src/operations/login.c
-    ../src/operations/blob.c ../src/operations/blob_put.c ../src/operations/post_publish.c
+    ../src/operations/blob.c ../src/operations/blob_put.c ../src/feed/post_publish.c
     ../src/networking/dispatch.c
     ../src/operations/package_file.c ../src/codec/encrypted_blob_reader.c
-    ../src/operations/encrypted_blob.c ../src/operations/feed_page.c ../src/codec/feed_page.c
+    ../src/operations/encrypted_blob.c ../src/feed/feed_page_requests.c ../src/feed/feed_page_codec.c
     ../src/codec/encrypted_blob.c ../src/codec/package.c ../src/content/package.c
     ../src/codec/blob.c ../src/networking/networker.c ../src/networking/context.c
     ../src/networking/poll.c
@@ -80,12 +80,12 @@ target_link_libraries(sz_post_publish_test PRIVATE blake3 sodium)
 
 set_tests_properties(client.store_eviction PROPERTIES TIMEOUT 10)
 
-sz_add_test(client feed_page feed_page.c ../src/codec/feed_page.c ../src/content/feed_page.c)
+sz_add_test(client feed_page feed_page.c ../src/feed/feed_page_codec.c ../src/feed/feed_page.c)
 target_link_libraries(sz_feed_page_test PRIVATE sodium)
 target_compile_definitions(sz_feed_page_test PRIVATE
     malloc=feed_page_test_malloc calloc=feed_page_test_calloc free=feed_page_test_free)
 
-sz_add_test(client blob_crypto crypto.c ../src/utils/crypto.c ../src/codec/feed_page.c ../src/content/feed_page.c)
+sz_add_test(client blob_crypto crypto.c ../src/utils/crypto.c ../src/feed/feed_page_codec.c ../src/feed/feed_page.c)
 target_link_libraries(sz_blob_crypto_test PRIVATE sodium)
 
 sz_add_test(client encrypted_blob encrypted_blob.c

@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "content/post.h"
+#include "feed/post.h"
 
 #define FEED_PAGE_OK 0
 #define FEED_PAGE_ERR -1

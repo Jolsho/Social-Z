@@ -38,11 +38,12 @@ Packed feed data is wiped before replacement or destruction because it contains 
 
 ## Where the code lives
 
-The content directory holds PostView, FeedPage, Feed, Package, and PackageFile.
+feed/ holds PostView, FeedPage, Feed, the page codec, requests, and post publication.
+content/ holds Package construction and the PackageFile result type.
 FeedPage owns packed post storage, its size and capacity, and a page_number.
 Feed owns a vector of loaded pages and tracks the current page number.
 Its navigation functions are declared but not implemented yet.
-codec/ holds the plaintext formats understood only by the client.
+codec/ holds the other client-only formats; feed-page encoding lives in feed/feed_page_codec.*.
 operations/login.c owns login requests and response handling.
 networking/ owns transfer assembly, context buffers, and dispatch.
 
@@ -74,11 +75,11 @@ Callers need to account for that when returning network buffers to the pool.
 
 ## References
 
-- [client/src/content/post.h:17](../../client/src/content/post.h#L17) defines the post field offsets.
-- [client/src/content/post.h:55](../../client/src/content/post.h#L55) rejects zero blob counts.
-- [client/src/content/feed_page.h](../../client/src/content/feed_page.h) defines the page and direct post access.
-- [client/src/content/feed_page.c](../../client/src/content/feed_page.c) appends entries and owns their storage.
-- [client/src/operations/post_publish.c](../../client/src/operations/post_publish.c) uploads a package and its changed feed page.
+- [client/src/feed/post.h:17](../../client/src/feed/post.h#L17) defines the post field offsets.
+- [client/src/feed/post.h:55](../../client/src/feed/post.h#L55) rejects zero blob counts.
+- [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and direct post access.
+- [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) appends entries and owns their storage.
+- [client/src/feed/post_publish.c](../../client/src/feed/post_publish.c) uploads a package and its changed feed page.
 - [client/src/operations/package_file.c](../../client/src/operations/package_file.c) retrieves package metadata and reads payload slices.
 - [client/src/codec/blob.c:11](../../client/src/codec/blob.c#L11) parses a blob into the local store.
 - [client/src/utils/store.h:23](../../client/src/utils/store.h#L23) defines the store's memory and priority state.

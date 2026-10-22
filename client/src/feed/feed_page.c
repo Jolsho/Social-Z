@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "content/feed_page.h"
+#include "feed/feed_page.h"
 #include <stdlib.h>
 #include <sodium.h>
 

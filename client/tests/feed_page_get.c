@@ -5,8 +5,8 @@
 
 #include "response_test.h"
 #include "client.h"
-#include "operations/feed_page.h"
-#include "codec/feed_page.h"
+#include "feed/feed_page_requests.h"
+#include "feed/feed_page_codec.h"
 #include "codec/encrypted_blob.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"

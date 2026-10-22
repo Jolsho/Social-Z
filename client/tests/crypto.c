@@ -4,7 +4,7 @@
  */
 
 #include "utils/crypto.h"
-#include "codec/feed_page.h"
+#include "feed/feed_page_codec.h"
 #include <sodium.h>
 #include <assert.h>
 

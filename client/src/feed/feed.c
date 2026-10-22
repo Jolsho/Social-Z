@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "content/feed.h"
+#include "feed/feed.h"
 #include <stdlib.h>
 
 FeedPage* feed_find_page(Feed* feed, uint64_t page_number) {

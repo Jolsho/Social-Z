@@ -8,8 +8,8 @@
 #include "operations/package_file.h"
 #include "operations/blob_put.h"
 #include "operations/login.h"
-#include "operations/feed_page.h"
-#include "operations/post_publish.h"
+#include "feed/feed_page_requests.h"
+#include "feed/post_publish.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_POST_PUBLISH] = {

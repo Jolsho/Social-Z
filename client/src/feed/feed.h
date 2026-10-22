@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "content/feed_page.h"
+#include "feed/feed_page.h"
 
 struct Client;
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "codec/feed_page.h"
+#include "feed/feed_page_codec.h"
 #include <stdlib.h>
 
 static uint64_t read_uint(const uint8_t* bytes, size_t size) {

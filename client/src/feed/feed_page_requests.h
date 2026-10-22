@@ -8,7 +8,7 @@
 #include "networking/networker.h"
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
-#include "content/feed.h"
+#include "feed/feed.h"
 
 // Stable label: BLAKE3("sz/feed-page" || page_number:u64 big-endian).
 // Owner scoping is applied separately by the shared blob locator.

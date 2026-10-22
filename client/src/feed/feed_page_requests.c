@@ -4,12 +4,12 @@
  */
 
 #include "client.h"
-#include "operations/feed_page.h"
+#include "feed/feed_page_requests.h"
 #include "operations/blob.h"
 #include "operations/blob_put.h"
 #include "codec/encrypted_blob.h"
 #include "operations/encrypted_blob.h"
-#include "codec/feed_page.h"
+#include "feed/feed_page_codec.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
 #include "sz_common/hash.h"

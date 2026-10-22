@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "content/feed_page.h"
+#include "feed/feed_page.h"
 
 /* V1, kind 3: page index:u64, post count:u32, then fixed-size package metadata.
  * Wire timestamps and blob counts are big-endian; PostView timestamps remain native in memory.

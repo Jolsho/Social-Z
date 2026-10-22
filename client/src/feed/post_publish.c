@@ -4,13 +4,13 @@
  */
 
 #include "client.h"
-#include "operations/post_publish.h"
+#include "feed/post_publish.h"
 #include "operations/blob_put.h"
-#include "operations/feed_page.h"
+#include "feed/feed_page_requests.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
 #include "codec/account.h"
-#include "codec/feed_page.h"
+#include "feed/feed_page_codec.h"
 #include "codec/encrypted_blob.h"
 #include "sz_common/hash.h"
 #include "sz_client/limits.h"

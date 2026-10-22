@@ -54,8 +54,9 @@ Package labels remain their complete ciphertext hashes.
 
 FeedPage owns one packed post allocation, size and capacity in posts, and a page_number.
 Post lookup uses the fixed POST_SIZE stride, without a separate index allocation.
-Storage and page operations live in client/src/content.
-The plaintext codec lives separately in client/src/codec/feed_page.*.
+Storage, plaintext encoding, requests, and publication live together in client/src/feed/.
+feed_page.* owns page storage; feed_page_codec.* handles its byte format.
+feed_page_requests.* retrieves and uploads pages; post_publish.* coordinates publication.
 Parsing copies the borrowed bytes into owned storage.
 It converts stored timestamps and blob counts to their native representation used by PostView.
 Replaced and destroyed packed data is wiped before freeing it, including the package keys.
@@ -120,12 +121,12 @@ Page views will be borrowed and may move when the vector grows.
 
 ## References
 
-- [client/src/content/feed.h](../../client/src/content/feed.h) outlines feed ownership and future navigation.
-- [client/src/content/feed_page.h](../../client/src/content/feed_page.h) defines the page and ownership contract.
-- [client/src/content/feed_page.c](../../client/src/content/feed_page.c) enforces page limits and owns page lifecycle.
-- [client/src/codec/feed_page.c](../../client/src/codec/feed_page.c) marshals and parses plaintext pages.
-- [client/src/operations/feed_page.c](../../client/src/operations/feed_page.c) retrieves and uploads encrypted pages.
-- [client/src/operations/post_publish.h](../../client/src/operations/post_publish.h) defines publication, retry, and ownership.
+- [client/src/feed/feed.h](../../client/src/feed/feed.h) outlines feed ownership and future navigation.
+- [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and ownership contract.
+- [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) enforces page limits and owns page lifecycle.
+- [client/src/feed/feed_page_codec.c](../../client/src/feed/feed_page_codec.c) marshals and parses plaintext pages.
+- [client/src/feed/feed_page_requests.c](../../client/src/feed/feed_page_requests.c) retrieves and uploads encrypted pages.
+- [client/src/feed/post_publish.h](../../client/src/feed/post_publish.h) defines publication, retry, and ownership.
 - [client/tests/feed_page.c](../../client/tests/feed_page.c) checks the format and failure paths.
 
 ## TODO

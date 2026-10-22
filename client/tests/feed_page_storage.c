@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "content/feed_page.h"
+#include "feed/feed_page.h"
 #include <assert.h>
 
 static size_t write_post(uint8_t* bytes, uint32_t blobs, uint8_t value)

@@ -8,7 +8,7 @@
 #include "wrld/wrld.h"
 #include "networking/networker.h"
 #include "utils/store.h"
-#include "content/feed.h"
+#include "feed/feed.h"
 #include "filesystem/filesystem.h"
 #include "codec/account.h"
 

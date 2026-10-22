@@ -76,7 +76,7 @@ File preparation and retrieval use pooled chunks rather than complete payload al
 - [Package codec](../../client/src/codec/package.c) parses the header and lengths and marshals creation input.
 - [Package retrieval](../../client/src/operations/package_file.c) reads metadata and exposes bounded blob reads.
 - [Package preparation](../../client/src/operations/package_prepare.c) encrypts plaintext files in chunks.
-- [Post publication](../../client/src/operations/post_publish.c) sequences package and feed-page uploads.
+- [Post publication](../../client/src/feed/post_publish.c) sequences package and feed-page uploads.
 - [File-backed tests](../../client/tests/package_file.c) cover retrieval, metadata validation, reads, and cancellation.
 - [Codec tests](../../client/tests/package.c) cover length batches, malformed metadata, and output boundaries.
 
