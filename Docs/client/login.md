@@ -24,7 +24,7 @@ A failed send can call client_cancel_login().
 
 Pass replies to client_parse_response() with the supplied ContextID.
 login_handle_response() in account/login.c parses response metadata through parse_account_response_metadata().
-It delegates blob assembly to parse_blob() in codec/blob.c.
+It delegates blob assembly to parse_blob() in blob/blob_transfer.c.
 Incoming response memory is borrowed only during parsing.
 Retained metadata fields and chunks are copied into client-owned storage.
 Replies may arrive synchronously or asynchronously.

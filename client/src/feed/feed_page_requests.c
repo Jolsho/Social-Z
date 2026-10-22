@@ -5,10 +5,10 @@
 
 #include "client.h"
 #include "feed/feed_page_requests.h"
-#include "operations/blob.h"
-#include "operations/blob_put.h"
+#include "blob/blob_get.h"
+#include "blob/blob_put.h"
 #include "codec/encrypted_blob.h"
-#include "operations/encrypted_blob.h"
+#include "blob/encrypted_blob_load.h"
 #include "feed/feed_page_codec.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"

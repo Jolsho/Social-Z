@@ -44,10 +44,11 @@ FeedPage owns packed post storage, its size and capacity, and a page_number.
 Feed owns a vector of loaded pages and tracks the current page number.
 Its navigation functions are declared but not implemented yet.
 account/ holds the account format, encryption, login, and header updates.
-codec/ retains encrypted-blob framing and memory-backed transfer assembly.
+blob/ holds GET/PUT operations, memory-backed transfer assembly, and encrypted loading.
+codec/ retains encrypted-blob framing and authenticated chunk reading.
 Feed and package encoding live beside their feature code in feed/ and package/.
 account/login.c owns login requests and response handling.
-networking/ owns transfer assembly, context buffers, and dispatch.
+networking/ owns request contexts, networking buffers, and dispatch.
 
 ## User data
 
@@ -83,7 +84,7 @@ Callers need to account for that when returning network buffers to the pool.
 - [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) appends entries and owns their storage.
 - [client/src/feed/post_publish.c](../../client/src/feed/post_publish.c) uploads a package and its changed feed page.
 - [client/src/package/package_load.c](../../client/src/package/package_load.c) retrieves package metadata and reads payload slices.
-- [client/src/codec/blob.c:11](../../client/src/codec/blob.c#L11) parses a blob into the local store.
+- [client/src/blob/blob_transfer.c:11](../../client/src/blob/blob_transfer.c#L11) parses a blob into the local store.
 - [client/src/utils/store.h:23](../../client/src/utils/store.h#L23) defines the store's memory and priority state.
 - [client/src/utils/store.h:40](../../client/src/utils/store.h#L40) documents ownership when assigning an item.
 - [client/src/account/login.c](../../client/src/account/login.c) marshals the username request for encrypted account-header retrieval.

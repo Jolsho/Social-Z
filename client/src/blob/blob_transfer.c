@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 #include "client.h"
-#include "codec/blob.h"
+#include "blob/blob_transfer.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
 #include <stdlib.h>

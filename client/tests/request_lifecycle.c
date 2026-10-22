@@ -5,7 +5,7 @@
 
 #include "response_test.h"
 #include "client.h"
-#include "operations/blob.h"
+#include "blob/blob_get.h"
 #include "networking/context.h"
 #include <assert.h>
 

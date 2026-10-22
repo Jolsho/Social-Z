@@ -5,7 +5,7 @@
 
 #include "client.h"
 #include "feed/post_publish.h"
-#include "operations/blob_put.h"
+#include "blob/blob_put.h"
 #include "feed/feed_page_requests.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"

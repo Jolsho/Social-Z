@@ -5,7 +5,7 @@
 
 #include "response_test.h"
 #include "client.h"
-#include "operations/blob_put.h"
+#include "blob/blob_put.h"
 #include "networking/context.h"
 #include "sz_client/limits.h"
 #include "sz_common/hash.h"

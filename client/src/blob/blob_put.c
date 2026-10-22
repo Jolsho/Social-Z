@@ -4,7 +4,7 @@
  */
 
 #include "client.h"
-#include "operations/blob_put.h"
+#include "blob/blob_put.h"
 #include "codec/encrypted_blob.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"

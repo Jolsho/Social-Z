@@ -7,7 +7,7 @@
 #include "response_test.h"
 #include "client.h"
 #include "networker_setup.h"
-#include "codec/blob.h"
+#include "blob/blob_transfer.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <stdlib.h>

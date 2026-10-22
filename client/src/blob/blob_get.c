@@ -4,8 +4,8 @@
  */
 
 #include "client.h"
-#include "operations/blob.h"
-#include "codec/blob.h"
+#include "blob/blob_get.h"
+#include "blob/blob_transfer.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
 #include <stdlib.h>

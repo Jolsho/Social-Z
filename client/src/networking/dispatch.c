@@ -4,9 +4,9 @@
  */
 
 #include "networking/dispatch.h"
-#include "operations/blob.h"
+#include "blob/blob_get.h"
 #include "package/package_load.h"
-#include "operations/blob_put.h"
+#include "blob/blob_put.h"
 #include "account/login.h"
 #include "feed/feed_page_requests.h"
 #include "feed/post_publish.h"

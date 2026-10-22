@@ -4,7 +4,7 @@
  */
 
 #include "client.h"
-#include "operations/encrypted_blob.h"
+#include "blob/encrypted_blob_load.h"
 #include "networking/context.h"
 #include <sodium.h>
 

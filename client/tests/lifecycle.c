@@ -10,8 +10,8 @@
 #include "client.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
-#include "codec/blob.h"
-#include "operations/blob.h"
+#include "blob/blob_transfer.h"
+#include "blob/blob_get.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <stdlib.h>

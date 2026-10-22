@@ -7,7 +7,7 @@
 #include "networking/context.h"
 #include "account/login.h"
 #include "networking/dispatch.h"
-#include "codec/blob.h"
+#include "blob/blob_transfer.h"
 #include <sodium.h>
 #include <stdlib.h>
 

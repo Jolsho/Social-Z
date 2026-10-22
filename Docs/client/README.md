@@ -40,9 +40,15 @@ Construction, encoding, file-backed loading, and preparation for upload live tog
 package_file.h describes the completed file and blob descriptors.
 package_load.* retrieves, validates, and exposes file contents.
 
+### blob
+
+blob_get.* submits GET requests; blob_put.* handles uploads and shared sending mechanics.
+blob_transfer.* assembles and hash-checks incoming ciphertext in the memory cache.
+encrypted_blob_load.* connects transfer processing to decryption and plaintext staging.
+
 ### codec
 
-Encrypted-blob framing, chunk reading, and memory-backed transfer assembly.
+Encrypted-blob framing and incremental authenticated chunk reading.
 Account encoding lives with login and updates in account/account.*.
 Package encoding lives in package/package_codec.* beside package construction and loading.
 Feed-page encoding lives beside its storage and request code in feed/feed_page_codec.*.
