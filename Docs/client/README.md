@@ -46,9 +46,10 @@ blob_get.* submits GET requests; blob_put.* handles uploads and shared sending m
 blob_transfer.* assembles and hash-checks incoming ciphertext in the memory cache.
 encrypted_blob_load.* connects transfer processing to decryption and plaintext staging.
 
-### codec
+### [crypto](crypto.md)
 
-Encrypted-blob framing and incremental authenticated chunk reading.
+crypto.* handles symmetric stream encryption.
+encrypted_blob.* defines stored-blob framing; encrypted_blob_reader.* reads authenticated chunks.
 Account encoding lives with login and updates in account/account.*.
 Package encoding lives in package/package_codec.* beside package construction and loading.
 Feed-page encoding lives beside its storage and request code in feed/feed_page_codec.*.
@@ -71,7 +72,7 @@ Rendering commands and an interface for graphics backends.
 
 ### math / utils
 
-Geometry helpers, buffer pools, [buffer encryption](crypto.md), and cached storage.
+Geometry helpers, buffer pools, and cached storage.
 
 The intended frame loop updates the world and then renders it.
 A host application supplies input and the platform integration.

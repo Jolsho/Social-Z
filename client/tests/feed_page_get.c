@@ -7,7 +7,7 @@
 #include "client.h"
 #include "feed/feed_page_requests.h"
 #include "feed/feed_page_codec.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
 #include <assert.h>

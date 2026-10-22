@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "utils/crypto.h"
+#include "crypto/crypto.h"
 
 #define ENCRYPTED_BLOB_HEADER_SIZE (4 + CRYPT_HEADER_SIZE)
 #define ENCRYPTED_CHUNK_PREFIX_SIZE 4

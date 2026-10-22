@@ -11,7 +11,7 @@
 #include "networking/dispatch.h"
 #include "account/account.h"
 #include "feed/feed_page_codec.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "sz_common/hash.h"
 #include "sz_client/limits.h"
 #include <assert.h>

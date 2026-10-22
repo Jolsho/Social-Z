@@ -8,7 +8,7 @@
 #include "feed/feed_page_requests.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "feed/feed_page_codec.h"
 #include "sz_common/hash.h"
 #include <assert.h>

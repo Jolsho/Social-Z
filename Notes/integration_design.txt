@@ -284,4 +284,4 @@ VALIDATION AND REFERENCES
     Account format: client/src/account/account.h and Docs/client/login.md.
     Feed storage and format: client/src/feed/feed_page.h and client/src/feed/feed_page_codec.h.
     Package storage and format: client/src/package/package.h and client/src/package/package_codec.h.
-    Crypto and networking ownership: client/src/utils/crypto.h and client/include/sz_client/client.h.
+    Crypto and networking ownership: client/src/crypto/crypto.h and client/include/sz_client/client.h.

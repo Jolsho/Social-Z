@@ -5,7 +5,7 @@
 
 #include "client.h"
 #include "blob/blob_put.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "networking/context.h"
 #include "networking/dispatch.h"
 #include "sz_client/limits.h"

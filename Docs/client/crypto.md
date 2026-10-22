@@ -4,6 +4,10 @@ The crypto helper encrypts bytes without interpreting their contents.
 An account header, feed page, or delivery package can use the same operations.
 The caller chooses the key and marshals the plaintext first.
 Password derivation remains in the account codec.
+Client encryption code lives together in client/src/crypto/.
+crypto.* handles stream primitives; encrypted_blob.* adds the stored-blob envelope and chunk framing.
+encrypted_blob_reader.* reconstructs and decrypts chunks from incoming slices.
+Identity and signature helpers remain in common/src/crypto/.
 
 ## In-place records
 
@@ -18,7 +22,7 @@ Encryption requires 17 additional bytes in the buffer.
 Callers reserve that space before calling the helper.
 Callers also store the stream header, frame record lengths, and provide authenticated additional data.
 The account header retains its existing password envelope and username binding.
-The planned stored-blob envelope remains separate framing work.
+encrypted_blob.* supplies the stored-blob envelope and chunk framing.
 
 One context can process many records for a large blob.
 Use final=false for intermediate records and final=true for the last one.
@@ -38,8 +42,10 @@ The caller must not install a page until decryption and plaintext parsing both s
 
 ## References
 
-- [client/src/utils/crypto.h](../../client/src/utils/crypto.h) defines the private context and buffer contract.
-- [client/src/utils/crypto.c](../../client/src/utils/crypto.c) handles in-place records and state cleanup.
+- [client/src/crypto/crypto.h](../../client/src/crypto/crypto.h) defines the private context and buffer contract.
+- [client/src/crypto/crypto.c](../../client/src/crypto/crypto.c) handles in-place records and state cleanup.
+- [client/src/crypto/encrypted_blob.c](../../client/src/crypto/encrypted_blob.c) frames encrypted blobs and chunks.
+- [client/src/crypto/encrypted_blob_reader.c](../../client/src/crypto/encrypted_blob_reader.c) reads fragmented encrypted chunks.
 - [client/src/account/account.c](../../client/src/account/account.c) uses the helper after local password derivation.
 - [client/tests/crypto.c](../../client/tests/crypto.c) checks capacities, exact overlap, tampering, record order, and feed codec reuse.
 - [libsodium secretstream](https://doc.libsodium.org/secret-key_cryptography/secretstream) describes the underlying stream primitive.

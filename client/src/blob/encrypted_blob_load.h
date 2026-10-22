@@ -6,7 +6,7 @@
 #pragma once
 
 #include "blob/blob_transfer.h"
-#include "codec/encrypted_blob_reader.h"
+#include "crypto/encrypted_blob_reader.h"
 
 typedef struct EncryptedBlobLoad {
     BlobTransfer transfer;

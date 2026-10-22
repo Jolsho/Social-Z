@@ -7,7 +7,7 @@
 #include "feed/feed_page_requests.h"
 #include "blob/blob_get.h"
 #include "blob/blob_put.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "blob/encrypted_blob_load.h"
 #include "feed/feed_page_codec.h"
 #include "networking/context.h"

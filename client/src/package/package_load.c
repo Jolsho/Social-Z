@@ -6,7 +6,7 @@
 #include "client.h"
 #include "package/package_load.h"
 #include "blob/blob_get.h"
-#include "codec/encrypted_blob_reader.h"
+#include "crypto/encrypted_blob_reader.h"
 #include "package/package_codec.h"
 #include "networking/dispatch.h"
 #include "networking/context.h"

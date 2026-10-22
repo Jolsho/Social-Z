@@ -21,7 +21,7 @@ common/src/requests/requests.c holds the username request and response metadata 
 blob/blob_transfer.* currently assembles encrypted transfer chunks in client-owned storage.
 blob/blob_get.* submits GET requests; blob/blob_put.* handles uploads and shared byte sending.
 blob/encrypted_blob_load.* connects memory-backed transfers to decryption and plaintext consumers.
-codec/ retains encrypted-blob framing and chunk reading.
+crypto/ holds symmetric encryption, encrypted-blob framing, and chunk reading.
 Account, feed-page, and package plaintext formats live beside their feature code.
 networking/dispatch.c contains the response handler table; dispatch.h declares it.
 networking/networker.c handles returned send buffers without triggering login requests.

@@ -45,7 +45,7 @@ Feed owns a vector of loaded pages and tracks the current page number.
 Its navigation functions are declared but not implemented yet.
 account/ holds the account format, encryption, login, and header updates.
 blob/ holds GET/PUT operations, memory-backed transfer assembly, and encrypted loading.
-codec/ retains encrypted-blob framing and authenticated chunk reading.
+crypto/ holds symmetric encryption, encrypted-blob framing, and authenticated chunk reading.
 Feed and package encoding live beside their feature code in feed/ and package/.
 account/login.c owns login requests and response handling.
 networking/ owns request contexts, networking buffers, and dispatch.

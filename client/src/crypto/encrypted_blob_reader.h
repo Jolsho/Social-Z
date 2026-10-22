@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 
 #define ENCRYPTED_BLOB_ERR -1
 #define ENCRYPTED_BLOB_MORE 0

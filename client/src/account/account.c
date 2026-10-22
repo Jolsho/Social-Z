@@ -4,7 +4,7 @@
  */
 
 #include "account/account.h"
-#include "utils/crypto.h"
+#include "crypto/crypto.h"
 #include <stdbool.h>
 #include <sodium.h>
 

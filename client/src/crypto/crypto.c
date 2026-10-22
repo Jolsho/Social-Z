@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "utils/crypto.h"
+#include "crypto/crypto.h"
 #include <sodium.h>
 
 _Static_assert(CRYPT_HEADER_SIZE == crypto_secretstream_xchacha20poly1305_HEADERBYTES, "Stream header size");

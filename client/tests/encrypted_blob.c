@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "package/package_codec.h"
 #include <sodium.h>
 #include <assert.h>

@@ -9,7 +9,7 @@
 #include "package/package_load.h"
 #include "networking/dispatch.h"
 #include "package/package_codec.h"
-#include "codec/encrypted_blob.h"
+#include "crypto/encrypted_blob.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <stdlib.h>

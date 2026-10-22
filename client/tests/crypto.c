@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "utils/crypto.h"
+#include "crypto/crypto.h"
 #include "feed/feed_page_codec.h"
 #include <sodium.h>
 #include <assert.h>

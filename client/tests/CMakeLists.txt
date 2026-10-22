@@ -16,7 +16,7 @@ target_link_libraries(sz_feed_page_storage_test PRIVATE sodium)
 sz_add_test(client feed_storage feed_storage.c ../src/feed/feed.c ../src/feed/feed_page.c)
 target_link_libraries(sz_feed_storage_test PRIVATE sodium)
 target_compile_definitions(sz_feed_storage_test PRIVATE realloc=feed_test_realloc)
-sz_add_test(client account account.c ../src/account/account.c ../../common/src/requests/requests.c ../src/utils/crypto.c)
+sz_add_test(client account account.c ../src/account/account.c ../../common/src/requests/requests.c ../src/crypto/crypto.c)
 target_link_libraries(sz_account_test PRIVATE sodium)
 sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../src/networking/networker.c
     ../src/networking/poll.c
@@ -27,14 +27,14 @@ set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../s
     ../src/account/account_put.c ../src/account/login.c
     ../src/blob/blob_get.c ../src/blob/blob_put.c ../src/feed/post_publish.c
     ../src/networking/dispatch.c
-    ../src/package/package_load.c ../src/codec/encrypted_blob_reader.c
+    ../src/package/package_load.c ../src/crypto/encrypted_blob_reader.c
     ../src/blob/encrypted_blob_load.c ../src/feed/feed_page_requests.c ../src/feed/feed_page_codec.c
-    ../src/codec/encrypted_blob.c ../src/package/package_codec.c ../src/package/package.c
+    ../src/crypto/encrypted_blob.c ../src/package/package_codec.c ../src/package/package.c
     ../src/blob/blob_transfer.c ../src/networking/networker.c ../src/networking/context.c
     ../src/networking/poll.c
     ../../common/src/hash/hash.c ../../common/src/requests/requests.c
     ../../common/src/requests/blob.c ../../common/src/crypto/crypto.c
-    ../src/account/account.c ../src/utils/crypto.c ${store_sources})
+    ../src/account/account.c ../src/crypto/crypto.c ${store_sources})
 set(whole_slice_sources ${client_sources} response_host.c)
 sz_add_test(client package_file package_file.c ${client_sources})
 target_link_libraries(sz_package_file_test PRIVATE blake3 sodium)
@@ -85,16 +85,16 @@ target_link_libraries(sz_feed_page_test PRIVATE sodium)
 target_compile_definitions(sz_feed_page_test PRIVATE
     malloc=feed_page_test_malloc calloc=feed_page_test_calloc free=feed_page_test_free)
 
-sz_add_test(client blob_crypto crypto.c ../src/utils/crypto.c ../src/feed/feed_page_codec.c ../src/feed/feed_page.c)
+sz_add_test(client blob_crypto crypto.c ../src/crypto/crypto.c ../src/feed/feed_page_codec.c ../src/feed/feed_page.c)
 target_link_libraries(sz_blob_crypto_test PRIVATE sodium)
 
 sz_add_test(client encrypted_blob encrypted_blob.c
-    ../src/codec/encrypted_blob.c ../src/utils/crypto.c
+    ../src/crypto/encrypted_blob.c ../src/crypto/crypto.c
     ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_encrypted_blob_test PRIVATE sodium)
 
 sz_add_test(client encrypted_blob_reader encrypted_blob_reader.c
-    ../src/codec/encrypted_blob_reader.c ../src/codec/encrypted_blob.c ../src/utils/crypto.c)
+    ../src/crypto/encrypted_blob_reader.c ../src/crypto/encrypted_blob.c ../src/crypto/crypto.c)
 target_link_libraries(sz_encrypted_blob_reader_test PRIVATE sodium)
 
 sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)
