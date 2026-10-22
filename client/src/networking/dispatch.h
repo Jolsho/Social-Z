@@ -13,6 +13,7 @@
 #define HANDLER_ID_BLOB_PUT 3
 #define HANDLER_ID_PACKAGE_FILE 4
 #define HANDLER_ID_POST_PUBLISH 5
-#define HANDLER_ID_CAP 6
+#define HANDLER_ID_FEED_DIRECTORY 6
+#define HANDLER_ID_CAP 7
 
 extern const HandlerEntry handlers[HANDLER_ID_CAP];

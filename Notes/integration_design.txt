@@ -120,7 +120,9 @@ AGREED: FEEDS AND PACKAGES
     Store private recipient indexes and pages as encrypted blobs.
     Derive their labels and feed-page labels from feed identity and page index where applicable.
     FeedDirectory's codec stores sorted feed IDs, first/current page numbers, and audience mode.
-    Its storage/loading integration and recipient-page partitioning remain open.
+    Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
+    These small snapshots are limited to 64 KiB plaintext; login/collection integration remains unfinished.
+    Recipient-page partitioning remains open.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
     Append while the page has room; on fullness, increment the page number and start a new page.

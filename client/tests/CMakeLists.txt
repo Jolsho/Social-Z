@@ -27,6 +27,7 @@ sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/feed/feed.c ../src/feed/feed_page.c
+    ../src/feed/feed_directory.c ../src/feed/feed_directory_requests.c
     ../src/account/account_put.c ../src/account/login.c
     ../src/blob/blob_get.c ../src/blob/blob_put.c ../src/feed/post_publish.c
     ../src/networking/dispatch.c
@@ -48,6 +49,9 @@ sz_add_test(client package_prepare package_prepare.c ${whole_slice_sources}
     ../src/package/package_prepare.c)
 target_link_libraries(sz_package_prepare_test PRIVATE blake3 sodium)
 list(APPEND client_sources response_host.c storage_host.c)
+
+sz_add_test(client feed_directory_requests feed_directory_requests.c ${client_sources})
+target_link_libraries(sz_feed_directory_requests_test PRIVATE blake3 sodium)
 
 sz_add_test(client network_poll network_poll.c ${client_sources})
 target_link_libraries(sz_network_poll_test PRIVATE blake3 sodium)

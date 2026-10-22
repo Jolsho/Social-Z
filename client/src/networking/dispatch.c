@@ -9,9 +9,14 @@
 #include "blob/blob_put.h"
 #include "account/login.h"
 #include "feed/feed_page_requests.h"
+#include "feed/feed_directory_requests.h"
 #include "feed/post_publish.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_FEED_DIRECTORY] = {
+        .parse_response = feed_directory_handle_response,
+        .cleanup = feed_directory_cleanup,
+    },
     [HANDLER_ID_POST_PUBLISH] = {
         .parse_response = post_publish_handle_response,
         .cleanup = post_publish_cleanup,

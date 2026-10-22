@@ -22,7 +22,12 @@ First page cannot exceed current page.
 marshal_feed_directory() borrows the input entries.
 parse_feed_directory() copies input into owned storage and replaces its destination only on success.
 feed_directory_destroy() releases parsed entries.
-Encryption with data_key, deterministic storage, and login loading remain to be connected.
+feed_directory_put() snapshots and encrypts the directory with data_key, then queues a signed blob PUT.
+feed_directory_get() retrieves and validates the encrypted directory before replacing its destination.
+Both use BLAKE3("sz/feed-directory") within the logged-in owner's namespace.
+Transfers are limited to a 64 KiB plaintext directory, matching the small-blob encryption path.
+GET/PUT completion follows the existing client response API; failures leave the caller's directory unchanged.
+Login loading and the client collection of feeds remain to be connected.
 
 ## Layout
 
@@ -143,6 +148,7 @@ Page views will be borrowed and may move when the vector grows.
 ## References
 
 - [client/src/feed/feed_directory.h](../../client/src/feed/feed_directory.h) defines directory metadata and its codec contract.
+- [client/src/feed/feed_directory_requests.c](../../client/src/feed/feed_directory_requests.c) loads and saves its encrypted blob.
 - [client/src/feed/feed.h](../../client/src/feed/feed.h) outlines feed ownership and future navigation.
 - [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and ownership contract.
 - [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) enforces page limits and owns page lifecycle.
