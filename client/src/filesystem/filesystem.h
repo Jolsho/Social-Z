@@ -6,7 +6,7 @@
 #pragma once
 
 #include "sz_client/storage.h"
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 #include "filesystem/cache.h"
 
 #define FS_SESSION_CAP 128

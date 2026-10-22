@@ -6,7 +6,7 @@
 #pragma once
 
 #include "sz_common/codec.h"
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 #include <stdbool.h>
 #include <sodium/crypto_secretstream_xchacha20poly1305.h>
 

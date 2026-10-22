@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "utils/store_internal.h"
+#include "memory/store_internal.h"
 #include "sz_common/pqueue.h"
 #include <assert.h>
 #include <stdio.h>

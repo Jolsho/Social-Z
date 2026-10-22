@@ -6,7 +6,7 @@
 
 #pragma once
 #include "sz_client/client.h"
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 #include "networking/networker.h"
 
 #define ID_CAP MAX_CONNS

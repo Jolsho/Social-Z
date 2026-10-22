@@ -70,9 +70,15 @@ Input, camera state, entities, and spatial queries.
 
 Rendering commands and an interface for graphics backends.
 
-### math / utils
+### memory
 
-Geometry helpers, buffer pools, and cached storage.
+buffers.* implements the reusable client buffer pool.
+store.* manages the in-memory ciphertext cache; store_internal.h holds its private priority-queue details.
+The plaintext file cache and asynchronous file sessions remain in filesystem/.
+
+### math
+
+Vectors, rays, bounding boxes, and other geometry helpers.
 
 The intended frame loop updates the world and then renders it.
 A host application supplies input and the platform integration.

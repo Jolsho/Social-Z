@@ -8,7 +8,7 @@
 #include "networking/networker.h"
 #include "sz_client/client.h"
 #include "sz_common/requests/requests.h"
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 #include "blob/blob_transfer.h"
 
 typedef struct LoginOperation {

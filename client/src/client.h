@@ -7,7 +7,7 @@
 #pragma  once
 #include "wrld/wrld.h"
 #include "networking/networker.h"
-#include "utils/store.h"
+#include "memory/store.h"
 #include "feed/feed.h"
 #include "filesystem/filesystem.h"
 #include "account/account.h"

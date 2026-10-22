@@ -1,5 +1,5 @@
 set(store_sources
-    ../src/utils/store.c ../src/utils/buffers.c
+    ../src/memory/store.c ../src/memory/buffers.c
     ../../common/src/structs/hashtable.c ../../common/src/structs/pqueue.c)
 
 sz_add_test(client store_priority store_priority.c ${store_sources})

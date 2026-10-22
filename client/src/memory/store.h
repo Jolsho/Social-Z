@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 #include "sz_common/codec.h"
 #include "sz_common/hashtable.h"
 #include "sz_common/pqueue.h"

@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 
 
 typedef struct BufferNode {

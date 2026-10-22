@@ -6,6 +6,8 @@ Session tracking, completion polling, the cache index, and single-file LRU evict
 Package preparation, upload, and encrypted blob retrieval use temporary storage.
 File-backed package access keeps only blob sizes and offsets in memory.
 Native/browser host adapters remain unfinished.
+memory/ holds the separate buffer pool and RAM ciphertext cache.
+File-cache membership, pins, and storage-budget accounting remain in filesystem/.
 
 ## Startup and ownership
 

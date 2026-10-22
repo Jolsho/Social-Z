@@ -5,7 +5,7 @@
  */
 
 #undef realloc
-#include "utils/store.h"
+#include "memory/store.h"
 #include <assert.h>
 #include <stdlib.h>
 

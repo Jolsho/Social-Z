@@ -7,8 +7,8 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
-#include "utils/store.h"
-#include "utils/store_internal.h"
+#include "memory/store.h"
+#include "memory/store_internal.h"
 
 void _destroy_store_item_callback(void* ctx, void* itemp);
 

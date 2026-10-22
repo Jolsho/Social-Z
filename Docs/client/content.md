@@ -46,6 +46,8 @@ Its navigation functions are declared but not implemented yet.
 account/ holds the account format, encryption, login, and header updates.
 blob/ holds GET/PUT operations, memory-backed transfer assembly, and encrypted loading.
 crypto/ holds symmetric encryption, encrypted-blob framing, and authenticated chunk reading.
+memory/ holds the buffer pool and in-memory ciphertext store.
+filesystem/ manages local file sessions and the plaintext file-cache index.
 Feed and package encoding live beside their feature code in feed/ and package/.
 account/login.c owns login requests and response handling.
 networking/ owns request contexts, networking buffers, and dispatch.
@@ -85,8 +87,8 @@ Callers need to account for that when returning network buffers to the pool.
 - [client/src/feed/post_publish.c](../../client/src/feed/post_publish.c) uploads a package and its changed feed page.
 - [client/src/package/package_load.c](../../client/src/package/package_load.c) retrieves package metadata and reads payload slices.
 - [client/src/blob/blob_transfer.c:11](../../client/src/blob/blob_transfer.c#L11) parses a blob into the local store.
-- [client/src/utils/store.h:23](../../client/src/utils/store.h#L23) defines the store's memory and priority state.
-- [client/src/utils/store.h:40](../../client/src/utils/store.h#L40) documents ownership when assigning an item.
+- [client/src/memory/store.h:23](../../client/src/memory/store.h#L23) defines the store's memory and priority state.
+- [client/src/memory/store.h:40](../../client/src/memory/store.h#L40) documents ownership when assigning an item.
 - [client/src/account/login.c](../../client/src/account/login.c) marshals the username request for encrypted account-header retrieval.
 - [client/src/account/login.c](../../client/src/account/login.c) parses lookup replies and unlocks verified user data.
 

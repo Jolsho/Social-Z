@@ -6,7 +6,7 @@
 
 #pragma once
 #include "sz_client/client.h"
-#include "utils/buffers.h"
+#include "memory/buffers.h"
 
 // Report accepted bytes through consumed (0..size). Partial progress must pause delivery.
 // Completion/error ends delivery; the host ignores any unconsumed remainder then.

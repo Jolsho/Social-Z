@@ -7,8 +7,8 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
-#include "utils/store.h"
-#include "utils/store_internal.h"
+#include "memory/store.h"
+#include "memory/store_internal.h"
 #include "sz_common/hashtable.h"
 #include "sz_common/pqueue.h"
 
