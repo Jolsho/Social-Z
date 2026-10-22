@@ -16,23 +16,31 @@ FeedPage* feed_find_page(Feed* feed, uint64_t page_number) {
     return NULL;
 }
 
+int feed_reserve_page(Feed* feed) {
+    if (feed->size < feed->cap) {
+        return FEED_PAGE_OK;
+    }
+    if (feed->cap > SIZE_MAX / sizeof(FeedPage) / 2) {
+        return FEED_PAGE_ERR;
+    }
+    size_t capacity = feed->cap ? feed->cap * 2 : 4;
+    FeedPage* pages = realloc(feed->pages, capacity * sizeof(*pages));
+    if (!pages) {
+        return FEED_PAGE_ERR;
+    }
+    feed->pages = pages;
+    feed->cap = capacity;
+    return FEED_PAGE_OK;
+}
+
 int feed_store_page(Feed* feed, FeedPage* page) {
     FeedPage* loaded = feed_find_page(feed, page->page_number);
     if (loaded) {
         // A refreshed page replaces the previous owned posts, including their package keys.
         feed_page_destroy(loaded);
     } else {
-        if (feed->size == feed->cap) {
-            if (feed->cap > SIZE_MAX / sizeof(FeedPage) / 2) {
-                return FEED_PAGE_ERR;
-            }
-            size_t capacity = feed->cap ? feed->cap * 2 : 4;
-            FeedPage* pages = realloc(feed->pages, capacity * sizeof(*pages));
-            if (!pages) {
-                return FEED_PAGE_ERR;
-            }
-            feed->pages = pages;
-            feed->cap = capacity;
+        if (feed_reserve_page(feed) != FEED_PAGE_OK) {
+            return FEED_PAGE_ERR;
         }
         loaded = &feed->pages[feed->size++];
     }

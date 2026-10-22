@@ -30,7 +30,12 @@ int main(void) {
     assert(!feed.pages && !feed.size && !feed.cap);
     assert(memcmp(&staging, &original, sizeof(staging)) == 0);
     fail_resize = false;
+    assert(feed_reserve_page(&feed) == FEED_PAGE_OK);
+    assert(!feed.size && feed.cap && !feed_find_page(&feed, 7));
+    // Reserved capacity makes installation independent of a later allocation failure.
+    fail_resize = true;
     assert(feed_store_page(&feed, &staging) == FEED_PAGE_OK);
+    fail_resize = false;
     assert(!staging.posts && !staging.size && !staging.cap);
     assert(feed_find_page(&feed, 7)->posts == original.posts);
 

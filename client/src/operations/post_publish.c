@@ -7,8 +7,10 @@
 #include "operations/post_publish.h"
 #include "operations/blob_put.h"
 #include "operations/feed_page.h"
+#include "codec/account.h"
 #include "codec/feed_page.h"
 #include "codec/encrypted_blob.h"
+#include "sz_common/hash.h"
 #include <assert.h>
 #include <sodium.h>
 
@@ -19,22 +21,34 @@ static void post_upload_complete_callback(
     assert(publication->request == id);
     publication->request = 0; // Borrowed file and upload state have been released.
 
-    if (result == CLIENT_PARSE_DONE && publication->phase == POST_PUBLISH_PACKAGE) {
-        publication->phase = POST_PUBLISH_FEED;
+    if (result == CLIENT_PARSE_DONE &&
+        (publication->phase == POST_PUBLISH_PACKAGE ||
+         (publication->phase == POST_PUBLISH_FEED && publication->account_ciphertext.b))) {
+        publication->phase = publication->phase == POST_PUBLISH_PACKAGE
+            ? POST_PUBLISH_FEED : POST_PUBLISH_ACCOUNT;
         if (post_publish_retry(cli, publication) == CLIENT_OK) {
-            return; // Wait for the page's acknowledgement before notifying the caller.
+            return; // Each acknowledgement queues the next required write.
         }
         result = CLIENT_ERR;
     } else if (result == CLIENT_PARSE_DONE) {
-        // The caller keeps this page loaded and serializes its edits until completion.
-        assert(feed_find_page(&cli->feed, publication->page.page_number));
+        // Capacity was reserved before upload; the caller serializes feed/account changes.
+        uint64_t page_number = publication->page.page_number;
         if (feed_store_page(&cli->feed, &publication->page) != FEED_PAGE_OK) {
             result = CLIENT_ERR;
         } else {
+            if (publication->phase == POST_PUBLISH_ACCOUNT) {
+                cli->account.current_feed_page = page_number;
+                cli->feed.current_page_number = page_number;
+            }
             publication->phase = POST_PUBLISH_DONE;
-            sodium_memzero(publication->ciphertext.b, publication->ciphertext.cap);
-            buffer_pool_push(&cli->pool, publication->ciphertext.b, publication->ciphertext.cap);
-            publication->ciphertext = (Buffer){0};
+            Buffer* buffers[] = {&publication->ciphertext, &publication->account_ciphertext};
+            for (size_t i = 0; i < 2; i++) {
+                if (buffers[i]->b) {
+                    sodium_memzero(buffers[i]->b, buffers[i]->cap);
+                    buffer_pool_push(&cli->pool, buffers[i]->b, buffers[i]->cap);
+                    *buffers[i] = (Buffer){0};
+                }
+            }
         }
     }
 
@@ -44,7 +58,8 @@ static void post_upload_complete_callback(
 
 int post_publish_retry(struct Client* cli, PostPublication* publication) {
     if (publication->request ||
-        (publication->phase != POST_PUBLISH_PACKAGE && publication->phase != POST_PUBLISH_FEED)) {
+        (publication->phase != POST_PUBLISH_PACKAGE &&
+         publication->phase != POST_PUBLISH_FEED && publication->phase != POST_PUBLISH_ACCOUNT)) {
         return CLIENT_ERR;
     }
 
@@ -54,12 +69,20 @@ int post_publish_retry(struct Client* cli, PostPublication* publication) {
             cli, &publication->package_hash, publication->file,
             &publication->package_hash, &publication->request
         );
-    } else {
+    } else if (publication->phase == POST_PUBLISH_FEED) {
         HashT label;
         feed_page_label(&label, publication->page.page_number);
         result = blob_put(
             cli, &label, publication->ciphertext.b,
             publication->ciphertext.size, &publication->feed_hash, &publication->request
+        );
+    } else {
+        HashT label;
+        account_header_label(&label);
+        result = blob_put(
+            cli, &label, publication->account_ciphertext.b,
+            publication->account_ciphertext.size, &publication->account_hash,
+            &publication->request
         );
     }
     if (result == CLIENT_OK) {
@@ -85,15 +108,19 @@ int post_publish(
         memcmp(post + POST_PACKAGE_HASH_OFFSET, file->name.b, HASH_SIZE) != 0) {
         return CLIENT_ERR;
     }
-    if (current->size == FEED_PAGE_MAX_POSTS) {
-        return POST_PUBLISH_FULL;
+    bool rollover = current->size == FEED_PAGE_MAX_POSTS;
+    if (rollover &&
+        (current->page_number == UINT64_MAX ||
+         feed_find_page(&cli->feed, current->page_number + 1))) {
+        return CLIENT_ERR;
     }
 
     // Build private staging first; failures before queuing leave the live feed untouched.
-    if (feed_page_init(&publication->page, current->page_number) != FEED_PAGE_OK ||
-        feed_page_append_posts(
+    uint64_t page_number = rollover ? current->page_number + 1 : current->page_number;
+    if (feed_page_init(&publication->page, page_number) != FEED_PAGE_OK ||
+        (!rollover && feed_page_append_posts(
             &publication->page, current->posts, current->size * POST_SIZE
-        ) != FEED_PAGE_OK ||
+        ) != FEED_PAGE_OK) ||
         feed_page_append_posts(&publication->page, post, POST_SIZE) != FEED_PAGE_OK) {
         post_publish_destroy(cli, publication);
         return CLIENT_ERR;
@@ -119,6 +146,33 @@ int post_publish(
         return CLIENT_ERR;
     }
 
+    if (rollover) {
+        Buffer* header = &publication->account_ciphertext;
+        capacity = ENCRYPTED_ACCOUNT_HEADER_SIZE;
+        header->b = buffer_pool_pop(&cli->pool, &capacity);
+        header->cap = (uint32_t)capacity;
+        if (!header->b) {
+            post_publish_destroy(cli, publication);
+            return CLIENT_ERR;
+        }
+
+        AccountHeader account = cli->account;
+        account.current_feed_page = publication->page.page_number;
+        int rewritten = rewrite_account_header(
+            header->b, cli->username, cli->account_key_envelope, &account
+        );
+        sodium_memzero(&account, sizeof(account));
+        if (rewritten != 0 || feed_reserve_page(&cli->feed) != FEED_PAGE_OK) {
+            post_publish_destroy(cli, publication);
+            return CLIENT_ERR;
+        }
+        // Preserve this ciphertext across retries, including a lost storage acknowledgement.
+        header->size = ENCRYPTED_ACCOUNT_HEADER_SIZE;
+        Hasher hasher = new_hasher();
+        hash_update(&hasher, header->b, header->size);
+        publication->account_hash = hash_finalize(&hasher);
+    }
+
     publication->phase = POST_PUBLISH_PACKAGE;
     publication->file = prepared;
     publication->package_hash = file->name;
@@ -139,9 +193,12 @@ int post_publish_cancel(struct Client* cli, PostPublication* publication) {
 void post_publish_destroy(struct Client* cli, PostPublication* publication) {
     assert(!publication->request);
     feed_page_destroy(&publication->page);
-    if (publication->ciphertext.b) {
-        sodium_memzero(publication->ciphertext.b, publication->ciphertext.cap);
-        buffer_pool_push(&cli->pool, publication->ciphertext.b, publication->ciphertext.cap);
+    Buffer* buffers[] = {&publication->ciphertext, &publication->account_ciphertext};
+    for (size_t i = 0; i < 2; i++) {
+        if (buffers[i]->b) {
+            sodium_memzero(buffers[i]->b, buffers[i]->cap);
+            buffer_pool_push(&cli->pool, buffers[i]->b, buffers[i]->cap);
+        }
     }
     sodium_memzero(publication, sizeof(*publication));
 }

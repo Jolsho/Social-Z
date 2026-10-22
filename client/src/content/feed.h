@@ -24,6 +24,9 @@ void feed_destroy(Feed* feed);
 // The returned view can move when another page grows the vector.
 FeedPage* feed_find_page(Feed* feed, uint64_t page_number);
 
+// Reserve room for one additional page without installing it or changing navigation.
+int feed_reserve_page(Feed* feed);
+
 // Move a parsed page into the feed, replacing the same page number if already loaded.
 // page must be owned staging storage outside this feed's vector.
 // Success empties staging; allocation failure leaves both staging and feed unchanged.

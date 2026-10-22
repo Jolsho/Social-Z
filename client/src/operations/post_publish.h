@@ -8,12 +8,11 @@
 #include "content/feed_page.h"
 #include "filesystem/filesystem.h"
 
-#define POST_PUBLISH_FULL -5 // Rollover needs an account-header update; not handled here.
-
 typedef enum PostPublishPhase {
     POST_PUBLISH_EMPTY,
     POST_PUBLISH_PACKAGE,
     POST_PUBLISH_FEED,
+    POST_PUBLISH_ACCOUNT,
     POST_PUBLISH_DONE,
 } PostPublishPhase;
 
@@ -29,6 +28,8 @@ typedef struct PostPublication {
     HashT package_hash, feed_hash;
     FeedPage page; // Provisional posts; moves into the live feed only after acknowledgement.
     Buffer ciphertext; // Encrypted page retained unchanged across failed attempts.
+    Buffer account_ciphertext; // Empty without rollover; exact header bytes retained for retry.
+    HashT account_hash;
     PostPublishCallback ready;
     void* context;
 } PostPublication;
@@ -36,10 +37,11 @@ typedef struct PostPublication {
 // Append one post to the logged-in user's currently loaded account feed page.
 // Start with a zeroed publication and keep its address stable until destroyed.
 // The prepared file's hash and account identity must match the post metadata.
-// Caller serializes edits/reloads of the target page through completion and retries.
+// Caller serializes feed changes and account updates through completion and retries.
+// A full page starts the next numbered page; UINT64_MAX cannot advance.
 // Do not close or modify the prepared file while this publication may still need it.
 // CLIENT_OK queues work; ready reports CLIENT_PARSE_DONE or CLIENT_ERR for that attempt.
-// An immediate error queues nothing and leaves publication empty; FULL requires rollover.
+// An immediate error queues nothing and leaves publication empty.
 int post_publish(
     struct Client* cli, PostPublication* publication, StorageID prepared,
     const uint8_t post[POST_SIZE],
@@ -52,5 +54,5 @@ int post_publish_retry(struct Client* cli, PostPublication* publication);
 int post_publish_cancel(struct Client* cli, PostPublication* publication);
 
 // Only after an attempt's callback (or immediate start failure); never during pending cleanup.
-// Wipes provisional posts and returns the page ciphertext buffer. Leaves the caller's file open.
+// Wipes staging and returns ciphertext buffers. Leaves the caller's file open.
 void post_publish_destroy(struct Client* cli, PostPublication* publication);

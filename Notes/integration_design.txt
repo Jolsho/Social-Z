@@ -212,8 +212,9 @@ PERMISSIONS AND VOUCHERS
 
 
 PROPOSED: PUBLICATION AND REDEMPTION
-    Client post_publish connects prepared-package upload to an existing feed-page update and local acknowledgement.
-    Failed attempts retain exact page ciphertext for retry; rollover and voucher publication remain unfinished.
+    Client post_publish uploads a prepared package, then its feed page, then the account header on rollover.
+    Local state advances only after all required acknowledgements; retries retain exact ciphertext.
+    Voucher publication remains unfinished.
     Build and encrypt the package before publishing its feed reference.
     Stage bounded uploads and verify exact hashes and lengths before making references visible.
     Commit the local feed update, issued vouchers, and pending notifications together.

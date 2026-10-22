@@ -81,18 +81,24 @@ Feed pages fit one encrypted chunk; large packages use file-backed preparation a
 post_publish() takes a prepared package file and one packed post entry.
 It stages an append to the account's currently loaded feed page without changing live posts.
 The package upload must be acknowledged before the staged page is uploaded.
-Only the page acknowledgement installs that staged page in the live feed.
-The caller serializes edits and reloads of that page while publication or retry is pending.
+For an existing page, its acknowledgement installs the staged page in the live feed.
+A full page starts the next numbered page with just the new post.
+After uploading that page, publication uploads the account header pointing to its number.
+Only the header acknowledgement installs the new page and advances the local account and feed.
+Local feed capacity is reserved before upload so final installation needs no allocation.
+The caller serializes feed changes and account updates while publication or retry is pending.
 The staged page number derives the same feed label across attempts.
 
 Failure retains the provisional page and its exact ciphertext for post_publish_retry().
 An acknowledged package is not uploaded again when only the page needs retrying.
+An acknowledged page is not uploaded again when only the account header needs retrying.
+The proposed header retains the password-wrapped key envelope and its exact encrypted bytes.
 Lost replies can follow successful remote writes, so retries preserve hashes, signatures, and bytes.
 Cancellation waits for any borrowed file read to return before the attempt's callback.
 No failure or cancellation deletes remote data.
 post_publish_destroy() wipes retained staging after an attempt ends.
 The prepared package file remains owned by the caller, who eventually closes it.
-Full pages return POST_PUBLISH_FULL; account-header updates and rollover remain separate work.
+A full page numbered UINT64_MAX cannot advance and returns CLIENT_ERR before queuing.
 
 ## Feed manager
 
@@ -117,5 +123,4 @@ Page views will be borrowed and may move when the vector grows.
 
 ## TODO
 
-- Add account-header updates on rollover.
 - Define feed navigation and user-facing loading behavior.
