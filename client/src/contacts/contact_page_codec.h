@@ -16,14 +16,17 @@
  * No name padding or encoded terminator; empty names are allowed.
  * Pages have variable byte lengths; the caller supplies the output capacity.
  * Marshal selects contacts by their in-memory page_number, regardless of array order.
+ * Optional replacement substitutes the same public key while encoding, without editing the list.
  * These private codecs handle plaintext only, without signature verification or networking.
  */
 // Encoded plaintext size for the selected page, or zero for invalid contacts/overflow.
-size_t contact_page_size(const ContactList* list, uint64_t page_number);
+size_t contact_page_size(
+    const ContactList* list, uint64_t page_number, const Contact* replacement
+);
 
 int marshal_contact_page(
     uint8_t* out, size_t capacity, size_t* size,
-    const ContactList* list, uint64_t page_number
+    const ContactList* list, uint64_t page_number, const Contact* replacement
 );
 
 /* Append one decoded page to a zero-initialized or already sorted list.

@@ -7,6 +7,7 @@
 
 #include "contacts/contacts.h"
 #include "networking/networker.h"
+#include "blob/blob_put.h"
 
 // Owner-scoped label: BLAKE3("sz/contact-page" || page_number:u64 big-endian).
 void contact_page_label(HashT* label, uint64_t page_number);
@@ -21,9 +22,22 @@ int contact_page_get(
 
 // Snapshot the selected page, encrypt with data_key, and queue a signed blob PUT.
 // Caller may change the list after return. Uses the existing blob PUT acknowledgement/parser.
+// Optional replacement substitutes one entry in the snapshot; NULL saves the page as it is.
 // The uploader owns the snapshot until completion or cancellation; live contacts are not modified.
 int contact_page_put(
-    struct Client* cli, uint64_t page_number, const ContactList* contacts, ContextID* id
+    struct Client* cli, uint64_t page_number, const ContactList* contacts,
+    const Contact* replacement, ContextID* id
+);
+
+// Save a separate draft of an existing contact; preserve its current page membership.
+// Draft edits must not modify name/hash storage borrowed from the live contact.
+// Copy the draft before returning and install it only after the node acknowledges its page PUT.
+// Failure/cancellation leaves the live contact unchanged. Immediate errors queue no callback.
+// The caller may release draft storage after return; ready may be NULL.
+// Serialize saves and other edits of the same page until ready; identity must remain unchanged.
+int contact_save(
+    struct Client* cli, const Contact* draft,
+    BlobPutCallback ready, void* context, ContextID* id
 );
 
 int contact_page_handle_response(

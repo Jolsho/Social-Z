@@ -33,6 +33,7 @@ The codec imposes no fixed 64 KiB page limit.
 
 marshal_contact_page() selects every contact belonging to the requested page, regardless of array position.
 The caller provides enough output capacity; insufficient capacity leaves the buffer unchanged.
+An optional replacement entry lets the serializer build a changed page without editing the source list.
 Page assignment, splitting, merging, and upload remain outside the codec.
 parse_contact_page() appends one page to the loaded list and sorts the combined contacts.
 It rejects malformed lengths, invalid UTF-8, duplicate keys, and received grants with the wrong giver, recipient, or kind.
@@ -72,6 +73,17 @@ The current blob uploader accepts at most 64 MiB of ciphertext, including contac
 Completion uses the existing blob PUT response handler and optional blob_put_on_complete() callback.
 Success reports CLIENT_PARSE_DONE after STORED; failure/cancellation releases the snapshot and reports CLIENT_ERR.
 The caller retains its contact list for retry; retrying makes a fresh encrypted snapshot.
+
+contact_save() persists a separate draft of an existing contact and installs it only after STORED.
+The public key selects the live contact; its existing page number is retained.
+Edit draft strings and hash arrays independently of the live contact's owned storage.
+Saving copies the draft before returning, so the caller may release its draft buffers immediately.
+Page encoding substitutes that copy while serializing, without changing the live list.
+Success replaces the live entry before invoking the supplied completion callback.
+Rejection or cancellation discards the copy and leaves the live contact unchanged.
+Immediate errors queue no callback; later completion uses the callback supplied to contact_save().
+Serialize saves and other edits to the same page until completion; concurrent replacement ordering is not implemented.
+This updates existing contacts only; adding contacts and registering or revoking grants remain separate work.
 
 ## References
 

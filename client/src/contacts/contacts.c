@@ -15,13 +15,13 @@ void contact_list_destroy(ContactList* list) {
     *list = (ContactList){0};
 }
 
-const Contact* contact_list_find_by_key(const ContactList* list, const Key* key) {
+Contact* contact_list_find_by_key(ContactList* list, const Key* key) {
     size_t first = 0;
     size_t end = list->size;
 
     while (first < end) {
         size_t middle = first + (end - first) / 2;
-        const Contact* contact = &list->contacts[middle];
+        Contact* contact = &list->contacts[middle];
         int order = memcmp(contact->public_key.b, key->b, KEY_SIZE);
         if (order == 0) {
             return contact;

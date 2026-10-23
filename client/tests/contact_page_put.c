@@ -155,11 +155,11 @@ static void page_upload(uint32_t hashes, int failure, bool exhaust_pool) {
     contacts[0].issued_feed_permission_hashes = calloc(hashes ? hashes : 1, sizeof(HashT));
     assert(contacts[0].issued_feed_permission_hashes);
     ContactList list = {.contacts = contacts, .size = 2};
-    size_t expected = contact_page_size(&list, 7);
+    size_t expected = contact_page_size(&list, 7, NULL);
     if (failure == 3) {
         contacts[0].name_size = 65;
         ContextID unused;
-        assert(contact_page_put(cli, 7, &list, &unused) == CLIENT_ERR);
+        assert(contact_page_put(cli, 7, &list, NULL, &unused) == CLIENT_ERR);
         assert(!host.begins);
     } else {
         host.reject_begin = failure == 1;
@@ -182,7 +182,7 @@ static void page_upload(uint32_t hashes, int failure, bool exhaust_pool) {
         for (size_t i = 0; i < BUFFER_BUCKETS; i++) {
             available[i] = cli->pool.buckets[i].available;
         }
-        assert(contact_page_put(cli, 7, &list, &id) == CLIENT_OK);
+        assert(contact_page_put(cli, 7, &list, NULL, &id) == CLIENT_OK);
         for (size_t i = 0; i < BUFFER_BUCKETS; i++) {
             size_t used = !exhaust_pool && !hashes && i == 1 ? 1 : 0;
             assert(cli->pool.buckets[i].available == available[i] - used);
@@ -236,7 +236,97 @@ static void page_upload(uint32_t hashes, int failure, bool exhaust_pool) {
     destroy_client(cli);
 }
 
+static void save_contact(int failure) {
+    memset(&host, 0, sizeof(host));
+    struct Client* cli = init_client(0);
+    assert(cli);
+    uint8_t seed[32] = {1};
+    assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
+    cli->logged_in = true;
+    cli->account.data_key = (Key){{9}};
+    cli->contacts.contacts = calloc(2, sizeof(Contact));
+    assert(cli->contacts.contacts);
+    cli->contacts.size = 2;
+    for (size_t i = 0; i < 2; i++) {
+        Contact* contact = &cli->contacts.contacts[i];
+        contact->public_key.b[0] = (uint8_t)(3 + i);
+        contact->page_number = 7;
+        contact->received_permission = (Perm){.giver = contact->public_key,
+            .recipient = cli->keys.pub, .kind = PERMISSION_CONTACT};
+        contact->name = malloc(5);
+        assert(contact->name);
+        memcpy(contact->name, i == 0 ? "Jane" : "Dave", 5);
+        contact->name_size = 4;
+    }
+    Contact* live = contact_list_find_by_key(&cli->contacts, &cli->contacts.contacts[0].public_key);
+    char* original_name = live->name;
+    char name[] = "Jill";
+    HashT hashes[2] = {{{1}}, {{2}}};
+    Contact draft = *live;
+    draft.name = name;
+    draft.page_number = 99; // Saving an update preserves the original page rather than moving it.
+    draft.issued_feed_permission_hashes = hashes;
+    draft.issued_feed_permission_count = 2;
+    ContextID id;
+    if (failure >= 4) {
+        if (failure == 4) {
+            draft.name_size = 65;
+        } else if (failure == 5) {
+            draft.public_key.b[0] = 99;
+        }
+        assert(contact_save(cli, failure == 6 ? live : &draft,
+                            upload_complete, &host, &id) == CLIENT_ERR);
+        assert(!host.begins && !host.completion);
+    } else {
+        host.reject_begin = failure == 3;
+        assert(contact_save(cli, &draft, upload_complete, &host, &id) == CLIENT_OK);
+        assert(live->name == original_name && live->issued_feed_permission_count == 0);
+        assert(!host.begins);
+        name[0] = 'X';
+        hashes[0].b[0] = 99;
+        for (size_t step = 0; step < 20 && !host.ended && !host.completion; step++) {
+            client_poll(cli);
+            if (failure == 2 && host.pending) {
+                assert(client_cancel_request(cli, id) == CLIENT_OK);
+            }
+            return_pending(cli);
+        }
+        assert(live->name == original_name && strcmp(live->name, "Jane") == 0);
+        if (failure == 0 || failure == 1) {
+            size_t size;
+            uint8_t* plaintext = decrypt_snapshot(&host.ciphertext, &cli->account.data_key, &size);
+            ContactList decoded = {0};
+            uint64_t number;
+            assert(parse_contact_page(&decoded, &number, plaintext, size, &cli->keys.pub) == 0);
+            assert(number == 7 && decoded.size == 2);
+            assert(strcmp(decoded.contacts[0].name, "Jill") == 0);
+            assert(strcmp(decoded.contacts[1].name, "Dave") == 0);
+            assert(decoded.contacts[0].issued_feed_permission_hashes[0].b[0] == 1);
+            contact_list_destroy(&decoded);
+            free(plaintext);
+            uint8_t response[BLOB_PUT_RESPONSE_SIZE];
+            marshal_blob_put_response(response, failure ? BLOB_PUT_REJECTED : BLOB_PUT_STORED);
+            int expected = failure ? CLIENT_ERR : CLIENT_PARSE_DONE;
+            assert(test_parse_response(cli, id, response, sizeof(response)) == expected);
+        }
+        assert(host.completion == (failure ? CLIENT_ERR : CLIENT_PARSE_DONE));
+        assert(cli->net.states[id].state == CON_DEAD);
+    }
+    assert(strcmp(live->name, failure ? "Jane" : "Jill") == 0);
+    assert(live->page_number == 7);
+    if (!failure) {
+        assert(live->issued_feed_permission_count == 2);
+        assert(live->issued_feed_permission_hashes[0].b[0] == 1);
+    }
+    assert(strcmp(cli->contacts.contacts[1].name, "Dave") == 0);
+    free(host.ciphertext.b);
+    destroy_client(cli);
+}
+
 int main(void) {
+    for (int failure = 0; failure < 7; failure++) {
+        save_contact(failure);
+    }
     in_place_boundaries();
     page_upload(0, 0, false);
     page_upload(0, 0, true);

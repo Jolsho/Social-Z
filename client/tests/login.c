@@ -157,11 +157,11 @@ static int deliver_contacts(Host* host, uint64_t page_number, int failure) {
         contact.received_permission.recipient.b[0] ^= 1;
     }
     ContactList list = {.contacts = &contact, .size = failure == 6 ? 0 : 1};
-    size_t capacity = encrypted_blob_size(contact_page_size(&list, page_number));
+    size_t capacity = encrypted_blob_size(contact_page_size(&list, page_number, NULL));
     Buffer wire = {.b = malloc(capacity), .cap = (uint32_t)capacity};
     assert(wire.b);
     size_t size;
-    assert(marshal_contact_page(wire.b, wire.cap, &size, &list, page_number) == 0);
+    assert(marshal_contact_page(wire.b, wire.cap, &size, &list, page_number, NULL) == 0);
     wire.size = (uint32_t)size;
     if (failure == 2) {
         wire.b[1] = 99;

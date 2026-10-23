@@ -24,6 +24,12 @@ typedef struct ContactPageLoad {
     ContactList* destination; // Borrowed; parsing appends only after the whole blob is verified.
 } ContactPageLoad;
 
+typedef struct ContactSave {
+    Contact updated; // Owned draft; moved into the live list only after STORED.
+    BlobPutCallback ready;
+    void* context;
+} ContactSave;
+
 void contact_page_label(HashT* label, uint64_t page_number) {
     static const uint8_t prefix[] = "sz/contact-page";
     uint8_t index[8];
@@ -149,12 +155,13 @@ int contact_page_handle_response(
 }
 
 int contact_page_put(
-    struct Client* cli, uint64_t page_number, const ContactList* contacts, ContextID* id
+    struct Client* cli, uint64_t page_number, const ContactList* contacts,
+    const Contact* replacement, ContextID* id
 ) {
     if (!cli || !cli->logged_in || !contacts || !id) {
         return CLIENT_ERR;
     }
-    size_t plaintext_size = contact_page_size(contacts, page_number);
+    size_t plaintext_size = contact_page_size(contacts, page_number, replacement);
     size_t capacity = encrypted_blob_size(plaintext_size);
     if (!capacity || capacity > SZ_PACKAGE_CIPHERTEXT_MAX) {
         return CLIENT_ERR;
@@ -174,7 +181,7 @@ int contact_page_put(
     }
     size_t written;
     int result = CLIENT_ERR;
-    if (marshal_contact_page(buffer.b, buffer.cap, &written, contacts, page_number) == 0) {
+    if (marshal_contact_page(buffer.b, buffer.cap, &written, contacts, page_number, replacement) == 0) {
         buffer.size = (uint32_t)written;
         HashT hash, label;
         contact_page_label(&label, page_number);
@@ -191,5 +198,87 @@ int contact_page_put(
             free(buffer.b);
         }
     }
+    return result;
+}
+
+static void contact_save_complete(struct Client* cli, ContextID id, int result, void* context) {
+    ContactSave* save = context;
+    if (result == CLIENT_PARSE_DONE) {
+        Contact* live = contact_list_find_by_key(&cli->contacts, &save->updated.public_key);
+        if (live) {
+            free(live->name);
+            free(live->issued_feed_permission_hashes);
+            *live = save->updated;
+            save->updated.name = NULL;
+            save->updated.issued_feed_permission_hashes = NULL;
+        } else {
+            result = CLIENT_ERR;
+        }
+    }
+    BlobPutCallback ready = save->ready;
+    void* owner = save->context;
+    free(save->updated.name);
+    free(save->updated.issued_feed_permission_hashes);
+    free(save);
+    if (ready) {
+        ready(cli, id, result, owner);
+    }
+}
+
+int contact_save(
+    struct Client* cli, const Contact* draft,
+    BlobPutCallback ready, void* context, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !draft || !id) {
+        return CLIENT_ERR;
+    }
+    Contact* live = contact_list_find_by_key(&cli->contacts, &draft->public_key);
+    if (!live || live == draft ||
+        memcmp(draft->received_permission.recipient.b, cli->keys.pub.b, KEY_SIZE) != 0) {
+        return CLIENT_ERR;
+    }
+    Contact candidate = *draft;
+    candidate.page_number = live->page_number;
+    ContactList single = {.contacts = &candidate, .size = 1};
+    size_t size = contact_page_size(&single, candidate.page_number, NULL);
+    if (!size || size > SZ_PACKAGE_CIPHERTEXT_MAX) {
+        return CLIENT_ERR;
+    }
+
+    ContactSave* save = calloc(1, sizeof(*save));
+    if (!save) {
+        return CLIENT_ERR;
+    }
+    save->updated = candidate;
+    save->updated.issued_feed_permission_hashes = NULL;
+    save->updated.name = malloc((size_t)candidate.name_size + 1);
+    int result = CLIENT_ERR;
+    if (!save->updated.name) {
+        goto failed;
+    }
+    memcpy(save->updated.name, candidate.name, candidate.name_size);
+    save->updated.name[candidate.name_size] = '\0';
+    size_t hashes_size = (size_t)candidate.issued_feed_permission_count * HASH_SIZE;
+    if (hashes_size) {
+        save->updated.issued_feed_permission_hashes = malloc(hashes_size);
+        if (!save->updated.issued_feed_permission_hashes) {
+            goto failed;
+        }
+        memcpy(save->updated.issued_feed_permission_hashes,
+               candidate.issued_feed_permission_hashes, hashes_size);
+    }
+    save->ready = ready;
+    save->context = context;
+
+    result = contact_page_put(cli, candidate.page_number, &cli->contacts, &save->updated, id);
+    if (result == CLIENT_OK) {
+        blob_put_on_complete(cli, *id, contact_save_complete, save);
+        return result;
+    }
+
+failed:
+    free(save->updated.name);
+    free(save->updated.issued_feed_permission_hashes);
+    free(save);
     return result;
 }

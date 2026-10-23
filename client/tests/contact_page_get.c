@@ -67,7 +67,7 @@ static Buffer encrypted_contacts(uint64_t page_number, uint32_t hashes, bool mal
     uint8_t* plaintext = malloc(capacity);
     assert(plaintext);
     size_t size;
-    assert(marshal_contact_page(plaintext, capacity, &size, &list, page_number) == 0);
+    assert(marshal_contact_page(plaintext, capacity, &size, &list, page_number, NULL) == 0);
     if (malformed) {
         plaintext[1] = 99;
     }

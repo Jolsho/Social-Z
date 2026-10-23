@@ -238,6 +238,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Download staging reserves once from the declared blob size rather than repeatedly growing.
     contact_page_put snapshots one page, encrypts in place with data_key, and queues a signed blob PUT.
     The existing uploader owns the snapshot; callers retain the contact list and may retry after failure.
+    contact_save copies a draft of an existing contact and installs it only after its page PUT is acknowledged.
+    Failure or cancellation leaves the live contact unchanged; serialize saves and other edits of the same page.
     The account header holds inclusive first_contact_page/current_contact_page bounds.
     Login fetches that range sequentially and stages all contacts until final installation.
     Only [0, 0] permits missing page 0 as an empty contact list; other missing pages fail login.

@@ -31,7 +31,7 @@ typedef struct ContactList {
 // Lists start zero-initialized and own each contact's name and issued-hash allocation.
 void contact_list_destroy(ContactList* list);
 // Binary search requires contacts sorted by public key. Results borrow list storage.
-const Contact* contact_list_find_by_key(const ContactList* list, const Key* key);
+Contact* contact_list_find_by_key(ContactList* list, const Key* key);
 // Literal, case-sensitive UTF-8 substring search. Start after the previous match to iterate.
 // Returns an array index, or SIZE_MAX when there is no match.
 size_t contact_list_find_by_name(

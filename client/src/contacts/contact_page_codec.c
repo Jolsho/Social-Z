@@ -78,7 +78,9 @@ static int valid_contact_name(const uint8_t* bytes, size_t size) {
     return 1;
 }
 
-size_t contact_page_size(const ContactList* list, uint64_t page_number) {
+size_t contact_page_size(
+    const ContactList* list, uint64_t page_number, const Contact* replacement
+) {
     if (!list) {
         return 0;
     }
@@ -90,6 +92,9 @@ size_t contact_page_size(const ContactList* list, uint64_t page_number) {
         const Contact* contact = &list->contacts[i];
         if (contact->page_number != page_number) {
             continue;
+        }
+        if (replacement && memcmp(contact->public_key.b, replacement->public_key.b, KEY_SIZE) == 0) {
+            contact = replacement;
         }
         if (!contact->name || !valid_contact_name((const uint8_t*)contact->name, contact->name_size) ||
             contact->received_permission.kind != PERMISSION_CONTACT ||
@@ -111,9 +116,9 @@ size_t contact_page_size(const ContactList* list, uint64_t page_number) {
 
 int marshal_contact_page(
     uint8_t* out, size_t capacity, size_t* size,
-    const ContactList* list, uint64_t page_number
+    const ContactList* list, uint64_t page_number, const Contact* replacement
 ) {
-    size_t total = contact_page_size(list, page_number);
+    size_t total = contact_page_size(list, page_number, replacement);
     if (!out || !size || !total || capacity < total) {
         return -1;
     }
@@ -126,6 +131,9 @@ int marshal_contact_page(
         const Contact* contact = &list->contacts[i];
         if (contact->page_number != page_number) {
             continue;
+        }
+        if (replacement && memcmp(contact->public_key.b, replacement->public_key.b, KEY_SIZE) == 0) {
+            contact = replacement;
         }
         count++;
         memcpy(cursor, contact->public_key.b, KEY_SIZE);

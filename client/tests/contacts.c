@@ -60,7 +60,7 @@ static void page_round_trip(void) {
     ContactList source = {.contacts = contacts, .size = 2};
     uint8_t wire[1024];
     size_t size = 0;
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 7) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 7, NULL) == 0);
     assert(size == 16 + 207 * 2 + 3 + 5 + sizeof(hashes));
     assert(wire[1] == 1 && wire[3] == 5 && wire[11] == 7 && wire[15] == 2);
     assert(wire[16] == 3); // Public key is followed by the 138-byte CONTACT grant.
@@ -91,7 +91,7 @@ static void page_round_trip(void) {
     Contact extra = make_contact(2, "Bob", NULL, 0);
     extra.page_number = 8;
     ContactList more = {.contacts = &extra, .size = 1};
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &more, 8) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &more, 8, NULL) == 0);
     assert(parse_contact_page(&decoded, &number, wire, size, &owner) == 0);
     assert(number == 8 && decoded.size == 3);
     assert(decoded.contacts[0].page_number == 7);
@@ -100,11 +100,11 @@ static void page_round_trip(void) {
 
     // Page 7 contacts are separated by page 8 after sorting; rewrite only page 7.
     ContactList selected = {0};
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &decoded, 7) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &decoded, 7, NULL) == 0);
     assert(parse_contact_page(&selected, &number, wire, size, &owner) == 0);
     assert(selected.size == 2 && selected.contacts[1].public_key.b[0] == 3);
     contact_list_destroy(&selected);
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &more, 8) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &more, 8, NULL) == 0);
     number = 8;
     assert(contact_list_find_by_name(&decoded, "Bob", 3, 0) == 1);
     assert(contact_list_find_by_name(&decoded, "Bob", 3, 2) == 2);
@@ -117,7 +117,7 @@ static void page_round_trip(void) {
     assert(decoded.contacts == NULL && decoded.size == 0);
 
     ContactList empty = {0};
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &empty, 0) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &empty, 0, NULL) == 0);
     assert(size == CONTACT_PAGE_HEADER_SIZE);
     assert(parse_contact_page(&empty, &number, wire, size, &owner) == 0);
     assert(empty.size == 0 && number == 0);
@@ -131,7 +131,7 @@ static void malformed_pages(void) {
     ContactList source = {.contacts = &contact, .size = 1};
     uint8_t valid[1024], wire[1024];
     size_t size;
-    assert(marshal_contact_page(valid, sizeof(valid), &size, &source, 7) == 0);
+    assert(marshal_contact_page(valid, sizeof(valid), &size, &source, 7, NULL) == 0);
     assert(size == 16 + 207 + 3 + sizeof(hashes));
 
     ContactList decoded = {0};
@@ -161,7 +161,7 @@ static void malformed_pages(void) {
     contact.page_number = 0;
     Contact duplicates[] = {contact, contact};
     ContactList repeated = {.contacts = duplicates, .size = 2};
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &repeated, 0) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &repeated, 0, NULL) == 0);
     assert(parse_contact_page(&decoded, &number, wire, size, &owner) == -1);
     assert(decoded.contacts == NULL);
 }
@@ -181,7 +181,7 @@ static void display_names(void) {
     for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); i++) {
         Contact contact = make_contact(1, (char*)valid[i], NULL, 0);
         ContactList source = {.contacts = &contact, .size = 1}, decoded = {0};
-        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0) == 0);
+        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0, NULL) == 0);
         assert(size == 16 + 207 + strlen(valid[i]));
         assert(parse_contact_page(&decoded, &number, wire, size, &owner) == 0);
         assert(strcmp(decoded.contacts[0].name, valid[i]) == 0);
@@ -192,13 +192,13 @@ static void display_names(void) {
         ContactList source = {.contacts = &contact, .size = 1};
         size = 999;
         memset(wire, 0xa5, sizeof(wire));
-        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0) == -1);
+        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0, NULL) == -1);
         assert(size == 999 && wire[0] == 0xa5);
 
         // The parser applies the same UTF-8 rules at the storage boundary.
         contact.name = "abcde";
         contact.name_size = 5;
-        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0) == 0);
+        assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0, NULL) == 0);
         size_t name_offset = 16 + 207;
         memcpy(wire + name_offset, invalid[i], strlen(invalid[i]));
         ContactList decoded = {0};
@@ -207,10 +207,10 @@ static void display_names(void) {
     Contact contact = make_contact(1, maximum, NULL, 0);
     ContactList source = {.contacts = &contact, .size = 1};
     contact.name_size = 65;
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0) == -1);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0, NULL) == -1);
     contact.name_size = 3;
     contact.name = "a\0b";
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0) == -1);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 0, NULL) == -1);
 }
 
 static void variable_page_size(void) {
@@ -219,7 +219,7 @@ static void variable_page_size(void) {
     ContactList source = {.contacts = &contact, .size = 1};
     uint8_t small[512];
     size_t size;
-    assert(marshal_contact_page(small, sizeof(small), &size, &source, 9) == 0);
+    assert(marshal_contact_page(small, sizeof(small), &size, &source, 9, NULL) == 0);
     assert(size == CONTACT_PAGE_HEADER_SIZE + 207 + 3);
 
     // Growing an existing contact keeps its page, even beyond the old 64 KiB limit.
@@ -229,9 +229,9 @@ static void variable_page_size(void) {
     uint8_t* wire = malloc(capacity);
     assert(wire && contact.issued_feed_permission_hashes);
     memset(wire, 0xa5, capacity);
-    assert(marshal_contact_page(wire, capacity - 1, &size, &source, 9) == -1);
+    assert(marshal_contact_page(wire, capacity - 1, &size, &source, 9, NULL) == -1);
     assert(wire[0] == 0xa5);
-    assert(marshal_contact_page(wire, capacity, &size, &source, 9) == 0);
+    assert(marshal_contact_page(wire, capacity, &size, &source, 9, NULL) == 0);
     assert(size == capacity && size > 64 * 1024);
 
     ContactList decoded = {0};
@@ -251,7 +251,7 @@ static void allocation_failures(void) {
     ContactList source = {.contacts = &contact, .size = 1};
     uint8_t wire[1024];
     size_t size;
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 1) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 1, NULL) == 0);
 
     for (int failure = 0; failure < 4; failure++) {
         ContactList decoded = {0};
@@ -269,7 +269,7 @@ static void allocation_failures(void) {
     Contact* original = decoded.contacts;
     contact.public_key.b[0] = contact.received_permission.giver.b[0] = 4;
     contact.page_number = 2;
-    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 2) == 0);
+    assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 2, NULL) == 0);
     allocations_left = 3; // Fail the combined array growth, retaining the first page.
     assert(parse_contact_page(&decoded, &number, wire, size, &owner) == -1);
     allocations_left = -1;
