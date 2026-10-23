@@ -119,15 +119,16 @@ AGREED: ACCOUNT AND KEYS
 AGREED: FEEDS AND PACKAGES
     The client holds multiple feeds, such as personal post streams and group conversations.
     A feed contains loaded FeedPages and tracks the current page number.
-    Each feed has a stable identity and selects ALL recipients or its own paged recipient list.
-    ALL reuses the global directory of possible recipients; an empty selected list means nobody.
-    The global directory contains public keys and loads pages through a small range/prefix index.
-    Store private recipient indexes and pages as encrypted blobs.
-    Derive their labels and feed-page labels from feed identity and page index where applicable.
-    FeedDirectory's codec stores sorted feed IDs, first/current page numbers, and audience mode.
+    Each feed has a stable identity and its own paged list of recipients and permissions.
+    An empty recipient list delivers to nobody; remove the ALL/SELECTED audience distinction.
+    Keep account-wide contacts separately, for choosing whom to invite.
+    Contact entries are fixed-size; feed-recipient entries vary with their permission counts.
+    Store private contact and recipient pages as encrypted blobs.
+    Derive feed-recipient labels from feed identity and page index.
+    The current FeedDirectory codec still has audience mode; remove it when implementing this model.
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
-    Recipient-page partitioning remains open.
+    Fill recipient pages sequentially and continue onto new pages; a recipient may span pages.
     feed_create saves the directory reference before uploading empty page 0.
     Local membership is installed only after directory and page uploads both succeed.
     It generates one random feed ID; retries preserve the ID and exact encrypted snapshots.
@@ -211,18 +212,65 @@ ENCRYPTION AND TRANSFER CHUNKS
     Package and feed-page operations use the incremental reader; node upload handling remains unwired.
 
 
+AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
+    Implement contacts and feed recipients independently; no shared base struct or generic list abstraction.
+    Reuse the earlier list design as a starting point, then let each implementation evolve separately.
+    Account-wide contacts have fixed-size entries: public key, full contact permission received, and hash of the contact permission issued.
+    Present the received permission when sending to that peer; retain the issued hash for local revocation.
+    Each source feed owns recipient records shaped as key, permission_count, then full permissions.
+    Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
+    Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
+    Permission bodies bind source and destination feeds and stay encrypted between the two users.
+    Extend the existing outer permission with a public, signed kind; keep its encrypted body fixed-size.
+    Alice sends Bob a small signed invitation whose private feed information is encrypted for him.
+    Bob returns that invitation followed by his signed permission for the source/destination relationship.
+    Feed invitations have no automatic expiry.
+    Accept a reply only while its invitation remains pending and its contact and source feed still exist.
+    Explicit cancellation, contact removal, or source-feed deletion invalidates an unanswered invitation.
+    Record one accepted result per invitation; duplicate copies of the same reply are idempotent.
+    A duplicate reply never adds another recipient entry or permission.
+    Record accepted permissions in the source feed's recipient list; pending invitations are not active routes.
+    Create an empty private feed first; invitations are separate from feed creation.
+    Public discovery and public feed records are deferred to a separate node structure using readable, hashed, signed data.
+    Every ordinary peer message first presents a CONTACT permission; feed delivery additionally presents its FEED permission.
+    Contact grants are directional; mutual contacts exchange reciprocal grants.
+    Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
+    Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact grant addressed to Alice.
+    Alice scans Bob's QR and uses his grant to send her reciprocal contact permission over the network.
+    A permission is bound to its intended holder; a targeted QR grant requires knowing that holder's public key.
+    Register the issued permission hash with the local node before offering the grant for network use.
+    Contact revocation removes the issued hash from the local node and removes the client contact entry.
+    Without that active contact grant, the peer cannot use feed grants to bypass contact admission.
+    Removing a contact invalidates all feed permissions associated with that contact relationship.
+    Remove that peer and its permissions from every local feed-recipient list; stop deliveries under invalidated grants.
+    Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
+    This requires durable grant invalidation, not only removing client-list entries; the exact mechanism remains to be implemented.
+    Contacts and per-feed recipient labels and lookup indexes still need definition.
+
+
 PERMISSIONS AND VOUCHERS
+    Target permission outer format: giver, recipient, kind:u16, nonce, encrypted_body[256], signature.
+    Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
+    Include both identity keys, kind, nonce, and the entire encrypted body in the signed permission hash.
+    Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
+    A FEED grant cannot substitute for the CONTACT grant required at peer-message admission.
+    The client body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
+    CONTACT bodies leave all three hash-sized fields zero; FEED bodies identify both feeds and the accepted invitation.
+    Zero unused plaintext space before encryption; feed IDs and invitation binding never become public outer fields.
+    No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
     Register and revoke permission hashes in signed owner-scoped batches.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
     Reconcile that older publication request with signed voucher delivery before node integration.
     The client's private permission list remains an ordinary encrypted blob.
-    The sender presents the plaintext permission; the recipient node checks its registered hash.
-    Permissions record recipient consent to a particular sender delivering posts into a specified feed_id.
+    The sender presents the complete signed permission with its body still encrypted; the recipient node checks its registered hash.
+    The giver is the receiving user; the permission recipient is the authorized sender.
+    The encrypted body identifies both source and destination feeds.
+    Nodes enforce registered grants and identities; clients decrypt and validate feed-specific routing.
     Sender publication and voucher issuance record sender consent to transfer.
     A voucher offers later retrieval of one complete prepared package.
     Use the existing signature approach; no new scalar-based voucher construction is needed.
-    Its node-readable part binds issuer, recipient, post/package identity, size, permission, and destination feed_id.
-    The destination must match the feed authorized by the recipient's permission.
+    Its node-readable part binds issuer, recipient, post/package identity, size, and permission.
+    Keep feed-specific routing private; the receiving client checks it against the decrypted permission.
     Its encrypted subsection contains the package key, encrypted with the recipient's shared key.
     Use a fresh nonce for each encrypted key subsection.
     The sender signature binds both portions; the node never needs the package key.
@@ -337,7 +385,7 @@ NEXT STEPS
 
 OPEN DECISIONS
     Define recipient-index labels.
-    How are recipient pages partitioned, split, and searched, and where are permissions looked up?
+    Define contact/recipient lookup indexes; recipient pages contain full permissions and may continue one recipient across pages.
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
     Which old owner-update revision rules remain useful under generic blob operations?
