@@ -295,6 +295,9 @@ PERMISSIONS AND VOUCHERS
     Body helpers neither derive peer keys nor sign permissions; operations fill outer fields, encrypt, then sign hash_perm().
     No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
     Register and revoke permission hashes in signed owner-scoped batches.
+    Client permissions_update queues either operation from copied hashes; no local contact mutation is implicit.
+    Batch replies echo the operation and report APPLIED for the complete batch or REJECTED for no changes.
+    Registration and revocation are idempotent; callers split batches that exceed a networking pool buffer.
     Planned node registry key: H(giver_public_key || hash_perm(permission)); node integration remains pending.
     Registration and revocation derive the giver from the verified requesting owner.
     Admission derives the same registry key from the presented permission and verifies its giver and signature.

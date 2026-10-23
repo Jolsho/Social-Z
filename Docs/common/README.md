@@ -75,6 +75,9 @@ Feeds, packages, voucher lists, and permission lists do not need separate reques
 The node handles opaque bytes and access rules; the client interprets decrypted contents.
 These helpers use caller-owned buffers and do not allocate, send, or change connection state.
 
+Hash-batch acknowledgments carry version, original operation kind, and APPLIED or REJECTED status as three big-endian u16 fields.
+APPLIED confirms the complete batch; REJECTED means no changes were applied.
+
 ### hash
 
 Hashing helpers backed by BLAKE3.

@@ -101,8 +101,36 @@ static void check_batch(RequestKind kind, const KeyPair* keys) {
     assert(parsed.data.hash_batch.count == 0 && valid_hash_batch_request(&parsed));
 }
 
+static void batch_responses(void) {
+    const RequestKind kinds[] = {REQUEST_NEW_PERMISSIONS, REQUEST_REVOKE_PERMISSIONS,
+                                 REQUEST_PUBLISH_VOUCHERS};
+    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+        for (int value = 0; value <= 1; value++) {
+            uint8_t bytes[HASH_BATCH_RESPONSE_SIZE + 1] = {0};
+            HashBatchStatus status = (HashBatchStatus)value;
+            assert(marshal_hash_batch_response(bytes, kinds[i], status) == HASH_BATCH_RESPONSE_SIZE);
+            assert(bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0);
+            assert(bytes[3] == kinds[i] && bytes[4] == 0 && bytes[5] == value);
+            HashBatchStatus decoded = HASH_BATCH_APPLIED;
+            assert(parse_hash_batch_response(&decoded, kinds[i], bytes, HASH_BATCH_RESPONSE_SIZE) == 0);
+            assert(decoded == status);
+            for (size_t size = 0; size < HASH_BATCH_RESPONSE_SIZE; size++) {
+                assert(parse_hash_batch_response(&decoded, kinds[i], bytes, size) == -1);
+                assert(decoded == status);
+            }
+            assert(parse_hash_batch_response(&decoded, kinds[i], bytes, sizeof(bytes)) == -1);
+            assert(parse_hash_batch_response(&decoded, REQUEST_BLOB_PUT, bytes, HASH_BATCH_RESPONSE_SIZE) == -1);
+        }
+    }
+    uint8_t bytes[HASH_BATCH_RESPONSE_SIZE] = {0xa5};
+    assert(marshal_hash_batch_response(bytes, REQUEST_BLOB_PUT, HASH_BATCH_APPLIED) == 0);
+    assert(bytes[0] == 0xa5);
+    assert(marshal_hash_batch_response(bytes, REQUEST_NEW_PERMISSIONS, (HashBatchStatus)99) == 0);
+}
+
 int main(void) {
     assert(sodium_init() >= 0);
+    batch_responses();
     KeyPair keys, other;
     uint8_t seed[32] = {1};
     assert(crypto_sign_seed_keypair(keys.pub.b, keys.priv.b, seed) == 0);

@@ -22,6 +22,7 @@ extern "C" {
 #define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE + 8)
 #define BLOB_PUT_RESPONSE_SIZE 6
 #define BLOB_GET_RESPONSE_SIZE 6
+#define HASH_BATCH_RESPONSE_SIZE 6
 
 typedef enum RequestKind {
     REQUEST_ACCOUNT = 1,
@@ -83,6 +84,22 @@ int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t 
 size_t marshal_blob_put_response(uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status);
 // Reject unknown status, prefix, truncation, or trailing bytes; leave status unchanged on error.
 int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t size);
+
+typedef enum HashBatchStatus {
+    HASH_BATCH_APPLIED = 0,
+    HASH_BATCH_REJECTED = 1,
+} HashBatchStatus;
+
+// Reply: version:u16=1, original request kind:u16, status:u16, all big-endian.
+// APPLIED confirms the whole batch; REJECTED means no changes were applied.
+// Duplicate registrations and revocations of absent hashes are successful no-ops.
+size_t marshal_hash_batch_response(
+    uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
+);
+// Check the expected kind as well as the status; leave output unchanged on failure.
+int parse_hash_batch_response(
+    HashBatchStatus* status, RequestKind expected, const uint8_t* bytes, size_t size
+);
 
 size_t account_username_size(const char* username);
 

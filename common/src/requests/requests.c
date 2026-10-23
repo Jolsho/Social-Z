@@ -296,3 +296,34 @@ int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t 
     *status = (BlobPutStatus)value;
     return 0;
 }
+
+size_t marshal_hash_batch_response(
+    uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
+) {
+    if (!out || (kind != REQUEST_NEW_PERMISSIONS && kind != REQUEST_REVOKE_PERMISSIONS &&
+        kind != REQUEST_PUBLISH_VOUCHERS) ||
+        (status != HASH_BATCH_APPLIED && status != HASH_BATCH_REJECTED)) {
+        return 0;
+    }
+    write_uint(out, 1, 2);
+    write_uint(out + 2, kind, 2);
+    write_uint(out + 4, status, 2);
+    return HASH_BATCH_RESPONSE_SIZE;
+}
+
+int parse_hash_batch_response(
+    HashBatchStatus* status, RequestKind expected, const uint8_t* bytes, size_t size
+) {
+    if (!status || !bytes || size != HASH_BATCH_RESPONSE_SIZE ||
+        (expected != REQUEST_NEW_PERMISSIONS && expected != REQUEST_REVOKE_PERMISSIONS &&
+         expected != REQUEST_PUBLISH_VOUCHERS) ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != expected) {
+        return -1;
+    }
+    uint16_t value = read_uint(bytes + 4, 2);
+    if (value != HASH_BATCH_APPLIED && value != HASH_BATCH_REJECTED) {
+        return -1;
+    }
+    *status = (HashBatchStatus)value;
+    return 0;
+}

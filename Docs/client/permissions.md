@@ -1,4 +1,4 @@
-# Permission bodies
+# Permissions
 
 The shared Perm record carries identities, a public signed kind, an outer nonce, encrypted data, and a signature.
 Its wire codec and signature hash live in common.
@@ -40,9 +40,29 @@ No keys or borrowed inputs are retained, and no complete client or network conte
 Contact page codecs are in contacts/.
 Network loading, recipient pages, invitation exchange, and admission remain to be connected.
 
+## Registering and revoking hashes
+
+permissions_update() submits either REQUEST_NEW_PERMISSIONS or REQUEST_REVOKE_PERMISSIONS.
+It signs with the logged-in account and copies the supplied hashes into one pooled request buffer.
+The caller may release or change its input hashes immediately after queuing.
+client_poll() submits the request through the existing begin/write/end host hooks.
+Batches must be nonempty and fit one networking pool buffer; larger lists must be split by the caller.
+There is no separate grant or revoke operation struct.
+
+Replies contain version:u16=1, the original request kind:u16, and status:u16.
+HASH_BATCH_APPLIED confirms the entire batch; HASH_BATCH_REJECTED confirms no changes were applied.
+Duplicate registration and revocation of already-absent hashes are successful no-ops.
+The client checks the expected operation as well as the status before reporting success.
+Completion reports CLIENT_PARSE_DONE for APPLIED and CLIENT_ERR otherwise, including transport failure and cancellation.
+Immediate setup errors queue no callback.
+Contact records are not changed automatically, and grants must not be offered before registration succeeds.
+Node-side batch handling and the owner-scoped hash registry remain to be integrated.
+
 ## References
 
 - [Permission body contract](../../client/src/permissions/permission_body.h) declares the private client interface.
 - [Permission body implementation](../../client/src/permissions/permission_body.c) frames and encrypts the fields.
 - [Body tests](../../client/tests/permission_body.c) check plaintext bytes, authentication, malformed fields, and output preservation.
 - [Shared permission format](../common/README.md) describes the public record and signed hash.
+
+- [Permission requests](../../client/src/permissions/permission_requests.h) declares registration and revocation.

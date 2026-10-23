@@ -13,8 +13,14 @@
 #include "feed/feed_create.h"
 #include "feed/post_publish.h"
 #include "contacts/contact_page_requests.h"
+#include "permissions/permission_requests.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_PERMISSIONS] = {
+        .parse_response = permissions_handle_response,
+        .cleanup = permissions_cleanup,
+        .sender = permissions_send,
+    },
     [HANDLER_ID_CONTACT_PAGE] = {
         .parse_response = contact_page_handle_response,
         .cleanup = contact_page_cleanup,

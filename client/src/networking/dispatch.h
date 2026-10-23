@@ -16,6 +16,7 @@
 #define HANDLER_ID_FEED_DIRECTORY 6
 #define HANDLER_ID_FEED_CREATE 7
 #define HANDLER_ID_CONTACT_PAGE 8
-#define HANDLER_ID_CAP 9
+#define HANDLER_ID_PERMISSIONS 9
+#define HANDLER_ID_CAP 10
 
 extern const HandlerEntry handlers[HANDLER_ID_CAP];
