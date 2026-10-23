@@ -78,12 +78,9 @@ static int valid_contact_name(const uint8_t* bytes, size_t size) {
     return 1;
 }
 
-int marshal_contact_page(
-    uint8_t* out, size_t capacity, size_t* size,
-    const ContactList* list, uint64_t page_number
-) {
-    if (!out || !size || !list || capacity < CONTACT_PAGE_HEADER_SIZE) {
-        return -1;
+size_t contact_page_size(const ContactList* list, uint64_t page_number) {
+    if (!list) {
+        return 0;
     }
 
     // Select page members before writing; public-key sorting can scatter them across the array.
@@ -98,27 +95,39 @@ int marshal_contact_page(
             contact->received_permission.kind != PERMISSION_CONTACT ||
             memcmp(contact->public_key.b, contact->received_permission.giver.b, KEY_SIZE) != 0 ||
             (contact->issued_feed_permission_count && !contact->issued_feed_permission_hashes)) {
-            return -1;
+            return 0;
         }
         uint64_t entry_size = CONTACT_FIXED_SIZE + contact->name_size +
             (uint64_t)contact->issued_feed_permission_count * HASH_SIZE;
-        if (entry_size > capacity - total || count == UINT32_MAX) {
-            return -1;
+        if (entry_size > SIZE_MAX - total || count == UINT32_MAX) {
+            return 0;
         }
         total += (size_t)entry_size;
         count++;
     }
 
+    return total;
+}
+
+int marshal_contact_page(
+    uint8_t* out, size_t capacity, size_t* size,
+    const ContactList* list, uint64_t page_number
+) {
+    size_t total = contact_page_size(list, page_number);
+    if (!out || !size || !total || capacity < total) {
+        return -1;
+    }
+    uint32_t count = 0;
     write_contact_uint(out, 1, 2); // Version 1, kind 5 (contact page).
     write_contact_uint(out + 2, 5, 2);
     write_contact_uint(out + 4, page_number, 8);
-    write_contact_uint(out + 12, count, 4);
     uint8_t* cursor = out + CONTACT_PAGE_HEADER_SIZE;
     for (size_t i = 0; i < list->size; i++) {
         const Contact* contact = &list->contacts[i];
         if (contact->page_number != page_number) {
             continue;
         }
+        count++;
         memcpy(cursor, contact->public_key.b, KEY_SIZE);
         cursor += KEY_SIZE;
         cursor += marshal_perm(cursor, &contact->received_permission);
@@ -135,6 +144,7 @@ int marshal_contact_page(
         memcpy(cursor, contact->name, contact->name_size);
         cursor += contact->name_size;
     }
+    write_contact_uint(out + 12, count, 4);
     *size = total;
     return 0;
 }

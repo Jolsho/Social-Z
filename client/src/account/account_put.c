@@ -34,7 +34,7 @@ int account_header_put(struct Client* cli, const AccountHeader* header, ContextI
         hash_update(&hasher, buffer.b, buffer.size);
         HashT hash = hash_finalize(&hasher), label;
         account_header_label(&label);
-        result = blob_put_buffer(cli, &label, &buffer, &hash, id);
+        result = blob_put_buffer(cli, &label, &buffer, &hash, &cli->pool, id);
     }
 
     if (buffer.b) {

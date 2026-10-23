@@ -11,7 +11,7 @@
 typedef struct EncryptedBlobLoad {
     BlobTransfer transfer;
     Key key;
-    bool started; // The first reply initializes the reader from the complete ciphertext size.
+    uint64_t total_size; // Zero until the first reply; retained while reader.remaining decreases.
     EncryptedBlobReader reader;
 } EncryptedBlobLoad;
 

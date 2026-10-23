@@ -17,7 +17,8 @@
 typedef struct BlobUpload {
     Request         request;
     const uint8_t*  ciphertext; // Borrowed source; the host only sees pooled copies.
-    Buffer          owned; // Optional pooled ciphertext source, released by upload cleanup.
+    Buffer          owned; // Optional owned ciphertext source, released by upload cleanup.
+    BufferPool*     owned_pool; // NULL selects heap storage.
     size_t          offset;
     StorageID       file;
     ContextID       context;
@@ -44,7 +45,11 @@ static void release_upload(struct Client* cli, BlobUpload* upload) {
     }
     if (upload->owned.b) {
         sodium_memzero(upload->owned.b, upload->owned.cap);
-        buffer_pool_push(&cli->pool, upload->owned.b, upload->owned.cap);
+        if (upload->owned_pool) {
+            buffer_pool_push(upload->owned_pool, upload->owned.b, upload->owned.cap);
+        } else {
+            free(upload->owned.b);
+        }
     }
     free(upload);
 
@@ -153,23 +158,42 @@ int blob_put(
 }
 
 int blob_encrypt_in_place(Buffer* buffer, const Key* key, HashT* hash) {
-    if (!buffer || !buffer->b || !key || !hash ||
-        !buffer->size || buffer->size > CRYPT_RECORD_MAX ||
-        buffer->cap < encrypted_blob_size(buffer->size)) {
+    if (!buffer || !buffer->b || !key || !hash || !buffer->size) {
+        return CLIENT_ERR;
+    }
+    size_t total = encrypted_blob_size(buffer->size);
+    if (!total || total > buffer->cap) {
         return CLIENT_ERR;
     }
 
     BlobCrypt encryption = {0};
     uint8_t header[ENCRYPTED_BLOB_HEADER_SIZE];
-    if (encrypt_blob_header(&encryption, header, key) != 0 ||
-        encrypt_blob_chunk(&encryption, buffer, true) != 0) {
-        crypt_clear(&encryption.crypt);
+    if (encrypt_blob_header(&encryption, header, key) != 0) {
         return CLIENT_ERR;
     }
-    // The chunk encrypted in place; prepend its envelope within the same allocation.
-    memmove(buffer->b + sizeof(header), buffer->b, buffer->size);
+
+    // Move plaintext behind all framing space. Forward encryption then consumes that gap,
+    // so each expanded chunk stops before the next unread plaintext chunk.
+    size_t plaintext_size = buffer->size;
+    size_t gap = total - plaintext_size;
+    memmove(buffer->b + gap, buffer->b, plaintext_size);
     memcpy(buffer->b, header, sizeof(header));
-    buffer->size += sizeof(header);
+    size_t written = sizeof(header);
+    for (size_t offset = 0; offset < plaintext_size;) {
+        size_t take = plaintext_size - offset;
+        if (take > CRYPT_RECORD_MAX) {
+            take = CRYPT_RECORD_MAX;
+        }
+        memmove(buffer->b + written, buffer->b + gap + offset, take);
+        Buffer chunk = {buffer->b + written, buffer->cap - written, (uint32_t)take};
+        offset += take;
+        if (encrypt_blob_chunk(&encryption, &chunk, offset == plaintext_size) != 0) {
+            crypt_clear(&encryption.crypt);
+            return CLIENT_ERR;
+        }
+        written += chunk.size;
+    }
+    buffer->size = (uint32_t)written;
     Hasher hasher = new_hasher();
     hash_update(&hasher, buffer->b, buffer->size);
     *hash = hash_finalize(&hasher);
@@ -186,12 +210,12 @@ int blob_put_plaintext(
         return CLIENT_ERR;
     }
 
-    return blob_put_buffer(cli, label, buffer, &hash, id);
+    return blob_put_buffer(cli, label, buffer, &hash, &cli->pool, id);
 }
 
 int blob_put_buffer(
     struct Client* cli, const HashT* label, Buffer* buffer,
-    const HashT* hash, ContextID* id
+    const HashT* hash, BufferPool* pool, ContextID* id
 ) {
     if (!buffer || buffer->size > buffer->cap) {
         return CLIENT_ERR;
@@ -202,6 +226,7 @@ int blob_put_buffer(
         // Queuing cannot call the host before polling; install ownership before returning.
         BlobUpload* upload = cli->net.states[*id].context;
         upload->owned = *buffer;
+        upload->owned_pool = pool;
         *buffer = (Buffer){0};
     }
     return result;

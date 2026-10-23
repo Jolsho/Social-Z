@@ -133,3 +133,6 @@ target_compile_definitions(sz_contacts_test PRIVATE
 
 sz_add_test(client contact_page_get contact_page_get.c ${client_sources})
 target_link_libraries(sz_contact_page_get_test PRIVATE sodium blake3)
+
+sz_add_test(client contact_page_put contact_page_put.c ${client_sources})
+target_link_libraries(sz_contact_page_put_test PRIVATE sodium blake3)

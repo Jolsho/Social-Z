@@ -44,7 +44,8 @@ Successful parsing copies the input; the caller may immediately release its page
 contact_page_get() requests the logged-in owner's numbered page under BLAKE3("sz/contact-page" || page_number:u64 big-endian).
 The label excludes the string terminator; owner scoping is supplied by the existing blob request.
 The response uses existing blob hash verification and incremental decryption with data_key.
-Authenticated plaintext chunks accumulate in owned heap storage because a page can exceed pool buffers.
+Plaintext staging reserves once from the declared ciphertext size, using the pool first and heap fallback when needed.
+It does not repeatedly resize and copy the accumulated page.
 The existing ciphertext cache budget still bounds the download.
 Only after hash and final-tag verification does the operation check the requested page number and append parsed contacts.
 Failed, canceled, malformed, or missing responses leave the destination list unchanged.
@@ -53,8 +54,22 @@ The caller keeps the destination list alive until completion and can release the
 Decoded names and hashes remain owned by the destination list after the request finishes.
 
 Contact lists are not yet installed in Client or loaded during login.
-Contact-page uploads and account page-range metadata remain unfinished.
+Account page-range metadata and login integration remain unfinished.
 The operations that register, exchange, and revoke permissions remain separate integration work.
+
+## Saving
+
+contact_page_put() snapshots only the contacts assigned to the selected page.
+contact_page_size() provides the exact plaintext size before allocation.
+The snapshot reserves envelope and chunk framing space and encrypts in place with data_key.
+One allocation holds the snapshot; use an available pooled buffer when it fits, otherwise heap storage.
+There is no second whole-page ciphertext allocation.
+The existing blob uploader takes ownership and submits a signed PUT under the same page label.
+The caller may change its list after queuing; saving never changes the live contacts.
+The current blob uploader accepts at most 64 MiB of ciphertext, including contact pages.
+Completion uses the existing blob PUT response handler and optional blob_put_on_complete() callback.
+Success reports CLIENT_PARSE_DONE after STORED; failure/cancellation releases the snapshot and reports CLIENT_ERR.
+The caller retains its contact list for retry; retrying makes a fresh encrypted snapshot.
 
 ## References
 
@@ -62,5 +77,4 @@ The operations that register, exchange, and revoke permissions remain separate i
 - [Page codec contract](../../client/src/contacts/contact_page_codec.h)
 - [Codec implementation](../../client/src/contacts/contact_page_codec.c)
 - [Contact tests](../../client/tests/contacts.c)
-
-- [Page retrieval](../../client/src/contacts/contact_page_requests.h)
+- [Page retrieval and saving](../../client/src/contacts/contact_page_requests.h)

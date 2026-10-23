@@ -7,6 +7,8 @@
 #include "contacts/contact_page_requests.h"
 #include "contacts/contact_page_codec.h"
 #include "blob/blob_get.h"
+#include "blob/blob_put.h"
+#include "sz_client/limits.h"
 #include "blob/encrypted_blob_load.h"
 #include "networking/dispatch.h"
 #include "networking/context.h"
@@ -16,7 +18,8 @@
 
 typedef struct ContactPageLoad {
     EncryptedBlobLoad blob;
-    Buffer plaintext; // Owned heap storage: variable-length pages can exceed pool buffers.
+    Buffer plaintext;
+    bool plaintext_pooled; // Heap fallback only when the pool cannot supply this page.
     uint64_t page_number;
     ContactList* destination; // Borrowed; parsing appends only after the whole blob is verified.
 } ContactPageLoad;
@@ -39,7 +42,11 @@ CleanupResult contact_page_cleanup(struct Client* cli, ContextID id) {
         encrypted_blob_clear(cli, id, &load->blob);
         if (load->plaintext.b) {
             sodium_memzero(load->plaintext.b, load->plaintext.cap);
-            free(load->plaintext.b);
+            if (load->plaintext_pooled) {
+                buffer_pool_push(&cli->pool, load->plaintext.b, load->plaintext.cap);
+            } else {
+                free(load->plaintext.b);
+            }
         }
         sodium_memzero(load, sizeof(*load));
         free(load);
@@ -55,23 +62,28 @@ static int contact_page_plaintext(
     if (!size) {
         return CLIENT_OK;
     }
-    if (size > UINT32_MAX - plaintext->size) {
-        return CLIENT_ERR;
-    }
-
-    size_t needed = plaintext->size + size;
-    if (needed > plaintext->cap) {
-        // The ciphertext cache already bounds the download; grow only as plaintext arrives.
-        size_t capacity = plaintext->cap ? plaintext->cap : CRYPT_RECORD_MAX;
-        while (capacity < needed) {
-            capacity = capacity > UINT32_MAX / 2 ? UINT32_MAX : capacity * 2;
-        }
-        uint8_t* owned = realloc(plaintext->b, capacity);
-        if (!owned) {
+    if (!plaintext->b) {
+        // Plaintext cannot exceed ciphertext minus one envelope and one chunk's framing.
+        // Reserve once; additional chunks only make this upper bound more conservative.
+        uint64_t maximum = load->blob.total_size -
+            ENCRYPTED_BLOB_HEADER_SIZE - ENCRYPTED_CHUNK_OVERHEAD;
+        if (maximum > UINT32_MAX) {
             return CLIENT_ERR;
         }
-        plaintext->b = owned;
+        size_t capacity = (size_t)maximum;
+        plaintext->b = buffer_pool_pop(&cli->pool, &capacity);
+        load->plaintext_pooled = plaintext->b != NULL;
+        if (!plaintext->b) {
+            capacity = (size_t)maximum;
+            plaintext->b = malloc(capacity);
+        }
+        if (!plaintext->b) {
+            return CLIENT_ERR;
+        }
         plaintext->cap = (uint32_t)capacity;
+    }
+    if (size > plaintext->cap - plaintext->size) {
+        return CLIENT_ERR;
     }
     memcpy(plaintext->b + plaintext->size, bytes, size);
     plaintext->size += (uint32_t)size;
@@ -133,5 +145,51 @@ int contact_page_handle_response(
         }
     }
     networker_close_context(&cli->net, id);
+    return result;
+}
+
+int contact_page_put(
+    struct Client* cli, uint64_t page_number, const ContactList* contacts, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !contacts || !id) {
+        return CLIENT_ERR;
+    }
+    size_t plaintext_size = contact_page_size(contacts, page_number);
+    size_t capacity = encrypted_blob_size(plaintext_size);
+    if (!capacity || capacity > SZ_PACKAGE_CIPHERTEXT_MAX) {
+        return CLIENT_ERR;
+    }
+
+    // Snapshot and encrypt within one allocation; the list is never borrowed by the upload.
+    size_t requested = capacity;
+    Buffer buffer = {.b = buffer_pool_pop(&cli->pool, &capacity)};
+    BufferPool* pool = buffer.b ? &cli->pool : NULL;
+    if (!buffer.b) {
+        capacity = requested;
+        buffer.b = malloc(capacity);
+    }
+    buffer.cap = (uint32_t)capacity;
+    if (!buffer.b) {
+        return CLIENT_ERR;
+    }
+    size_t written;
+    int result = CLIENT_ERR;
+    if (marshal_contact_page(buffer.b, buffer.cap, &written, contacts, page_number) == 0) {
+        buffer.size = (uint32_t)written;
+        HashT hash, label;
+        contact_page_label(&label, page_number);
+        if (blob_encrypt_in_place(&buffer, &cli->account.data_key, &hash) == CLIENT_OK) {
+            result = blob_put_buffer(cli, &label, &buffer, &hash, pool, id);
+        }
+    }
+    // Successful queuing moved the allocation to the uploader; errors leave it here.
+    if (buffer.b) {
+        sodium_memzero(buffer.b, buffer.cap);
+        if (pool) {
+            buffer_pool_push(pool, buffer.b, buffer.cap);
+        } else {
+            free(buffer.b);
+        }
+    }
     return result;
 }

@@ -234,7 +234,11 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Contact-page labels are BLAKE3("sz/contact-page" || page_number:u64 big-endian), in the owner namespace.
     contact_page_get decrypts with data_key and checks the requested page before appending contacts.
     Missing pages report CLIENT_NOT_FOUND; loading does not infer that a missing page is empty.
-    Contact-page uploads, account page-range metadata, and login integration remain pending.
+    Contact staging and upload snapshots use the pool first, with heap fallback for size or exhaustion.
+    Download staging reserves once from the declared blob size rather than repeatedly growing.
+    contact_page_put snapshots one page, encrypts in place with data_key, and queues a signed blob PUT.
+    The existing uploader owns the snapshot; callers retain the contact list and may retry after failure.
+    Account page-range metadata and login integration remain pending.
     Present the received permission when sending to that peer; retain the issued hash for local revocation.
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.

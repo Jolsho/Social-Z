@@ -18,6 +18,9 @@
  * Marshal selects contacts by their in-memory page_number, regardless of array order.
  * These private codecs handle plaintext only, without signature verification or networking.
  */
+// Encoded plaintext size for the selected page, or zero for invalid contacts/overflow.
+size_t contact_page_size(const ContactList* list, uint64_t page_number);
+
 int marshal_contact_page(
     uint8_t* out, size_t capacity, size_t* size,
     const ContactList* list, uint64_t page_number

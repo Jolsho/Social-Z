@@ -28,15 +28,16 @@ int blob_put(
     const uint8_t* ciphertext, size_t size, const HashT* hash, ContextID* id
 );
 
-// Queue already-encrypted pooled storage and move ownership into the uploader.
+// Queue already-encrypted storage and move ownership into the uploader.
 // Success clears the descriptor; failure leaves ownership with the caller.
-// The buffer must come from the client pool; hash covers all ciphertext bytes.
+// pool identifies its buffer pool; NULL means heap storage released with free().
+// hash covers all ciphertext bytes.
 int blob_put_buffer(
     struct Client* cli, const HashT* label, Buffer* buffer,
-    const HashT* hash, ContextID* id
+    const HashT* hash, BufferPool* pool, ContextID* id
 );
 
-// Encrypt a nonempty plaintext blob of at most one crypto chunk, then queue its PUT.
+// Encrypt a nonempty pooled plaintext blob, then queue its PUT.
 // buffer is pooled and has room for encrypted_blob_size(buffer->size).
 // Success moves ownership into the uploader and clears the caller's descriptor.
 // Failure leaves ownership with the caller; bytes may have changed and must be wiped.
@@ -46,8 +47,10 @@ int blob_put_plaintext(
     const Key* key, ContextID* id
 );
 
-// Prepare one small plaintext blob in place, retaining caller ownership for later PUT/retry.
-// Same size/capacity requirements as blob_put_plaintext; return CLIENT_OK or CLIENT_ERR.
+// Encrypt a complete plaintext buffer in place, retaining ownership for later PUT/retry.
+// Capacity must fit encrypted_blob_size(buffer->size); no pool membership is required.
+// Large inputs become bounded crypto chunks within the same allocation.
+// Return CLIENT_OK or CLIENT_ERR; bytes may change on encryption failure.
 int blob_encrypt_in_place(Buffer* buffer, const Key* key, HashT* hash);
 
 // Upload a readable ciphertext file through the same request/response protocol.

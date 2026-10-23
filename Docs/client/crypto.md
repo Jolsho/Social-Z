@@ -31,6 +31,12 @@ A complete stream requires successful authentication of its final record.
 Successful final records wipe and close the context.
 crypt_clear() wipes an unfinished context when aborting an operation.
 
+blob_encrypt_in_place() prepares a complete in-memory blob using these same bounded chunks.
+The caller reserves encrypted_blob_size() bytes in its existing allocation.
+Plaintext moves behind the framing space, then each chunk encrypts forward without overwriting unread bytes.
+The function returns the whole ciphertext hash without allocating another complete buffer.
+File-backed package preparation remains the path for large package payloads.
+
 ## Ownership and failure
 
 Borrowed network or cached bytes must be copied into owned working storage before in-place decryption.

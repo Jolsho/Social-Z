@@ -35,9 +35,9 @@ int encrypted_blob_read(
     }
 
     Buffer* scratch = &cli->net.recv_buffers[id];
-    if (!load->started) {
+    if (!load->total_size) {
         load->reader.remaining = payload.total_size;
-        load->started = true;
+        load->total_size = payload.total_size;
 
         uint64_t capacity = CRYPT_RECORD_MAX + ENCRYPTED_CHUNK_OVERHEAD;
         if (capacity > payload.total_size) {

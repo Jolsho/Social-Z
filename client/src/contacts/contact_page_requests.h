@@ -19,6 +19,13 @@ int contact_page_get(
     struct Client* cli, uint64_t page_number, ContactList* destination, ContextID* id
 );
 
+// Snapshot the selected page, encrypt with data_key, and queue a signed blob PUT.
+// Caller may change the list after return. Uses the existing blob PUT acknowledgement/parser.
+// The uploader owns the snapshot until completion or cancellation; live contacts are not modified.
+int contact_page_put(
+    struct Client* cli, uint64_t page_number, const ContactList* contacts, ContextID* id
+);
+
 int contact_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
