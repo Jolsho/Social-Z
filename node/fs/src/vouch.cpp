@@ -22,17 +22,23 @@
 
 /// We are being given a voucher.
 void FS::voucher(const Msg* msg, Error& e) {
-    if (vec_remaining(msg->data) < sizeof(Perm) + sizeof(Voucher)) {
+    Perm p{};
+    if (vec_remaining(msg->data) < PERMISSION_SIZE + sizeof(Voucher) ||
+        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
         e.code = E_MALFORMED;
-        e.msg = "voucher() :: msg too small";
+        e.msg = "voucher() :: malformed permission";
         return;
     }
-
-    Perm p {};
-    unmarshal_perm(msg->data->c, &p);
+    msg->data->c += PERMISSION_SIZE;
 
     Voucher v{};
     unmarshal_voucher(msg->data->c, &v);
+
+    if (p.kind != PERMISSION_FEED) {
+        e.code = E_UNAUTHORIZED;
+        e.msg = "voucher() :: Expected feed permission";
+        return;
+    }
 
 
     if (!locals_.contains(v.to)) {
@@ -74,14 +80,14 @@ void FS::voucher(const Msg* msg, Error& e) {
 
         m->priority = PRIORITY_WORK;
         m->too = ACTOR_DB;
-        m->data = grab_buff(buffers_, sizeof(Actors) + sizeof(FS_PATH) + sizeof(Perm));
+        m->data = grab_buff(buffers_, sizeof(Actors) + sizeof(FS_PATH) + PERMISSION_SIZE);
         m->code = DB_NEW_TASK;
 
         Actors dst = ACTOR_FS;
         vec_write(m->data, &dst, sizeof(Actors));
         FS_PATH pth = FS_REVOKE;
         vec_write(m->data, &pth, sizeof(FS_PATH));
-        m->data->len += marshal_perm(m->data->c, &p);
+        vec_grow_by(m->data, marshal_perm(m->data->c, &p));
 
         return;
     } else if (r != 0) {

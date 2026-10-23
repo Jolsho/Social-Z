@@ -8,18 +8,54 @@
 #include "sz_common/hash.h"
 #include <string.h>
 
-size_t marshal_perm(uint8_t* pb, Perm* p) {
-    memcpy(pb, p, sizeof(Perm));
-    return sizeof(Perm);
+_Static_assert(
+    KEY_SIZE == 32 && NONCE_SIZE == 8 && PERM_DATA_SIZE == 256 && SIGNATURE_SIZE == 64,
+    "Permission wire offsets"
+);
+
+size_t marshal_perm(uint8_t out[PERMISSION_SIZE], const Perm* p) {
+    if (!out || !p || (p->kind != PERMISSION_CONTACT && p->kind != PERMISSION_FEED)) {
+        return 0;
+    }
+
+    memcpy(out, p->giver.b, KEY_SIZE);
+    memcpy(out + 32, p->recipient.b, KEY_SIZE);
+    out[64] = (uint8_t)((uint16_t)p->kind >> 8);
+    out[65] = (uint8_t)p->kind;
+
+    // The nonce and encrypted body are opaque byte arrays, not native integers.
+    memcpy(out + 66, p->nonce.b, NONCE_SIZE);
+    memcpy(out + 74, p->data, PERM_DATA_SIZE);
+    memcpy(out + 330, p->signature.b, SIGNATURE_SIZE);
+    return PERMISSION_SIZE;
 }
-size_t unmarshal_perm(uint8_t* pb, Perm* p) {
-    memcpy(p, pb, sizeof(Perm));
-    return sizeof(Perm);
+
+size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p) {
+    if (!bytes || !p || size != PERMISSION_SIZE) {
+        return 0;
+    }
+    uint16_t kind = ((uint16_t)bytes[64] << 8) | bytes[65];
+    if (kind != PERMISSION_CONTACT && kind != PERMISSION_FEED) {
+        return 0;
+    }
+
+    Perm parsed = {0};
+    memcpy(parsed.giver.b, bytes, KEY_SIZE);
+    memcpy(parsed.recipient.b, bytes + 32, KEY_SIZE);
+    parsed.kind = (PermissionKind)kind;
+    memcpy(parsed.nonce.b, bytes + 66, NONCE_SIZE);
+    memcpy(parsed.data, bytes + 74, PERM_DATA_SIZE);
+    memcpy(parsed.signature.b, bytes + 330, SIGNATURE_SIZE);
+    *p = parsed;
+    return PERMISSION_SIZE;
 }
-HashT hash_perm(Perm* p) {
+
+HashT hash_perm(const Perm* p) {
+    uint8_t kind[2] = {(uint8_t)((uint16_t)p->kind >> 8), (uint8_t)p->kind};
     Hasher h = new_hasher();
     hash_update(&h, p->giver.b, KEY_SIZE);
     hash_update(&h, p->recipient.b, KEY_SIZE);
+    hash_update(&h, kind, sizeof(kind));
     hash_update(&h, p->nonce.b, NONCE_SIZE);
     hash_update(&h, p->data, PERM_DATA_SIZE);
     return hash_finalize(&h);

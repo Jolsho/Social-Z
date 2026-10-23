@@ -250,6 +250,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
 
 PERMISSIONS AND VOUCHERS
     Target permission outer format: giver, recipient, kind:u16, nonce, encrypted_body[256], signature.
+    Its shared codec now uses an explicit 394-byte wire record, independent of native padding.
     Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
     Include both identity keys, kind, nonce, and the entire encrypted body in the signed permission hash.
     Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
@@ -296,6 +297,8 @@ PERMISSIONS AND VOUCHERS
     Local enforcement does not wait for remote acknowledgement.
     Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
     Define canonical permission/voucher encoding before replacing existing native-layout codecs.
+    Permission encoding is implemented; voucher encoding remains native-layout.
+    Node FS compile verification on macOS is blocked by actor.h's existing Linux-only bits/pthreadtypes.h include.
 
 
 AGREED: INCOMING FEED DELIVERY

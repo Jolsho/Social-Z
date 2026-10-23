@@ -62,16 +62,28 @@ typedef struct Card {
 } __attribute__((aligned(8))) Card;
 
 #define PERM_DATA_SIZE 256
+#define PERMISSION_SIZE (2 * KEY_SIZE + 2 + NONCE_SIZE + PERM_DATA_SIZE + SIGNATURE_SIZE)
+
+typedef enum PermissionKind {
+    PERMISSION_CONTACT = 1,
+    PERMISSION_FEED = 2,
+} PermissionKind;
+
 typedef struct Perm {
     Key         giver;
     Key         recipient;
+    PermissionKind kind;
     Nonce       nonce;
-    uint8_t     data[PERM_DATA_SIZE];
+    uint8_t     data[PERM_DATA_SIZE]; // Encrypted body; the node does not interpret it.
     Signature   signature;
 } __attribute__((aligned(8))) Perm;
-HashT hash_perm(Perm* p);
-size_t marshal_perm(uint8_t* pb, Perm* p);
-size_t unmarshal_perm(uint8_t* pb, Perm* p);
+
+// Wire: giver:32, recipient:32, kind:u16 big-endian, nonce:8, body:256, signature:64.
+// No native padding. Return PERMISSION_SIZE on success or zero on invalid input.
+// Parse exactly one record; failed calls leave outputs unchanged. Buffers must not overlap p.
+HashT hash_perm(const Perm* p); // Hashes the wire fields through body, excluding signature.
+size_t marshal_perm(uint8_t out[PERMISSION_SIZE], const Perm* p);
+size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p);
 
 
 #define VOUCH_DATA_SIZE 256

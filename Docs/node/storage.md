@@ -27,6 +27,9 @@ Incoming data is hashed as part of checking the transfer.
 ## Permissions
 
 Permission records identify a giver and recipient.
+They carry a public signed CONTACT or FEED kind and a 256-byte opaque encrypted body.
+FS uses the explicit PERMISSION_SIZE wire length, not sizeof(Perm), and advances past it before reading trailing fields.
+Voucher admission requires a FEED permission; contact-first peer admission remains to be integrated.
 The service has local and remote paths for giving permissions.
 It also handles requests, settlement, and revocation.
 Pending permissions are grouped by expiration time.

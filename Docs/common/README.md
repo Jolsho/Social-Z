@@ -19,6 +19,15 @@ Shared binary formats and serialization helpers.
 Includes keys, hashes, cards, permissions, and vouchers.
 [Owner updates](owner.md) add bounded records, signature inputs, and deterministic locators.
 
+Permissions have an explicit 394-byte wire format, independent of native struct padding.
+Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, encrypted body:256, and signature:64.
+PermissionKind distinguishes CONTACT=1 from FEED=2; unknown kinds and incorrect record lengths are rejected.
+hash_perm() hashes those encoded fields through the encrypted body, excluding the signature itself.
+Changing kind therefore changes the registered hash and invalidates the signature.
+The shared codec treats the body as opaque; client-only body encoding and encryption remain separate work.
+marshal_perm() requires a PERMISSION_SIZE output buffer and returns the bytes written, or zero on failure.
+unmarshal_perm() accepts exactly one record and leaves its output unchanged on failure.
+
 ### crypto
 
 Key generation, signatures, and key encoding helpers.
@@ -92,9 +101,10 @@ The single producer single consumer queue supports communication boundaries.
 - [common/include/sz_common/codec.h:24](../../common/include/sz_common/codec.h#L24) begins the hash and key types.
 - [common/include/sz_common/requests/requests.h](../../common/include/sz_common/requests/requests.h) declares both sides of account retrieval messages.
 - [common/include/sz_common/requests/blob.h](../../common/include/sz_common/requests/blob.h) declares blob locators and mutation signature helpers.
-- [common/include/sz_common/codec.h:65](../../common/include/sz_common/codec.h#L65) defines permission records.
-- [common/include/sz_common/codec.h:78](../../common/include/sz_common/codec.h#L78) defines voucher records.
-- [common/src/codec/fs.c:19](../../common/src/codec/fs.c#L19) hashes the signed permission fields.
+- [common/include/sz_common/codec.h:67](../../common/include/sz_common/codec.h#L67) defines permission kinds and records.
+- [common/include/sz_common/codec.h:90](../../common/include/sz_common/codec.h#L90) defines voucher records.
+- [common/src/codec/fs.c:53](../../common/src/codec/fs.c#L53) hashes the signed permission fields.
+- [common/tests/permissions.c](../../common/tests/permissions.c) checks exact bytes, malformed records, and signed fields.
 - [common/src/crypto/crypto.c:26](../../common/src/crypto/crypto.c#L26) signs a hash.
 - [common/src/hash/hash.c:17](../../common/src/hash/hash.c#L17) updates a streaming hash.
 - [common/include/sz_common/buffers.h:50](../../common/include/sz_common/buffers.h#L50) returns a reusable buffer.
