@@ -258,6 +258,10 @@ PERMISSIONS AND VOUCHERS
     The client body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
     CONTACT bodies leave all three hash-sized fields zero; FEED bodies identify both feeds and the accepted invitation.
     Zero unused plaintext space before encryption; feed IDs and invitation binding never become public outer fields.
+    The client body helpers in permissions/permission_body.* use a supplied shared peer key and the existing buffer crypto helper.
+    The 98-byte field layout and 117 zero padding bytes form one final record inside the 256-byte data field.
+    Authenticate the public identities, kind, and outer nonce with the body; verify the giver's outer signature separately.
+    Body helpers neither derive peer keys nor sign permissions; operations fill outer fields, encrypt, then sign hash_perm().
     No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
     Register and revoke permission hashes in signed owner-scoped batches.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.

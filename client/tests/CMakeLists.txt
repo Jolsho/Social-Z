@@ -109,6 +109,11 @@ sz_add_test(client encrypted_blob_reader encrypted_blob_reader.c
     ../src/crypto/encrypted_blob_reader.c ../src/crypto/encrypted_blob.c ../src/crypto/crypto.c)
 target_link_libraries(sz_encrypted_blob_reader_test PRIVATE sodium)
 
+sz_add_test(client permission_body permission_body.c ../src/permissions/permission_body.c
+    ../src/crypto/crypto.c ../../common/src/crypto/crypto.c
+    ../../common/src/codec/fs.c ../../common/src/hash/hash.c)
+target_link_libraries(sz_permission_body_test PRIVATE sodium blake3)
+
 sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_package_test PRIVATE sodium)
 

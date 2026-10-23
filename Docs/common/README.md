@@ -24,7 +24,7 @@ Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, encrypted b
 PermissionKind distinguishes CONTACT=1 from FEED=2; unknown kinds and incorrect record lengths are rejected.
 hash_perm() hashes those encoded fields through the encrypted body, excluding the signature itself.
 Changing kind therefore changes the registered hash and invalidates the signature.
-The shared codec treats the body as opaque; client-only body encoding and encryption remain separate work.
+The shared codec treats the body as opaque; its [client-only encoding and encryption](../client/permissions.md) remain separate from common.
 marshal_perm() requires a PERMISSION_SIZE output buffer and returns the bytes written, or zero on failure.
 unmarshal_perm() accepts exactly one record and leaves its output unchanged on failure.
 

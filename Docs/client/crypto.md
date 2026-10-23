@@ -47,5 +47,6 @@ The caller must not install a page until decryption and plaintext parsing both s
 - [client/src/crypto/encrypted_blob.c](../../client/src/crypto/encrypted_blob.c) frames encrypted blobs and chunks.
 - [client/src/crypto/encrypted_blob_reader.c](../../client/src/crypto/encrypted_blob_reader.c) reads fragmented encrypted chunks.
 - [client/src/account/account.c](../../client/src/account/account.c) uses the helper after local password derivation.
+- [client/src/permissions/permission_body.c](../../client/src/permissions/permission_body.c) encrypts private permission fields using a supplied shared peer key.
 - [client/tests/crypto.c](../../client/tests/crypto.c) checks capacities, exact overlap, tampering, record order, and feed codec reuse.
 - [libsodium secretstream](https://doc.libsodium.org/secret-key_cryptography/secretstream) describes the underlying stream primitive.

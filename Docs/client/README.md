@@ -40,6 +40,11 @@ Construction, encoding, file-backed loading, and preparation for upload live tog
 package_file.h describes the completed file and blob descriptors.
 package_load.* retrieves, validates, and exposes file contents.
 
+### [permissions](permissions.md)
+
+permission_body.* owns the client-only permission fields and their fixed-size encryption.
+Shared permission kinds, wire encoding, and signed hashes remain in common.
+
 ### blob
 
 blob_get.* submits GET requests; blob_put.* handles uploads and shared sending mechanics.
