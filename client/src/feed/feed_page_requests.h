@@ -18,6 +18,7 @@ void feed_page_label(HashT* label, const HashT* feed_id, uint64_t page_number);
 // Derive the label from destination->id and page_number; verify both in the parsed header.
 // destination and its identity must stay stable until completion/cancellation.
 // Only a verified, parsed page changes the feed; current navigation stays unchanged.
+// An explicit miss returns CLIENT_NOT_FOUND through client_parse_response, preserving loaded pages.
 int feed_page_get(
     struct Client* cli,
     const Key* owner,

@@ -33,6 +33,11 @@ Metadata remains provisional until these checks succeed.
 One PackageLoad is attached directly to the network context through download and metadata reading.
 The same ContextID cancels either stage, waiting for pending file I/O before cleanup.
 Destination remains empty until success; no intermediate operation callback hands it off.
+An explicit remote miss returns CLIENT_NOT_FOUND from response parsing.
+The file callback receives STORAGE_NOT_FOUND after temporary-file cleanup.
+Transport failures and invalid replies report STORAGE_ERROR instead.
+An immediately rejected close leaves a session for the caller to close explicitly.
+No missing-content result removes the post from its feed automatically.
 Metadata reads reuse one download buffer on a miss and acquire small scratch on a cache hit.
 The callback receives a PackageFile with a pinned reader and descriptors containing sizes and file offsets.
 No complete package payload is allocated in memory.

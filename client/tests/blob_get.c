@@ -81,6 +81,45 @@ int main(void) {
     pending = NULL;
     assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
 
+    // Absence is distinct from malformed replies and transport failure, and keeps cached data.
+    for (int scenario = 0; scenario < 9; scenario++) {
+        assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);
+        uint8_t response[BLOB_GET_RESPONSE_SIZE + 1] = {0};
+        size_t length = marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        HashT partial_hash = {{9}};
+        if (scenario == 1) {
+            response[1] = 2;
+        } else if (scenario == 2) {
+            response[3] = REQUEST_BLOB_PUT;
+        } else if (scenario == 3) {
+            response[5] = 99;
+        } else if (scenario == 4) {
+            length--;
+        } else if (scenario == 5) {
+            length++;
+        } else if (scenario == 6) {
+            memcpy(chunk, partial_hash.b, HASH_SIZE);
+            memcpy(chunk + HASH_SIZE, &size, sizeof(size));
+            memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
+            assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
+        }
+
+        int result = scenario == 7 ? client_request_failed(cli, id)
+            : test_parse_response(cli, id, scenario == 8 ? NULL : response, length);
+        if (scenario == 0) {
+            assert(result == CLIENT_NOT_FOUND);
+        } else {
+            assert(result < 0 && result != CLIENT_NOT_FOUND);
+        }
+        assert(!ht_lookup(&cli->blob_store.table, &partial_hash));
+        assert(store_get_item(&cli->blob_store, &hash) == item);
+        assert(memcmp(item->b, payload, size) == 0);
+        assert(cli->net.states[id].state == CON_CLOSING && !cli->net.states[id].context);
+        client_return_buffer(cli, pending);
+        pending = NULL;
+        assert(cli->net.states[id].state == CON_DEAD);
+    }
+
     // A bad continuation clears partial assembly without releasing the host's buffer.
     store_erase_item(&cli->blob_store, &hash);
     assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);

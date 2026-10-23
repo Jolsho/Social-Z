@@ -25,7 +25,8 @@ sz_add_test(client account account.c ../src/account/account.c ../../common/src/r
 target_link_libraries(sz_account_test PRIVATE sodium)
 sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../src/networking/networker.c
     ../src/networking/poll.c
-    ../src/networking/context.c ../../common/src/hash/hash.c ${store_sources})
+    ../src/networking/context.c ../../common/src/hash/hash.c
+    ../../common/src/requests/requests.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/feed/feed.c ../src/feed/feed_page.c ../src/feed/feed_create.c

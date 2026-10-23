@@ -15,6 +15,8 @@
 // The same ContextID remains valid through download, cache commit, and metadata reads.
 // Cancel through client_cancel_request(); ready runs after pending I/O and cleanup finish.
 // Destination remains empty until the complete package index is validated.
+// An explicit remote miss reports STORAGE_NOT_FOUND through ready, after staging cleanup.
+// Transport or invalid-response failures report STORAGE_ERROR, never absence.
 // A rejected close leaves its session open; ready receives its ID for retry.
 int package_get_file(
     struct Client* cli, const Key* owner, const HashT* hash, const Key* key,

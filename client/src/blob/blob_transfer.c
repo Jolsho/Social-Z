@@ -7,6 +7,7 @@
 #include "blob/blob_transfer.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
+#include "sz_common/requests/requests.h"
 #include <stdlib.h>
 
 void blob_discard_partial(struct Client* cli, ContextID id, BlobTransfer* transfer) {
@@ -34,6 +35,13 @@ int parse_blob(
     }
     if (!cli || !b) {
         return CLIENT_ERR;
+    }
+    if (!transfer->active && len == BLOB_GET_RESPONSE_SIZE) {
+        // A terminal miss is valid only before any blob chunks have arrived.
+        BlobGetStatus status;
+        if (parse_blob_get_response(&status, b, (size_t)len) == 0) {
+            return CLIENT_NOT_FOUND;
+        }
     }
     if (len < HASH_SIZE) {
         return CLIENT_SMALL_BUFFER;

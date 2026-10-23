@@ -184,19 +184,13 @@ int login_handle_response(
             goto done;
         }
 
-        bool missing = false;
-        if (!login->directory_blob.started && len == BLOB_GET_RESPONSE_SIZE) {
-            BlobGetStatus status;
-            if (parse_blob_get_response(&status, b, (size_t)len) != 0) {
-                goto done;
-            }
-            // An explicit miss means no feeds yet; it never writes an empty directory back.
-            missing = status == BLOB_GET_NOT_FOUND;
+        r = encrypted_blob_read(
+            cli, id, &login->directory_blob, b, len, login_directory_plaintext
+        );
+        // Login alone treats an absent directory as an account with no feeds.
+        bool missing = r == CLIENT_NOT_FOUND;
+        if (missing) {
             r = CLIENT_PARSE_DONE;
-        } else {
-            r = encrypted_blob_read(
-                cli, id, &login->directory_blob, b, len, login_directory_plaintext
-            );
         }
         if (r == CLIENT_OK) {
             return r;

@@ -116,6 +116,8 @@ Parsing copies the borrowed bytes into owned storage.
 It converts stored timestamps and blob counts to their native representation used by PostView.
 Replaced and destroyed packed data is wiped before freeing it, including the package keys.
 Malformed input or allocation failure leaves the old page unchanged.
+An explicit GET miss returns CLIENT_NOT_FOUND and also preserves any loaded page.
+A miss after blob delivery begins is invalid, rather than evidence that the page is absent.
 The destination must be zero-initialized or initialized with feed_page_init().
 Initialize a fresh page and release it with feed_page_destroy().
 Appending copies native packed posts into the page.

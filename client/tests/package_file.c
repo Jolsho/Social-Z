@@ -125,8 +125,8 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 int request_end(struct Client* cli, ContextID id) {
     if (host.reply) {
         uint64_t consumed;
-        assert(client_parse_response(cli, id, host.reply, host.reply_size, &consumed)
-            == CLIENT_PARSE_DONE);
+        int parsed = client_parse_response(cli, id, host.reply, host.reply_size, &consumed);
+        assert(parsed == CLIENT_PARSE_DONE || parsed == CLIENT_NOT_FOUND);
         assert(consumed == host.reply_size);
     }
     return CLIENT_OK;
@@ -789,10 +789,82 @@ static void package_failures(void) {
     }
 }
 
+static void missing_package(void) {
+    for (int scenario = 0; scenario < 9; scenario++) {
+        struct Client* cli = setup(1024);
+        Key key = {{9}};
+        HashT hash = {{7}};
+        uint8_t response[BLOB_GET_RESPONSE_SIZE + 1] = {0};
+        size_t length = marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        if (scenario == 1) {
+            response[5] = 99;
+        } else if (scenario == 2) {
+            response[3] = REQUEST_BLOB_PUT;
+        } else if (scenario == 3) {
+            length--;
+        } else if (scenario == 4) {
+            length++;
+        } else if (scenario == 8) {
+            host.reply = response; // The host may deliver a terminal miss from request_end().
+            host.reply_size = length;
+        }
+        ContextID id = start(cli, &key, &hash);
+        if (scenario != 8) {
+            assert(!completions && host.requests == 1);
+            if (scenario == 5) {
+                uint8_t partial[HASH_SIZE + sizeof(uint64_t) + 1] = {0};
+                uint64_t total = 100;
+                memcpy(partial, hash.b, HASH_SIZE);
+                memcpy(partial + HASH_SIZE, &total, sizeof(total));
+                uint64_t consumed;
+                assert(client_parse_response(
+                    cli, id, partial, sizeof(partial), &consumed
+                ) == CLIENT_OK);
+                assert(consumed == sizeof(partial));
+            } else if (scenario == 7) {
+                host.reject_close = true;
+            }
+
+            uint64_t consumed;
+            int parsed = scenario == 6 ? client_request_failed(cli, id)
+                : client_parse_response(cli, id, response, length, &consumed);
+            bool missing = scenario == 0 || scenario == 7;
+            assert(parsed == (missing ? CLIENT_NOT_FOUND : CLIENT_ERR));
+            if (missing) {
+                assert(consumed == length);
+            }
+            assert(!completions); // The file owner waits for staging cleanup, even on a miss.
+            drain(cli);
+        }
+
+        bool missing = scenario == 0 || scenario == 7 || scenario == 8;
+        assert(completions == 1 && result == (missing ? STORAGE_NOT_FOUND : STORAGE_ERROR));
+        assert(!downloaded.file && !downloaded.blobs);
+        assert(!host.commits && !host.cached.bytes && !cli->fs.cache.entries.size);
+        assert(!host.reads && !host.pauses && !host.resumes);
+        assert(cli->net.states[id].state == CON_DEAD);
+        if (missing) {
+            assert(!host.aborts);
+        }
+        if (host.reject_close) {
+            // Rejection leaves a session for the owner to close explicitly.
+            assert(cli->fs.sessions[output].state == FS_IDLE);
+            host.reject_close = false;
+            filesystem_close(&cli->fs, output);
+            drain(cli);
+        }
+        for (size_t i = 0; i < BUFFER_BUCKETS; i++) {
+            assert(cli->pool.buckets[i].available == cli->pool.buckets[i].capacity);
+        }
+        destroy(cli);
+    }
+}
+
 int main(void) {
     download(false);
     download(true);
     failures();
+    missing_package();
     lost_cache_and_immediate_reply();
     package_access(true, 0);
     package_access(false, 0);

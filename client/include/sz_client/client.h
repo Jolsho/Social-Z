@@ -22,6 +22,7 @@ extern "C" {
 #define CLIENT_CONN_BUSY    -2
 #define CLIENT_SMALL_BUFFER -3
 #define CLIENT_INVALID_ID   -4
+#define CLIENT_NOT_FOUND    -5 // Explicit terminal GET miss, distinct from request failure.
 
 
 /// THE ROOT OF ALL EVIL
@@ -97,6 +98,7 @@ extern void response_resume(struct Client* cli, ContextID id);
 // On CLIENT_OK, retain bytes[consumed..size) and redeliver them after response_resume.
 // Partial consumption requires the handler to pause before returning; full consumption may pause too.
 // On completion or error, discard any remainder and stop delivery for this request.
+// CLIENT_NOT_FOUND is an explicit terminal GET miss, not a transport failure.
 // A later request_begin with the same ContextID starts a new delivery lifetime.
 // Cancel/failure remain valid while paused; abort discards retained response bytes.
 int client_parse_response(

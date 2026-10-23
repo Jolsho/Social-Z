@@ -221,6 +221,48 @@ static void failed_loads(void) {
     }
 }
 
+static void missing_page(void) {
+    for (int scenario = 0; scenario < 5; scenario++) {
+        struct Client* cli = init_client(0);
+        assert(cli);
+        test_load_feed(cli, &feed_id, 7);
+        Feed* feed = &cli->feeds.items[0];
+        if (scenario != 0) {
+            FeedPage page = {0};
+            assert(feed_page_init(&page, 7) == FEED_PAGE_OK);
+            assert(feed_store_page(feed, &page) == FEED_PAGE_OK);
+        }
+        Feed before = *feed;
+        uint8_t* old_posts = feed->size ? feed->pages[0].posts : NULL;
+        ContextID id;
+        assert(feed_page_get(cli, &owner, &key, 7, feed, &id) == CLIENT_OK);
+        uint8_t response[BLOB_GET_RESPONSE_SIZE];
+        marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        if (scenario == 3) {
+            Buffer wire = encrypted_feed(&feed_id, 7, false, false);
+            HashT hash = ciphertext_hash(&wire);
+            assert(reply(cli, id, &wire, &hash, 0, 1) == CLIENT_OK);
+            free(wire.b);
+        } else if (scenario == 4) {
+            response[5] = 99;
+        }
+        int result = scenario == 2 ? client_request_failed(cli, id)
+            : test_parse_response(cli, id, response, sizeof(response));
+        if (scenario < 2) {
+            assert(result == CLIENT_NOT_FOUND);
+        } else {
+            assert(result < 0 && result != CLIENT_NOT_FOUND);
+        }
+        assert(memcmp(feed, &before, sizeof(before)) == 0);
+        if (old_posts) {
+            assert(feed->pages[0].posts == old_posts);
+        }
+        assert(!cli->blob_store.table.size);
+        return_request(cli, id);
+        destroy_client(cli);
+    }
+}
+
 static void overlapping_loads(bool different_feeds) {
     uint64_t second_number = different_feeds ? 7 : 9;
     Buffer a = encrypted_feed(&feed_id, 7, false, false);
@@ -262,6 +304,7 @@ int main(void) {
     successful_load(1);
     successful_load(4096);
     failed_loads();
+    missing_page();
     overlapping_loads(false);
     overlapping_loads(true);
     return 0;

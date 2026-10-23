@@ -264,6 +264,20 @@ int package_file_handle_response(
         goto failed;
     }
 
+    if (!load->started && size == BLOB_GET_RESPONSE_SIZE) {
+        BlobGetStatus status;
+        if (parse_blob_get_response(&status, bytes, (size_t)size) != 0) {
+            goto failed;
+        }
+
+        // Delivery ended normally. Discard staging before reporting absence to the file owner.
+        *consumed = size;
+        load->result = STORAGE_NOT_FOUND;
+        cli->net.states[id].request_started = false;
+        networker_close_context(&cli->net, id);
+        return CLIENT_NOT_FOUND;
+    }
+
     if (!load->slice_remaining) {
         // Every transport slice has the whole hash. Only the first also has the whole size.
         size_t prefix = HASH_SIZE + (load->started ? 0 : sizeof(uint64_t));

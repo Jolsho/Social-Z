@@ -21,6 +21,7 @@ typedef struct BlobSlice {
 } BlobSlice;
 
 // Assemble transfer chunks and verify the whole ciphertext hash before completing.
+// An explicit initial GET miss returns CLIENT_NOT_FOUND without modifying cached blobs.
 // Optional slice excludes transport headers; cached hits expose the whole stored blob.
 // Read the slice only after CLIENT_OK or CLIENT_PARSE_DONE.
 // Its bytes are borrowed for this call; consumers must copy anything they retain.
