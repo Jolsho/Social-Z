@@ -108,8 +108,12 @@ Hash ciphertext as it is written; seal only after preparation finishes.
 Its callback receives a sealed file session whose name contains the complete ciphertext hash.
 Preparation returns its pooled buffer before handing that session to the caller.
 Failures/cancellation close staging; a rejected close leaves the session for the caller to retry.
-The source is an exclusively borrowed, readable file session, whose callback is restored afterward.
-It stays open; the caller decides whether to cache that plaintext under the resulting hash or close it.
+The source is an exclusively borrowed, sealed temporary plaintext session.
+After sealing ciphertext, preparation closes the source to discard temporary plaintext.
+The success callback runs only after source cleanup succeeds.
+A submitted close consumes the source session even when removal reports an error.
+Earlier failures or rejected source close restore its original callback and leave it open.
+Preparation does not create a plaintext cache entry; later reads use normal package retrieval.
 Use package_prepare_cancel() during preparation so pending source reads finish before cleanup.
 Neither complete plaintext nor ciphertext needs to be held in memory by this operation.
 The final hash is needed before sending the signed PUT header.

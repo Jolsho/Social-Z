@@ -61,12 +61,19 @@ The caller is responsible for that construction and file-writing flow.
 package_prepare() reads an already-marshaled plaintext file into one pooled chunk buffer.
 It encrypts each chunk in place and writes temporary ciphertext.
 Its callback returns a sealed ciphertext session and the complete ciphertext hash.
-Preparation borrows the source session exclusively and restores its callback before completion.
+Preparation borrows a sealed temporary plaintext source exclusively.
+After sealing ciphertext, it closes the source and discards temporary plaintext before reporting success.
+A submitted source close consumes its session even when removal reports an error.
+Earlier failures or a rejected source close restore the original source callback and leave it open.
+Preparation does not populate the plaintext cache; later reads use package_get_file().
 Use package_prepare_cancel() to wait for outstanding source reads before discarding output.
 blob_put_file() uploads the sealed ciphertext through bounded networking buffers.
 The caller closes temporary ciphertext after acknowledgement, or retains it for an explicit retry.
-post_publish() uploads the package before uploading its changed feed page.
-It replaces the live page only after both acknowledgements and retains staging on failure for retry.
+post_publish() uploads the changed feed page before its referenced package.
+Rollover uploads the changed directory first.
+The live feed stays unchanged until every required upload is acknowledged.
+Failure retains the staged page and exact ciphertext for retry.
+Successful publication installs the staged feed state; opening the package later uses normal retrieval.
 
 ## Limits
 
@@ -89,4 +96,4 @@ File preparation and retrieval use pooled chunks rather than complete payload al
 
 - Define the post-data blob and attachment-reference format.
 - Connect package construction and plaintext file writing to user actions.
-- Add feed rollover and recipient voucher delivery to publication.
+- Add recipient voucher delivery to publication.

@@ -129,7 +129,7 @@ AGREED: FEEDS AND PACKAGES
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Recipient-page partitioning remains open.
     feed_create saves the directory reference before uploading empty page 0.
-    Directory acknowledgement installs local membership, which survives later page-upload failure.
+    Local membership is installed only after directory and page uploads both succeed.
     It generates one random feed ID; retries preserve the ID and exact encrypted snapshots.
     Save references before their content, preserving feed IDs and package hashes across restart.
     In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
@@ -166,7 +166,9 @@ AGREED: FEEDS AND PACKAGES
     Client FileSystem session tracking, host submission, completion routing, and polling are implemented.
     Host callbacks run on the client thread; workers synchronize their completion handoff.
     package_prepare reads an already-marshaled plaintext file and returns a sealed ciphertext file/hash.
-    It borrows the source session until completion and uses one pooled buffer for reads/encryption/writes.
+    It uses one pooled buffer for reads/encryption/writes.
+    After sealing ciphertext, preparation closes and discards temporary plaintext before success.
+    Preparation does not populate the plaintext cache; later reads use normal package retrieval.
     blob_put_file uploads sealed ciphertext through the networking buffer and leaves file cleanup to its caller.
     Cache-first encrypted blob retrieval uses two pooled buffers and response pause/resume.
     PackageFile retains a pinned plaintext reader and blob sizes/offsets; payloads are read in bounded slices.
@@ -278,9 +280,14 @@ AGREED: INCOMING FEED DELIVERY
 PROPOSED: PUBLICATION AND REDEMPTION
     Client post_publish uploads its feed reference before the prepared package.
     Rollover saves the directory reference first, then the new page, then the package.
-    Local references advance on their own acknowledgements and survive later failures.
-    On rollover, advancing the directory also installs the staged page in the local feed cache.
-    That client need not fetch its new page while the remote page upload is pending.
+    Publication owns staged pages and directory changes until every upload is acknowledged.
+    Only final success installs the new live feed state.
+    Failure leaves the previous live feed unchanged and retains ciphertext and staging for retry.
+    Progress indicators can expose unfinished publication later; no UI work is required now.
+    DEFERRED: initialize a node upload batch declaring all objects to be uploaded.
+    The node stages those objects temporarily and exposes the batch together after every upload completes.
+    This would prevent other devices from reading partially published feed/package changes.
+    Revisit with node integration; keep the current request protocol unchanged for now.
     Explicit retries retain exact ciphertext and restart the failed upload from byte zero.
     Voucher publication remains unfinished.
     Prepare the package locally to obtain its hash before saving its reference.

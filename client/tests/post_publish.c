@@ -74,9 +74,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
             host.directory_requests++;
         } else {
             PostPublication* publication = cli->net.states[id].context;
-            Feed* target = &cli->feeds.items[publication->feed_index];
-            uint64_t number = cli->feeds.directory.entries[publication->feed_index].current_page_number;
-            FeedPage* page = feed_find_page(target, number);
+            FeedPage* page = &publication->page;
             assert(page && page->size && host.feed_requests);
             HashT package;
             post_get_package_hash(page->posts + (page->size - 1) * POST_SIZE, &package);
@@ -381,19 +379,20 @@ static void destroy(struct Client* cli, PostPublication* publication) {
 
 // This checks visible references, not merely the operation's internal phase.
 static void reference_state(struct Client* cli, bool rollover, int phase) {
+    bool complete = phase == POST_PUBLISH_DONE;
     Feed* feed = &cli->feeds.items[0];
-    uint64_t current = rollover && phase != POST_PUBLISH_DIRECTORY ? 9 : 8;
+    uint64_t current = rollover && complete ? 9 : 8;
     assert(cli->feeds.directory.entries[0].current_page_number == current);
     assert(feed->current_page_number == current);
     if (rollover) {
         FeedPage* page = feed_find_page(feed, 9);
-        assert((page != NULL) == (phase != POST_PUBLISH_DIRECTORY));
+        assert((page != NULL) == complete);
         if (page) {
             assert(page->size == 1);
         }
         assert(feed_find_page(feed, 8)->size == FEED_PAGE_MAX_POSTS);
     } else {
-        assert(feed_find_page(feed, 8)->size == (phase == POST_PUBLISH_PACKAGE ? 2 : 1));
+        assert(feed_find_page(feed, 8)->size == (complete ? 2 : 1));
     }
 }
 
@@ -417,6 +416,8 @@ static void publication_flow(bool rollover, int failed_phase, int failure, bool 
     assert(post_publish(
         cli, &publication, host.file, &feed_id, post, published, &host.callbacks
     ) == CLIENT_OK);
+    reference_state(cli, rollover, publication.phase);
+    assert(!host.feed_requests && !host.directory_requests && !host.package_requests);
     host.immediate = immediate;
     host.destroy_on_ready = immediate;
     if (immediate) {
@@ -468,7 +469,7 @@ static void publication_flow(bool rollover, int failed_phase, int failure, bool 
     }
     assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
     assert(memcmp(&cli->account, &original, sizeof(original)) == 0);
-    reference_state(cli, rollover, POST_PUBLISH_PACKAGE);
+    reference_state(cli, rollover, POST_PUBLISH_DONE);
     assert(!publication.ciphertext.b && !publication.directory_ciphertext.b);
     assert(host.package_requests == 1 + (failed_phase == POST_PUBLISH_PACKAGE));
     assert(host.feed_requests == 1 + (failed_phase == POST_PUBLISH_FEED));
@@ -527,7 +528,7 @@ static void cancel_pending_read(bool destroy_on_ready) {
     complete_file(cli);
     client_poll(cli);
     assert(host.callbacks == 1 && host.result == CLIENT_ERR && !publication.request);
-    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 2);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     destroy(cli, &publication);
 }
 
@@ -602,7 +603,7 @@ static void full_networker(void) {
     assert(respond(cli, context, true) == CLIENT_PARSE_DONE);
     assert(publication.phase == POST_PUBLISH_PACKAGE && publication.request == context);
     assert(!host.callbacks && !host.package_requests);
-    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 2);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     return_buffer(cli, context);
     drive_upload(cli, &publication);
     assert(respond(cli, publication.request, true) == CLIENT_PARSE_DONE);
@@ -642,7 +643,7 @@ static void cancelled_between_uploads(void) {
     assert(!host.aborts);
     assert(memcmp(held->b, copy, held->size) == 0);
     free(copy);
-    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 2);
+    assert(feed_find_page(&cli->feeds.items[0], 8)->size == 1);
     return_buffer(cli, id);
     assert(cli->net.states[id].state == CON_DEAD && host.callbacks == 1);
     destroy(cli, &publication);

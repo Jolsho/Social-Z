@@ -83,7 +83,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 int request_end(struct Client* cli, ContextID id) {
     Upload* upload = &host.uploads[host.active];
     assert(upload->received == upload->request.data.blob.ciphertext_size);
-    assert(cli->feeds.directory.size == host.initial_count + (host.active == 0));
+    assert(cli->feeds.directory.size == host.initial_count);
     Hasher hasher = new_hasher();
     hash_update(&hasher, upload->bytes, upload->received);
     HashT hash = hash_finalize(&hasher);
@@ -209,6 +209,7 @@ static void successful(bool existing, bool immediate) {
     host.immediate = immediate;
     host.destroy_on_ready = immediate;
     assert(!feed_collection_find(&cli->feeds, &id));
+    assert(!host.requests[0] && !host.requests[1]);
     if (immediate) {
         for (size_t turns = 0; creation.request; turns++) {
             assert(turns < 8);
@@ -220,7 +221,7 @@ static void successful(bool existing, bool immediate) {
             drive_upload(cli, &creation);
             assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
             if (phase == FEED_CREATE_DIRECTORY) {
-                assert(feed_collection_find(&cli->feeds, &id));
+                assert(!feed_collection_find(&cli->feeds, &id));
                 client_poll(cli);
                 assert(!host.requests[0]); // The old host copy must return before the next PUT.
             }
@@ -260,9 +261,8 @@ static void retry_failure(int failed_phase, bool cancel) {
         assert(respond(cli, creation.request, false) == CLIENT_ERR);
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR);
-    bool referenced = failed_phase == FEED_CREATE_PAGE;
-    assert(cli->feeds.directory.size == 2 + referenced);
-    assert((feed_collection_find(&cli->feeds, &id) != NULL) == referenced);
+    assert(cli->feeds.directory.size == 2);
+    assert(!feed_collection_find(&cli->feeds, &id));
     return_buffer(cli);
     assert(feed_create_retry(cli, &creation) == CLIENT_OK);
     drive_upload(cli, &creation);
@@ -288,7 +288,7 @@ static void abandoned_page(void) {
     HashT id = creation.entry.id;
     drive_upload(cli, &creation);
     assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
-    assert(feed_collection_find(&cli->feeds, &id));
+    assert(!feed_collection_find(&cli->feeds, &id));
     assert(!host.requests[0]); // The reference is saved before any page upload begins.
 
     Upload* directory_upload = &host.uploads[1];

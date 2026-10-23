@@ -113,19 +113,6 @@ int feed_create_handle_response(
     }
 
     if (creation->phase == FEED_CREATE_DIRECTORY) {
-        // Keep the saved reference visible even if page upload fails or the client restarts.
-        // Reserved capacity makes these insertions independent of allocation failures.
-        FeedCollection* feeds = &cli->feeds;
-        size_t index = creation->index;
-        size_t following = feeds->directory.size - index;
-        memmove(feeds->items + index + 1, feeds->items + index, following * sizeof(Feed));
-        memmove(feeds->directory.entries + index + 1, feeds->directory.entries + index,
-                following * sizeof(FeedDirectoryEntry));
-        feeds->items[index] = creation->feed;
-        feeds->directory.entries[index] = creation->entry;
-        feeds->directory.size++;
-        creation->feed = (Feed){0};
-
         creation->phase = FEED_CREATE_PAGE;
         state->request_started = false;
         if (prepare_feed_creation_upload(cli, creation) == CLIENT_OK) {
@@ -135,6 +122,20 @@ int feed_create_handle_response(
         }
         return CLIENT_PARSE_DONE;
     }
+
+    // Both remote writes succeeded. Move the staged feed into the live collection.
+    // Reserved capacity makes these insertions independent of allocation failures.
+    FeedCollection* feeds = &cli->feeds;
+    size_t index = creation->index;
+    size_t following = feeds->directory.size - index;
+    memmove(feeds->items + index + 1, feeds->items + index, following * sizeof(Feed));
+    memmove(feeds->directory.entries + index + 1, feeds->directory.entries + index,
+            following * sizeof(FeedDirectoryEntry));
+    feeds->items[index] = creation->feed;
+    feeds->directory.entries[index] = creation->entry;
+    feeds->directory.size++;
+    creation->feed = (Feed){0};
+
     creation->phase = FEED_CREATE_DONE;
     creation->result = CLIENT_PARSE_DONE;
     networker_close_context(&cli->net, id);
@@ -172,7 +173,7 @@ int feed_create(
         goto fail;
     }
 
-    // Build a separate directory snapshot; live membership remains unchanged until acknowledgement.
+    // Build the upload snapshot before installing local membership.
     FeedDirectory directory = {.size = cli->feeds.directory.size + 1};
     directory.entries = malloc(directory.size * sizeof(*directory.entries));
     if (!directory.entries) {

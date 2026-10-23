@@ -22,10 +22,27 @@ typedef struct PackagePreparation {
     Buffer buffer; // Shared by source reads and output writes; only one is pending at a time.
     uint64_t expected_size;
     bool final, canceled;
+    bool source_closed; // Closing after encryption discards the temporary plaintext.
     StorageResult result;
     FileReadyCallback ready;
     void* context;
 } PackagePreparation;
+
+static void finish_preparation(struct Client* cli, PackagePreparation* preparation);
+
+// Discard the plaintext source before handing the sealed ciphertext to its owner.
+static void plaintext_closed_callback(struct Client* cli, StorageID id, void* context) {
+    PackagePreparation* preparation = context;
+    FileSession* source = &cli->fs.sessions[id];
+    preparation->source_closed = source->state == FS_FINISHED;
+    preparation->result = source->result;
+
+    if (!preparation->canceled && source->result == STORAGE_OK) {
+        finish_preparation(cli, preparation);
+    } else {
+        filesystem_close(&cli->fs, preparation->output);
+    }
+}
 
 static void release_preparation(struct Client* cli, PackagePreparation* preparation) {
     if (preparation->buffer.b) {
@@ -105,7 +122,10 @@ static void ciphertext_file_ready_callback(struct Client* cli, StorageID id, voi
             if (session->size != preparation->expected_size) {
                 goto failed;
             }
-            goto finished;
+            // Retain only ciphertext during upload; later reads use normal package retrieval.
+            cli->fs.sessions[preparation->source].on_ready = plaintext_closed_callback;
+            filesystem_close(&cli->fs, preparation->source);
+            return;
 
         default:
             assert(!"Unexpected package preparation completion");
@@ -117,28 +137,36 @@ failed:
     filesystem_close(&cli->fs, id);
     return;
 
-finished: {
-        // No read/write is pending here. Restore the borrowed source before notifying its owner.
-        FileSession* source = &cli->fs.sessions[preparation->source];
+finished:
+    finish_preparation(cli, preparation);
+}
+
+static void finish_preparation(struct Client* cli, PackagePreparation* preparation) {
+    StorageID id = preparation->output;
+    FileSession* session = &cli->fs.sessions[id];
+
+    // Earlier failures return the source; successful source close releases its session.
+    FileSession* source = &cli->fs.sessions[preparation->source];
+    if (!preparation->source_closed) {
         source->on_ready = preparation->source_ready;
         source->context = preparation->source_context;
         source->buffer = NULL;
-
-        FileReadyCallback ready = preparation->ready;
-        void* owner = preparation->context;
-        session->canceled = preparation->canceled;
-        if (preparation->canceled) {
-            session->result = STORAGE_ERROR;
-        } else if (preparation->result != STORAGE_OK) {
-            session->result = preparation->result;
-        }
-
-        session->on_ready = ready;
-        session->context = owner;
-        session->buffer = NULL;
-        release_preparation(cli, preparation);
-        ready(cli, id, owner);
     }
+
+    FileReadyCallback ready = preparation->ready;
+    void* owner = preparation->context;
+    session->canceled = preparation->canceled;
+    if (preparation->canceled) {
+        session->result = STORAGE_ERROR;
+    } else if (preparation->result != STORAGE_OK) {
+        session->result = preparation->result;
+    }
+
+    session->on_ready = ready;
+    session->context = owner;
+    session->buffer = NULL;
+    release_preparation(cli, preparation);
+    ready(cli, id, owner);
 }
 
 int package_prepare(
@@ -149,7 +177,8 @@ int package_prepare(
         return CLIENT_ERR;
     }
     FileSession* input = &cli->fs.sessions[source];
-    if (input->state != FS_IDLE || !input->readable || input->canceled ||
+    if (input->state != FS_IDLE || input->mode != STORAGE_CREATE ||
+        !input->readable || input->canceled ||
         input->size > SZ_PACKAGE_CIPHERTEXT_MAX) {
         return CLIENT_ERR;
     }

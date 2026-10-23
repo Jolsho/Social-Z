@@ -38,21 +38,22 @@ Transport errors and invalid ciphertext do not count as an absent directory.
 feed_create() starts with a zeroed, caller-owned FeedCreation and an audience mode.
 It generates one random feed ID and prepares an empty page 0.
 The client first uploads a directory snapshot containing its entry, then uploads the encrypted page.
-The directory acknowledgement makes the feed visible locally before page upload begins.
+The new feed remains owned by FeedCreation until both uploads are acknowledged.
+Only then does it join the live collection with its empty page 0.
 Existing feeds and their loaded pages are preserved.
 SELECTED starts with no recipients; recipient-list population remains separate work.
 
 One networking context points directly to FeedCreation through both PUTs.
 Its sender uses the existing blob uploader for bytes; no extra host hooks are needed.
 Failure or cancellation retains staging for feed_create_retry().
-Once the directory is acknowledged, its entry remains visible even if page upload fails.
+Failure or cancellation leaves live membership unchanged.
 Retries preserve the feed ID, labels, ciphertext, and the first unacknowledged phase.
 feed_create_destroy() releases staging once no attempt is active.
 Retry state is currently in memory and does not survive restart.
 The saved directory preserves the feed ID across restart, even when its page upload never completes.
 A missing page can be repaired later after an explicit unavailable response; that repair remains to be implemented.
 The caller serializes directory changes and operations borrowing Feed pointers through completion or retry.
-Collection capacity is reserved before sending, so installing an acknowledged entry cannot allocate.
+Collection capacity is reserved before queuing, so the final local installation cannot allocate.
 
 ## Layout
 
@@ -136,13 +137,15 @@ Feed pages fit one encrypted chunk; large packages use file-backed preparation a
 post_publish() takes a prepared package file, a feed ID, and one packed post entry.
 It stages an append to the selected feed's latest loaded page without changing live posts.
 For an existing page, upload the changed page before its referenced package.
-The page acknowledgement installs the post reference locally, even if package upload later fails.
+The changed page remains staged until every upload is acknowledged.
 A full page starts the next numbered page with just the new post.
 On rollover, save the directory's new current page number first, then the new page, then the package.
-Each reference acknowledgement updates its local counterpart; later failure does not roll it back.
-On rollover, advancing the directory also caches the new page before its upload begins.
-The uploading client can read that page locally while its remote PUT is pending.
-Local feed capacity is reserved before upload so final installation needs no allocation.
+After the final acknowledgement, move the staged page into the live feed and advance its directory entry.
+Until then, readers continue using the previous live page and directory metadata.
+Failure or cancellation leaves that live state untouched and retains staging for explicit retry.
+Package preparation retains only temporary ciphertext; publication does not require cached plaintext.
+Opening the package later uses normal cache-or-network retrieval.
+Local feed capacity is reserved before queuing so final installation needs no allocation.
 The caller serializes collection, directory, and feed changes while publication or retry is pending.
 The staged page number derives the same feed label across attempts.
 

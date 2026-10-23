@@ -163,29 +163,22 @@ int post_publish_handle_response(
         return CLIENT_ERR;
     }
 
-    Feed* feed = &cli->feeds.items[publication->feed_index];
     if (publication->phase == POST_PUBLISH_DIRECTORY) {
-        uint64_t page_number = publication->page.page_number;
-        // Advancing the directory exposes this page locally, even while its PUT is pending.
-        if (feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
-            networker_close_context(&cli->net, id);
-            return CLIENT_ERR;
-        }
-        cli->feeds.directory.entries[publication->feed_index].current_page_number = page_number;
-        feed->current_page_number = page_number;
         publication->phase = POST_PUBLISH_FEED;
     } else if (publication->phase == POST_PUBLISH_FEED) {
-        // The node now has the post reference. Keep it locally even if its package upload fails.
-        // Rollover already moved its page into the cache when the directory advanced.
-        if (publication->page.posts &&
-            feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
-            networker_close_context(&cli->net, id);
-            return CLIENT_ERR;
-        }
         publication->phase = POST_PUBLISH_PACKAGE;
         borrow_publication_file(cli, publication);
     } else {
         restore_publication_file(cli, publication);
+
+        // All remote writes are acknowledged. Only now expose the staged page locally.
+        // Rollover reserved capacity before sending, so this final move cannot allocate.
+        Feed* feed = &cli->feeds.items[publication->feed_index];
+        uint64_t number = publication->page.page_number;
+        int stored = feed_store_page(feed, &publication->page);
+        assert(stored == FEED_PAGE_OK);
+        cli->feeds.directory.entries[publication->feed_index].current_page_number = number;
+        feed->current_page_number = number;
         publication->phase = POST_PUBLISH_DONE;
     }
 
@@ -281,7 +274,7 @@ int post_publish(
                directory.size * sizeof(*directory.entries));
         directory.entries[feed_index].current_page_number = publication->page.page_number;
 
-        // Snapshot the changed directory without altering live metadata before acknowledgement.
+        // The directory snapshot is uploaded first; live metadata stays unchanged until success.
         Buffer* header = &publication->directory_ciphertext;
         size_t plaintext_size = FEED_DIRECTORY_HEADER_SIZE +
             directory.size * FEED_DIRECTORY_ENTRY_SIZE;

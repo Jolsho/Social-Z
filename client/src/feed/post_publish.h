@@ -29,7 +29,7 @@ typedef struct PostPublication {
     StorageID file; // Borrowed prepared ciphertext; caller closes it after publication/retry.
     HashT package_hash, feed_hash;
     HashT feed_label; // Snapshot the destination label so retries address the same slot.
-    FeedPage page; // Moves into the cache when its directory/page reference is acknowledged.
+    FeedPage page; // Owned staging; moves into the live feed only after every PUT succeeds.
     Buffer ciphertext; // Encrypted page retained unchanged across failed attempts.
     Buffer directory_ciphertext; // Empty without rollover; exact directory bytes retained for retry.
     HashT directory_hash;
@@ -52,7 +52,8 @@ typedef struct PostPublication {
 // The prepared file's hash and account identity must match the post metadata.
 // Caller serializes collection, directory, and feed changes through completion and retries.
 // Save references before content: optional directory rollover, then feed page, then package.
-// An acknowledged reference remains installed if a later write fails or is canceled.
+// Live pages and directory metadata stay unchanged until every write is acknowledged.
+// Failure/cancellation retains staging and ciphertext for retry; no local rollback is needed.
 // A full page starts the next numbered page; UINT64_MAX cannot advance.
 // Do not close or modify the prepared file while this publication may still need it.
 // CLIENT_OK queues work; ready reports CLIENT_PARSE_DONE or CLIENT_ERR for that attempt.

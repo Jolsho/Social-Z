@@ -263,8 +263,7 @@ static void close_file(struct Client* cli, StorageID id) {
     client_poll(cli);
 }
 
-static void verify(StorageID source, StorageID output, const Key* key, Completion* completion) {
-    File* plaintext = &host.files[source];
+static void verify(const File* plaintext, StorageID output, const Key* key, Completion* completion) {
     File* ciphertext = &host.files[output];
     Hasher hasher = new_hasher();
     hash_update(&hasher, ciphertext->bytes, ciphertext->size);
@@ -302,6 +301,10 @@ static void round_trip(size_t size) {
     Completion source_completion = {0}, completion = {0};
     StorageID source = source_file(cli, size, &source_completion);
     size_t source_calls = source_completion.calls;
+    File plaintext = {.size = host.files[source].size};
+    plaintext.bytes = malloc(plaintext.size);
+    assert(plaintext.bytes);
+    memcpy(plaintext.bytes, host.files[source].bytes, plaintext.size);
     Key key = {{7}};
     StorageID output;
     size_t available = cli->pool.buckets[2].available;
@@ -312,12 +315,12 @@ static void round_trip(size_t size) {
     assert(completion.result == STORAGE_OK && completion.call == FILE_SEAL);
     assert(completion.state == FS_IDLE && cli->fs.sessions[output].readable);
     assert(cli->pool.buckets[2].available == available && source_completion.calls == source_calls);
-    assert(cli->fs.sessions[source].on_ready == ready);
-    assert(cli->fs.sessions[source].context == &source_completion);
+    assert(cli->fs.sessions[source].state == FS_FREE && !host.files[source].exists);
     assert(!cli->fs.cache.entries.size && !cli->fs.cache.bytes);
-    verify(source, output, &key, &completion);
+    verify(&plaintext, output, &key, &completion);
+    free(plaintext.bytes);
 
-    // Both files retain their owner's callback for subsequent reads/close.
+    // The prepared ciphertext retains its owner's callback for subsequent reads/close.
     uint8_t bytes[5];
     Buffer buffer = {.b = bytes, .cap = sizeof(bytes), .size = sizeof(bytes)};
     filesystem_read(&cli->fs, output, 0, &buffer);
@@ -326,14 +329,13 @@ static void round_trip(size_t size) {
     assert(completion.calls == 2 && completion.call == FILE_READ);
     assert(memcmp(bytes, host.files[output].bytes, sizeof(bytes)) == 0);
     close_file(cli, output);
-    close_file(cli, source);
-    assert(completion.calls == 3 && source_completion.calls == source_calls + 1);
+    assert(completion.calls == 3 && source_completion.calls == source_calls);
     assert(!cli->fs.active_count);
     destroy_client(cli);
 }
 
 static void failures_and_cancellation(void) {
-    for (size_t scenario = 0; scenario < 11; scenario++) {
+    for (size_t scenario = 0; scenario < 14; scenario++) {
         struct Client* cli = setup();
         Completion source_completion = {0}, completion = {0};
         StorageID source = source_file(cli, 1, &source_completion);
@@ -374,29 +376,52 @@ static void failures_and_cancellation(void) {
                 assert(cli->pool.buckets[2].available == available - 1);
                 break;
             case 10: host.fail = FILE_READ; break;
+            case 11: host.fail = FILE_CLOSE; break;
+            case 12:
+                while (host.pending != FILE_CLOSE) {
+                    complete(cli);
+                    client_poll(cli);
+                }
+                assert(package_prepare_cancel(cli, output) == CLIENT_OK);
+                break;
+            case 13:
+                while (host.pending != FILE_SEAL) {
+                    complete(cli);
+                    client_poll(cli);
+                }
+                host.reject_close = true;
+                break;
         }
 
         drive(cli, &completion);
         assert(completion.result != STORAGE_OK);
         assert(cli->pool.buckets[2].available == available);
-        assert(cli->fs.sessions[source].on_ready == ready);
-        assert(cli->fs.sessions[source].context == &source_completion);
-        assert(cli->fs.sessions[source].state == FS_IDLE && host.files[source].exists);
-        if (scenario == 0 || scenario == 1 || scenario == 2 || scenario == 6 || scenario == 10) {
+        bool consumed = scenario == 11 || scenario == 12;
+        if (consumed) {
+            assert(cli->fs.sessions[source].state == FS_FREE && !host.files[source].exists);
+        } else {
+            assert(cli->fs.sessions[source].on_ready == ready);
+            assert(cli->fs.sessions[source].context == &source_completion);
+            assert(cli->fs.sessions[source].state == FS_IDLE && host.files[source].exists);
+        }
+        if (scenario == 0 || scenario == 1 || scenario == 2 || scenario == 6 ||
+            scenario == 10 || scenario == 11) {
             assert(completion.result == STORAGE_FULL);
         }
-        if (scenario == 5 || scenario == 7 || scenario == 8 || scenario == 9) {
+        if (scenario == 5 || scenario == 7 || scenario == 8 || scenario == 9 || scenario == 12) {
             assert(completion.canceled);
         }
-        if (scenario == 6) {
+        if (scenario == 6 || scenario == 13) {
             assert(host.files[output].exists && completion.state == FS_IDLE);
             host.reject_close = false;
             close_file(cli, output);
             assert(completion.calls == 2);
         }
-        assert(!host.files[output].exists && cli->fs.active_count == 1);
+        assert(!host.files[output].exists && cli->fs.active_count == !consumed);
         host.fail = FILE_NONE;
-        close_file(cli, source);
+        if (!consumed) {
+            close_file(cli, source);
+        }
         assert(!cli->fs.active_count && !cli->fs.cache.entries.size);
         destroy_client(cli);
     }
@@ -488,7 +513,7 @@ static void upload_file(bool inline_callbacks) {
     assert(upload.calls == 1 && upload.result == CLIENT_PARSE_DONE);
     assert(cli->fs.sessions[file].on_ready == ready && cli->fs.sessions[file].context == &completion);
     close_file(cli, file);
-    close_file(cli, source);
+    assert(cli->fs.sessions[source].state == FS_FREE);
     destroy_client(cli);
 }
 
@@ -536,7 +561,7 @@ static void canceled_or_failed_file_read(void) {
         assert(cli->fs.sessions[file].on_ready == ready);
         host.fail = FILE_NONE;
         close_file(cli, file);
-        close_file(cli, source);
+        assert(cli->fs.sessions[source].state == FS_FREE);
         destroy_client(cli);
     }
 }
@@ -556,7 +581,7 @@ static void cancel_retained_upload_buffer(void) {
 
     // No file read is pending: files may close while transport still retains its header copy.
     close_file(cli, file);
-    close_file(cli, source);
+    assert(cli->fs.sessions[source].state == FS_FREE);
     assert(transport.pending && cli->net.send_buffers[id].b);
     return_send_buffer(cli);
     assert(cli->net.states[id].state == CON_DEAD && !cli->net.send_buffers[id].b);
