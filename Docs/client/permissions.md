@@ -10,11 +10,11 @@ These helpers are not part of the host API.
 The plaintext starts with version:u16=1 in big-endian order.
 It continues with source_feed_id:32, destination_feed_id:32, and invitation_hash:32.
 These fields occupy 98 bytes.
-CONTACT permissions require all three fields zero.
+CONTACT permissions have no body and do not use the body helpers.
 FEED permissions retain both feed identities and the invitation being accepted.
 
-The 256-byte Perm.data contains a 24-byte secretstream header and a 232-byte final ciphertext record.
-The record encrypts 215 plaintext bytes: the 98-byte layout and 117 zero padding bytes.
+The 139-byte Perm.data contains a 24-byte secretstream header and a 115-byte final ciphertext record.
+The record encrypts exactly the 98-byte layout, without padding.
 Encryption reuses the existing buffer crypto helper, with a fresh stream header each time.
 The outer eight-byte nonce identifies the permission; it is not the stream header.
 The additional data is "sz/permission-body" without its terminator, followed by the permission's canonical 74-byte public prefix.
@@ -29,15 +29,16 @@ The caller then signs hash_perm() with the giver's signing key.
 Re-encrypting a body requires signing the permission again.
 
 On receipt, verify the expected identities and giver's signature before trusting its contents.
-decrypt_permission_body() authenticates the final record, checks the version and zero padding, and copies the fields into PermissionBody.
-It rejects feed metadata in a CONTACT body.
+decrypt_permission_body() authenticates the final record, checks the version, and copies the fields into PermissionBody.
+Both body helpers reject CONTACT permissions; those are signed directly.
 Body decryption does not itself verify the outer signature or establish that a grant is registered.
 Those checks belong to the receiving operation and node admission respectively.
 
 Both helpers use bounded stack scratch, clear plaintext and crypto state, and return 0 or -1.
 Failure leaves the caller's output unchanged.
 No keys or borrowed inputs are retained, and no complete client or network context is needed.
-Contact pages, recipient pages, invitation exchange, and admission remain to be connected.
+Contact page codecs are in contacts/.
+Network loading, recipient pages, invitation exchange, and admission remain to be connected.
 
 ## References
 

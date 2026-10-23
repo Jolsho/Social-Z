@@ -13,9 +13,9 @@ typedef struct PermissionBody {
     HashT invitation_hash;
 } PermissionBody;
 
-/* Client-only plaintext: version:u16=1, then the three 32-byte fields above.
- * CONTACT requires all fields zero; FEED carries the source, destination, and invitation.
- * Zero padding fills one final encrypted record inside Perm.data[256].
+/* FEED-only plaintext: version:u16=1, then the three 32-byte fields above.
+ * One final encrypted record and its stream header fill Perm.data[139], without padding.
+ * CONTACT has no body and must be signed directly, without calling these helpers.
  * The giver, recipient, kind, and outer nonce are authenticated alongside the body.
  * Supply an already-derived shared peer key; no keys or borrowed inputs are retained.
  * Fill the public fields and fresh outer nonce before encrypting, then sign hash_perm().

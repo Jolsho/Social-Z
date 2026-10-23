@@ -122,7 +122,7 @@ AGREED: FEEDS AND PACKAGES
     Each feed has a stable identity and its own paged list of recipients and permissions.
     An empty recipient list delivers to nobody; remove the ALL/SELECTED audience distinction.
     Keep account-wide contacts separately, for choosing whom to invite.
-    Contact entries are fixed-size; feed-recipient entries vary with their permission counts.
+    Contact and feed-recipient entries vary with their permission counts.
     Store private contact and recipient pages as encrypted blobs.
     Derive feed-recipient labels from feed identity and page index.
     The current FeedDirectory codec still has audience mode; remove it when implementing this model.
@@ -215,13 +215,29 @@ ENCRYPTION AND TRANSFER CHUNKS
 AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Implement contacts and feed recipients independently; no shared base struct or generic list abstraction.
     Reuse the earlier list design as a starting point, then let each implementation evolve separately.
-    Account-wide contacts have fixed-size entries: public key, full contact permission received, and hash of the contact permission issued.
+    Account-wide contacts contain public key, full contact permission received, and hash of the contact permission issued.
+    Follow those fields with an issued feed permission count:u32 and that many permission hashes.
+    Full feed permissions received stay in source-feed recipient lists, without duplication in contacts.
+    Each contact also has a locally editable display name, limited to 64 bytes of valid UTF-8.
+    Encode the name as length:u8 followed by exactly that many bytes, without padding.
+    Reject names exceeding the byte limit rather than silently truncating them.
+    A contact occupies 207 + name_length + 32 * issued_feed_permission_count bytes.
+    Load contacts into a flat in-memory array sorted by public key; use binary search for exact key lookup.
+    Search display names with a linear scan; duplicate display names are allowed.
+    Persist contacts in variable-length pages under stable page labels; edits rewrite only the affected page.
+    Contact pages may grow; they do not have a fixed 64 KiB byte limit.
+    Track page membership only in memory, assigning it from the page header during parsing.
+    Marshal page members independently of their positions in the public-key-sorted array.
+    A page may contain one contact; automatic splitting and merging are deferred.
+    Plaintext contact pages use version:u16=1, kind:u16=5, page_number:u64, count:u32, then entries.
+    Parse pages into the sorted contact list; reject duplicate keys and grants not addressed to the owner.
+    Contact page networking, deterministic labels, and account integration remain pending.
     Present the received permission when sending to that peer; retain the issued hash for local revocation.
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
-    Extend the existing outer permission with a public, signed kind; keep its encrypted body fixed-size.
+    The public, signed permission kind determines whether an encrypted body follows.
     Alice sends Bob a small signed invitation whose private feed information is encrypted for him.
     Bob returns that invitation followed by his signed permission for the source/destination relationship.
     Feed invitations have no automatic expiry.
@@ -244,26 +260,33 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Removing a contact invalidates all feed permissions associated with that contact relationship.
     Remove that peer and its permissions from every local feed-recipient list; stop deliveries under invalidated grants.
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
-    This requires durable grant invalidation, not only removing client-list entries; the exact mechanism remains to be implemented.
-    Contacts and per-feed recipient labels and lookup indexes still need definition.
+    Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
+    Retain pending revocation hashes until the node acknowledges removal.
+    Contacts and per-feed recipient labels and detailed lookup formats still need definition.
 
 
 PERMISSIONS AND VOUCHERS
-    Target permission outer format: giver, recipient, kind:u16, nonce, encrypted_body[256], signature.
-    Its shared codec now uses an explicit 394-byte wire record, independent of native padding.
+    Permission format: giver:32, recipient:32, kind:u16, nonce:8, optional encrypted body, signature:64.
+    CONTACT has no encrypted body and occupies 138 bytes.
+    FEED has a 139-byte encrypted body and occupies 277 bytes.
+    The shared codec consumes one permission prefix and returns its kind-dependent length.
     Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
     Include both identity keys, kind, nonce, and the entire encrypted body in the signed permission hash.
     Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
     A FEED grant cannot substitute for the CONTACT grant required at peer-message admission.
-    The client body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
-    CONTACT bodies leave all three hash-sized fields zero; FEED bodies identify both feeds and the accepted invitation.
-    Zero unused plaintext space before encryption; feed IDs and invitation binding never become public outer fields.
+    The FEED plaintext body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
+    CONTACT has no private fields; its identities, kind, and nonce remain signed.
+    Feed IDs and invitation binding never become public outer fields.
     The client body helpers in permissions/permission_body.* use a supplied shared peer key and the existing buffer crypto helper.
-    The 98-byte field layout and 117 zero padding bytes form one final record inside the 256-byte data field.
+    Encrypt the 98-byte FEED body as one final record, without padding.
+    Existing encryption adds a 24-byte stream header and 17-byte record overhead, totaling 139 bytes.
     Authenticate the public identities, kind, and outer nonce with the body; verify the giver's outer signature separately.
     Body helpers neither derive peer keys nor sign permissions; operations fill outer fields, encrypt, then sign hash_perm().
     No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
     Register and revoke permission hashes in signed owner-scoped batches.
+    Planned node registry key: H(giver_public_key || hash_perm(permission)); node integration remains pending.
+    Registration and revocation derive the giver from the verified requesting owner.
+    Admission derives the same registry key from the presented permission and verifies its giver and signature.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
     Reconcile that older publication request with signed voucher delivery before node integration.
     The client's private permission list remains an ordinary encrypted blob.

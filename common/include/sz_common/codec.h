@@ -61,8 +61,10 @@ typedef struct Card {
     int     created_at;
 } __attribute__((aligned(8))) Card;
 
-#define PERM_DATA_SIZE 256
-#define PERMISSION_SIZE (2 * KEY_SIZE + 2 + NONCE_SIZE + PERM_DATA_SIZE + SIGNATURE_SIZE)
+#define PERM_DATA_SIZE 139
+#define CONTACT_PERMISSION_SIZE (2 * KEY_SIZE + 2 + NONCE_SIZE + SIGNATURE_SIZE)
+#define FEED_PERMISSION_SIZE (CONTACT_PERMISSION_SIZE + PERM_DATA_SIZE)
+#define PERMISSION_MAX_SIZE FEED_PERMISSION_SIZE
 
 typedef enum PermissionKind {
     PERMISSION_CONTACT = 1,
@@ -78,11 +80,13 @@ typedef struct Perm {
     Signature   signature;
 } __attribute__((aligned(8))) Perm;
 
-// Wire: giver:32, recipient:32, kind:u16 big-endian, nonce:8, body:256, signature:64.
-// No native padding. Return PERMISSION_SIZE on success or zero on invalid input.
-// Parse exactly one record; failed calls leave outputs unchanged. Buffers must not overlap p.
+// Wire: giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional body, signature:64.
+// CONTACT has no body (138 bytes); FEED has 139 encrypted bytes (277 bytes total).
+// Marshal requires capacity for the selected kind; parse consumes one prefix record.
+// Return bytes written/consumed or zero on failure; failed calls leave outputs unchanged.
+// Inputs and outputs must not overlap.
 HashT hash_perm(const Perm* p); // Hashes the wire fields through body, excluding signature.
-size_t marshal_perm(uint8_t out[PERMISSION_SIZE], const Perm* p);
+size_t marshal_perm(uint8_t* out, const Perm* p);
 size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p);
 
 

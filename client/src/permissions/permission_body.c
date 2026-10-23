@@ -13,7 +13,7 @@ enum {
     BODY_PLAINTEXT_SIZE = PERM_DATA_SIZE - CRYPT_HEADER_SIZE - CRYPT_RECORD_OVERHEAD,
     BODY_AD_SIZE = sizeof(body_domain) - 1 + 2 * KEY_SIZE + 2 + NONCE_SIZE,
 };
-_Static_assert(BODY_FIELDS_SIZE <= BODY_PLAINTEXT_SIZE, "Permission body capacity");
+_Static_assert(BODY_FIELDS_SIZE == BODY_PLAINTEXT_SIZE, "Permission body capacity");
 
 static void permission_body_associated_data(
     uint8_t out[BODY_AD_SIZE], const Perm* permission
@@ -31,7 +31,7 @@ static void permission_body_associated_data(
 
 int encrypt_permission_body(Perm* permission, const PermissionBody* body, const Key* key) {
     if (!permission || !body || !key ||
-        (permission->kind != PERMISSION_CONTACT && permission->kind != PERMISSION_FEED)) {
+        permission->kind != PERMISSION_FEED) {
         return -1;
     }
 
@@ -43,15 +43,11 @@ int encrypt_permission_body(Perm* permission, const PermissionBody* body, const 
     CryptCtx crypto = {0};
     int result = -1;
 
-    // Version:u16, source:32, destination:32, invitation:32; remaining plaintext stays zero.
+    // Version:u16, source:32, destination:32, invitation:32; no padding.
     record.b[1] = 1;
     memcpy(record.b + 2, body->source_feed_id.b, HASH_SIZE);
     memcpy(record.b + 34, body->destination_feed_id.b, HASH_SIZE);
     memcpy(record.b + 66, body->invitation_hash.b, HASH_SIZE);
-    if (permission->kind == PERMISSION_CONTACT &&
-        !sodium_is_zero(record.b + 2, BODY_FIELDS_SIZE - 2)) {
-        goto done;
-    }
 
     permission_body_associated_data(ad, permission);
     if (crypt_init_encrypt(&crypto, encrypted, key) == 0 &&
@@ -61,7 +57,6 @@ int encrypt_permission_body(Perm* permission, const PermissionBody* body, const 
         result = 0;
     }
 
-done:
     sodium_memzero(encrypted, sizeof(encrypted));
     crypt_clear(&crypto);
     return result;
@@ -69,7 +64,7 @@ done:
 
 int decrypt_permission_body(PermissionBody* body, const Perm* permission, const Key* key) {
     if (!body || !permission || !key ||
-        (permission->kind != PERMISSION_CONTACT && permission->kind != PERMISSION_FEED)) {
+        permission->kind != PERMISSION_FEED) {
         return -1;
     }
 
@@ -87,12 +82,6 @@ int decrypt_permission_body(PermissionBody* body, const Perm* permission, const 
     if (crypt_init_decrypt(&crypto, encrypted, key) != 0 ||
         decrypt(&crypto, &record, ad, sizeof(ad), true) != 0 ||
         record.b[0] != 0 || record.b[1] != 1) {
-        goto done;
-    }
-
-    // Reject unsupported fields, including feed metadata on a CONTACT grant.
-    size_t used = permission->kind == PERMISSION_CONTACT ? 2 : BODY_FIELDS_SIZE;
-    if (!sodium_is_zero(record.b + used, record.size - used)) {
         goto done;
     }
 

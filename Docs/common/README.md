@@ -19,14 +19,16 @@ Shared binary formats and serialization helpers.
 Includes keys, hashes, cards, permissions, and vouchers.
 [Owner updates](owner.md) add bounded records, signature inputs, and deterministic locators.
 
-Permissions have an explicit 394-byte wire format, independent of native struct padding.
-Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, encrypted body:256, and signature:64.
-PermissionKind distinguishes CONTACT=1 from FEED=2; unknown kinds and incorrect record lengths are rejected.
+Permissions use explicit wire fields, independent of native struct padding.
+CONTACT occupies 138 bytes and has no encrypted body; FEED occupies 277 bytes with a 139-byte body.
+Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional encrypted body:139, and signature:64.
+PermissionKind distinguishes CONTACT=1 from FEED=2; unknown kinds and truncated records are rejected.
 hash_perm() hashes those encoded fields through the encrypted body, excluding the signature itself.
 Changing kind therefore changes the registered hash and invalidates the signature.
 The shared codec treats the body as opaque; its [client-only encoding and encryption](../client/permissions.md) remain separate from common.
-marshal_perm() requires a PERMISSION_SIZE output buffer and returns the bytes written, or zero on failure.
-unmarshal_perm() accepts exactly one record and leaves its output unchanged on failure.
+marshal_perm() requires space for the selected kind and returns the bytes written, or zero on failure.
+unmarshal_perm() consumes one permission prefix and returns its length, leaving trailing message fields for the caller.
+unmarshal_perm() leaves its output unchanged on failure.
 
 ### crypto
 

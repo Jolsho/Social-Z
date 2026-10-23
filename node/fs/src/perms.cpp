@@ -17,13 +17,13 @@ static constexpr uint8_t ACCEPTED{ 1 };
 
 void FS::give_local(const Msg* msg, Error& e) {
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size) {
         e.code = E_MALFORMED;
         e.msg = "give_local() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     if (!locals_.contains(p.giver)) {
         e.code = E_NOTLOCAL;
@@ -54,7 +54,7 @@ void FS::give_local(const Msg* msg, Error& e) {
     m->data = grab_buff(buffers_, 
         sizeof(PktCode) + sizeof(Actors) + 
         sizeof(uint64_t) + (KEY_SIZE * 1) + 
-        PERMISSION_SIZE
+        PERMISSION_MAX_SIZE
     );
 
     FS_PATH p1 = FS_GIVE;
@@ -72,13 +72,13 @@ void FS::give_local(const Msg* msg, Error& e) {
 void FS::give_remote(const Msg* msg, Error& e) {
 
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size) {
         e.code = E_MALFORMED;
         e.msg = "give_remote() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     if (!locals_.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
@@ -104,7 +104,7 @@ void FS::give_remote(const Msg* msg, Error& e) {
     }
     m->priority = PRIORITY_WORK;
     m->too = ACTOR_DB;
-    m->data = grab_buff(buffers_, sizeof(DB_PATH) + PERMISSION_SIZE);
+    m->data = grab_buff(buffers_, sizeof(DB_PATH) + PERMISSION_MAX_SIZE);
 
     DB_PATH p1 = DB_PERM_INSERT;
     vec_write(m->data, &p1, sizeof(DB_PATH));
@@ -115,13 +115,14 @@ void FS::give_remote(const Msg* msg, Error& e) {
 /// Remote accepts or denies a permission we offered them.
 void FS::settle_remote(const Msg* msg, Error& e) {
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE + 1 + SIGNATURE_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size ||
+        vec_remaining(msg->data) < permission_size + 1 + SIGNATURE_SIZE) {
         e.code = E_MALFORMED;
         e.msg = "settle_remote() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
     
     HashT p_hash = hash_perm(&p);
 
@@ -182,19 +183,19 @@ void FS::settle_remote(const Msg* msg, Error& e) {
     m->priority = PRIORITY_WORK;
     m->too = ACTOR_SZ;
     m->code = mcode;
-    m->data = grab_buff(buffers_, PERMISSION_SIZE);
+    m->data = grab_buff(buffers_, PERMISSION_MAX_SIZE);
     vec_grow_by(m->data, marshal_perm(m->data->c, &p));
 };
 
 void FS::ask_local(const Msg* msg, Error& e) {
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size) {
         e.code = E_MALFORMED;
         e.msg = "ask_local() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
     HashT p_hash = hash_perm(&p);
 
     if (!locals_.contains(p.recipient)) {
@@ -222,7 +223,7 @@ void FS::ask_local(const Msg* msg, Error& e) {
     m->data = grab_buff(buffers_, 
         sizeof(PktCode) + sizeof(Actors) + 
         sizeof(uint64_t) + (KEY_SIZE * 1) + 
-        PERMISSION_SIZE
+        PERMISSION_MAX_SIZE
     );
     FS_PATH p1 = FS_ASK;
     Actors dst = ACTOR_FS;
@@ -239,13 +240,13 @@ void FS::ask_local(const Msg* msg, Error& e) {
 /// Remote asks for a specific permission.
 void FS::ask_remote(const Msg* msg, Error& e) {
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size) {
         e.code = E_MALFORMED;
         e.msg = "ask_remote() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     HashT p_hash = hash_perm(&p);
 
@@ -277,7 +278,7 @@ void FS::ask_remote(const Msg* msg, Error& e) {
     m->priority = PRIORITY_WORK;
     m->too = ACTOR_DB;
     m->code = DB_PERM_INSERT;
-    m->data = grab_buff(buffers_, PERMISSION_SIZE);
+    m->data = grab_buff(buffers_, PERMISSION_MAX_SIZE);
     vec_grow_by(m->data, marshal_perm(m->data->c, &p));
 
     new_pending_perm(p_hash);
@@ -289,13 +290,14 @@ static constexpr unsigned char REVOKE{ 113 };
 void FS::revoke_local(const Msg* msg, Error& e) {
 
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE + SIGNATURE_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size ||
+        vec_remaining(msg->data) < permission_size + SIGNATURE_SIZE) {
         e.code = E_MALFORMED;
         e.msg = "revoke_local() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     HashT p_hash = hash_perm(&p);
 
@@ -342,7 +344,7 @@ void FS::revoke_local(const Msg* msg, Error& e) {
     m->data = grab_buff(buffers_, 
         sizeof(PktCode) + sizeof(Actors) + 
         sizeof(uint64_t) + (KEY_SIZE * 1) + 
-        PERMISSION_SIZE + SIGNATURE_SIZE
+        PERMISSION_MAX_SIZE + SIGNATURE_SIZE
     );
     FS_PATH p1 = FS_REVOKE;
     Actors dst = ACTOR_FS;
@@ -362,13 +364,14 @@ void FS::revoke_local(const Msg* msg, Error& e) {
 void FS::revoke_remote(const Msg* msg, Error& e) {
 
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE + SIGNATURE_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size ||
+        vec_remaining(msg->data) < permission_size + SIGNATURE_SIZE) {
         e.code = E_MALFORMED;
         e.msg = "revoke_remote() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     HashT p_hash = hash_perm(&p);
 
@@ -412,13 +415,14 @@ void FS::revoke_remote(const Msg* msg, Error& e) {
 void FS::settle_local(const Msg* msg, Error& e) {
 
     Perm p{};
-    if (vec_remaining(msg->data) < PERMISSION_SIZE + 1 + SIGNATURE_SIZE ||
-        !unmarshal_perm(msg->data->c, PERMISSION_SIZE, &p)) {
+    size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
+    if (!permission_size ||
+        vec_remaining(msg->data) < permission_size + 1 + SIGNATURE_SIZE) {
         e.code = E_MALFORMED;
         e.msg = "settle_local() :: malformed permission";
         return;
     }
-    msg->data->c += PERMISSION_SIZE;
+    msg->data->c += permission_size;
 
     HashT p_hash = hash_perm(&p);
 
@@ -472,7 +476,7 @@ void FS::settle_local(const Msg* msg, Error& e) {
     m->too = ACTOR_P2P;
     m->code = ACTOR_FS;
     m->data = grab_buff(
-        buffers_, sizeof(FS_PATH) + PERMISSION_SIZE + sizeof(flags) + SIGNATURE_SIZE
+        buffers_, sizeof(FS_PATH) + PERMISSION_MAX_SIZE + sizeof(flags) + SIGNATURE_SIZE
     );
 
     FS_PATH p1 = FS_SETTLE;

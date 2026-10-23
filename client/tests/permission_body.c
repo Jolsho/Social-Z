@@ -15,7 +15,7 @@ static const uint8_t domain[] = "sz/permission-body";
 
 // Independently construct AD from the public wire prefix, rather than native struct bytes.
 static size_t associated_data(uint8_t* ad, const Perm* permission) {
-    uint8_t wire[PERMISSION_SIZE];
+    uint8_t wire[FEED_PERMISSION_SIZE];
     assert(marshal_perm(wire, permission) == sizeof(wire));
     memcpy(ad, domain, sizeof(domain) - 1);
     memcpy(ad + sizeof(domain) - 1, wire, 74);
@@ -55,14 +55,14 @@ static void round_trip(PermissionKind kind) {
         memset(expected + 34, 0x22, 32);
         memset(expected + 66, 0x33, 32);
     }
-    uint8_t before[PERMISSION_SIZE], wire[PERMISSION_SIZE];
+    uint8_t before[FEED_PERMISSION_SIZE], wire[FEED_PERMISSION_SIZE];
     assert(marshal_perm(before, &permission) == sizeof(before));
     assert(encrypt_permission_body(&permission, &body, &giver_tx) == 0);
     assert(marshal_perm(wire, &permission) == sizeof(wire));
     assert(memcmp(wire, before, 74) == 0);
-    assert(memcmp(wire + 330, before + 330, SIGNATURE_SIZE) == 0);
+    assert(memcmp(wire + 213, before + 213, SIGNATURE_SIZE) == 0);
 
-    // Inspect the exact plaintext and padding using the existing generic decryptor.
+    // Inspect the exact plaintext using the existing generic decryptor.
     uint8_t raw[PERM_DATA_SIZE], ad[sizeof(domain) - 1 + 74];
     memcpy(raw, permission.data, sizeof(raw));
     size_t ad_size = associated_data(ad, &permission);
@@ -125,7 +125,7 @@ static void tampered_permissions(void) {
 static void malformed_plaintext(void) {
     // Authenticate malformed plaintext to exercise format validation after successful decryption.
     Key key = {{7}};
-    for (int failure = 0; failure < 9; failure++) {
+    for (int failure = 0; failure < 4; failure++) {
         Perm permission = {.kind = PERMISSION_FEED};
         uint8_t plaintext[PLAINTEXT_SIZE] = {0};
         plaintext[1] = 1;
@@ -133,15 +133,7 @@ static void malformed_plaintext(void) {
             case 0: plaintext[1] = 0; break;
             case 1: plaintext[1] = 2; break;
             case 2: plaintext[0] = 1; break;
-            case 3: plaintext[98] = 1; break;
-            case 4: plaintext[PLAINTEXT_SIZE - 1] = 1; break;
-            case 5:
-            case 6:
-            case 7:
-                permission.kind = PERMISSION_CONTACT;
-                plaintext[2 + (failure - 5) * HASH_SIZE] = 1;
-                break;
-            case 8: break; // Correct bytes, but a non-final encrypted record.
+            case 3: break; // Correct bytes, but a non-final encrypted record.
         }
         uint8_t ad[sizeof(domain) - 1 + 74];
         size_t ad_size = associated_data(ad, &permission);
@@ -152,7 +144,7 @@ static void malformed_plaintext(void) {
             PERM_DATA_SIZE - CRYPT_HEADER_SIZE, sizeof(plaintext),
         };
         memcpy(record.b, plaintext, sizeof(plaintext));
-        assert(encrypt(&crypto, &record, ad, ad_size, failure != 8) == 0);
+        assert(encrypt(&crypto, &record, ad, ad_size, failure != 3) == 0);
         crypt_clear(&crypto);
         reject_body(&permission, &key);
     }
@@ -190,7 +182,6 @@ static void invalid_inputs(void) {
 }
 
 int main(void) {
-    round_trip(PERMISSION_CONTACT);
     round_trip(PERMISSION_FEED);
     tampered_permissions();
     malformed_plaintext();

@@ -42,8 +42,14 @@ package_load.* retrieves, validates, and exposes file contents.
 
 ### [permissions](permissions.md)
 
-permission_body.* owns the client-only permission fields and their fixed-size encryption.
+permission_body.* owns the private FEED permission fields and their encryption.
+CONTACT permissions have no encrypted body.
 Shared permission kinds, wire encoding, and signed hashes remain in common.
+
+### [contacts](contacts.md)
+
+contacts/ owns contact storage, public-key and name lookup, and plaintext page codecs.
+Contact loading is not yet connected to login or networking.
 
 ### blob
 
