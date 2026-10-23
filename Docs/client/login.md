@@ -57,7 +57,7 @@ The generic node operation framing is still separate work.
 
 Account request: version:u16=1, operation:u16=1, username_length:u16, username bytes.
 Response metadata: version:u16=1, operation:u16=1, account_key:32, blob_hash:32, blob_size:u32.
-The reply is exactly 72 bytes and requires blob_size=254.
+The reply is exactly 72 bytes and requires blob_size=238.
 After the response metadata, the node sends the encrypted header using the existing chunk format.
 The first chunk carries the hash and native uint64_t total size before its payload.
 Continuations carry the whole-blob hash and payload.
@@ -69,7 +69,7 @@ The resolver remains responsible for username normalization, uniqueness, registr
 
 ## Encrypted account header
 
-The 254-byte account blob contains two independent final secretstream records.
+The 238-byte account blob contains two independent final secretstream records.
 The first wraps data_key under the password-derived key.
 Its 64-byte public header contains version:u16=1, suite:u16=1, Argon2id algorithm:u32, passes:u32, memory_bytes:u64.
 Then come salt:16, stream_header:24, and ciphertext_length:u32=49.
@@ -78,9 +78,9 @@ V1 accepts only Argon2id 1.3 with two passes and 64 MiB.
 Unsupported parameters are rejected before password derivation.
 The public header and length-prefixed username are authenticated additional data.
 
-The second stream contains a 24-byte header and 117-byte ciphertext encrypted with data_key.
+The second stream contains a 24-byte header and 101-byte ciphertext encrypted with data_key.
 Its authenticated additional data is that stream header and the length-prefixed username.
-Its 100-byte plaintext contains version:u16=1, record_kind:u16=2, page indices, inbox locator, and signing_seed.
+Its 84-byte plaintext contains version:u16=1, record_kind:u16=2, recipient-page indices, inbox locator, and signing_seed.
 See [account header](account.md) for the exact field order.
 The recovered signing identity must match the response's account key before login succeeds.
 Plaintext, derived unlock keys, and stream state are wiped after decoding.

@@ -283,7 +283,6 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
     uint8_t seed[32] = {9};
     assert(crypto_sign_seed_keypair(cli->keys.pub.b, cli->keys.priv.b, seed) == 0);
     cli->logged_in = true;
-    cli->account.current_feed_page = 8;
     cli->account.data_key = (Key){{11}};
     memcpy(cli->account.signing_seed.b, seed, sizeof(seed));
     cli->feeds.items[0].current_page_number = 8;

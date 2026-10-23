@@ -101,7 +101,7 @@ The shared blob locator combines this label with the owner key, keeping users' p
 Retrieval, page upload, and post publication all derive labels internally.
 The encrypted page header also includes its feed ID; parsing rejects a valid page from another feed.
 The directory stores first/current page numbers for each feed.
-The account header still encodes its old feed indices, but client feed operations no longer use them.
+Feed page bounds belong to the directory; the account header contains no feed indices.
 Updating a page preserves its label even though its ciphertext and ciphertext hash change.
 Package labels remain their complete ciphertext hashes.
 

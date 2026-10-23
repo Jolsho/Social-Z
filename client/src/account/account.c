@@ -79,9 +79,8 @@ static int derive_password_key(
                         2, 64 * 1024 * 1024, crypto_pwhash_ALG_ARGON2ID13);
 }
 
-static bool valid_pages(const AccountHeader* header) {
-    return header->first_feed_page <= header->current_feed_page &&
-           header->first_recipient_page <= header->current_recipient_page;
+static bool valid_recipient_pages(const AccountHeader* header) {
+    return header->first_recipient_page <= header->current_recipient_page;
 }
 
 int marshal_account_header(
@@ -94,7 +93,7 @@ int marshal_account_header(
         return -1;
     }
 
-    if (!valid_pages(header)) {
+    if (!valid_recipient_pages(header)) {
         return -1;
     }
 
@@ -104,15 +103,11 @@ int marshal_account_header(
     out[2] = 0;
     out[3] = 2;
 
-    write_uint(out + 4, header->first_feed_page, 8);
-    write_uint(out + 12, header->current_feed_page, 8);
+    write_uint(out + 4, header->first_recipient_page, 8);
+    write_uint(out + 12, header->current_recipient_page, 8);
 
-    write_uint(out + 20, header->first_recipient_page, 8);
-    write_uint(out + 28, header->current_recipient_page, 8);
-
-    memcpy(out + 36, header->inbox_head_locator.b, HASH_SIZE);
-
-    memcpy(out + 68, header->signing_seed.b, KEY_SIZE);
+    memcpy(out + 20, header->inbox_head_locator.b, HASH_SIZE);
+    memcpy(out + 52, header->signing_seed.b, KEY_SIZE);
 
     *size = ACCOUNT_HEADER_SIZE;
     return 0;
@@ -133,19 +128,16 @@ int parse_account_header(
 
     AccountHeader header = {0};
 
-    header.first_feed_page = read_uint(bytes + 4, 8);
-    header.current_feed_page = read_uint(bytes + 12, 8);
+    header.first_recipient_page = read_uint(bytes + 4, 8);
+    header.current_recipient_page = read_uint(bytes + 12, 8);
 
-    header.first_recipient_page = read_uint(bytes + 20, 8);
-    header.current_recipient_page = read_uint(bytes + 28, 8);
+    memcpy(header.inbox_head_locator.b, bytes + 20, HASH_SIZE);
 
-    memcpy(header.inbox_head_locator.b, bytes + 36, HASH_SIZE);
-
-    if (!valid_pages(&header)) {
+    if (!valid_recipient_pages(&header)) {
         return -1;
     }
 
-    memcpy(header.signing_seed.b, bytes + 68, KEY_SIZE);
+    memcpy(header.signing_seed.b, bytes + 52, KEY_SIZE);
 
     *out = header;
     return 0;

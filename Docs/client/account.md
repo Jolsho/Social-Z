@@ -1,24 +1,23 @@
 # Account header
 
 The account header unlocks the user's identity and locates their private pages.
-It contains the signing seed, data_key, feed-page indices, recipient-page indices, and inbox locator.
+It contains the signing seed, data_key, recipient-page indices, and inbox locator.
 The password-derived key wraps data_key.
 data_key encrypts the remaining header, private pages, and account data.
 Post packages keep their own keys, retained in encrypted feed metadata.
 Login retrieves and decrypts this header, then loads the encrypted feed directory.
-The old feed-index fields remain encoded but no longer control feed loading or rollover.
+Feed identities and page bounds belong to the feed directory, not the account header.
 
 ## Plaintext format
 
 V1 starts with version:u16=1 and record_kind:u16=2.
-Then come first_feed_page:u64 and current_feed_page:u64.
-Follow with first_recipient_page:u64 and current_recipient_page:u64.
+Then come first_recipient_page:u64 and current_recipient_page:u64.
 Next is inbox_head_locator:32 and signing_seed:32.
 data_key remains in the in-memory AccountHeader but comes from the separate key envelope.
 All integers use big-endian order.
-The record is exactly 100 bytes.
+The record is exactly 84 bytes.
 
-Each first-page index must be at most its current-page index.
+The first recipient-page index must be at most its current-page index.
 Zero and equal indices are accepted.
 Page indices use the full u64 range.
 The locator is copied as opaque bytes.
@@ -37,9 +36,9 @@ Borrowed inputs are never retained.
 None of these functions allocate memory.
 The password wrapper uses the general [buffer encryption](crypto.md) helper for its final record.
 
-The encrypted blob is 254 bytes.
+The encrypted blob is 238 bytes.
 Its 113-byte password envelope contains a 64-byte KDF/header prefix and 49-byte encrypted data_key.
-Its remaining 141 bytes contain a 24-byte stream header and 117-byte encrypted account record.
+Its remaining 125 bytes contain a 24-byte stream header and 101-byte encrypted account record.
 Both streams require a final authenticated record and bind the length-prefixed username.
 The password envelope retains the bounded Argon2id profile.
 Fresh creation generates a new salt and two stream headers.
@@ -70,7 +69,7 @@ This operation keeps the current identity and data_key; key rotation remains sep
 
 ## References
 
-- [client/src/account/account.h:16](../../client/src/account/account.h#L16) defines the complete account header.
+- [client/src/account/account.h:19](../../client/src/account/account.h#L19) defines the complete account header.
 - [client/src/account/account.c](../../client/src/account/account.c) marshals the plaintext record.
 - [client/src/account/account.c](../../client/src/account/account.c) parses and validates its fields.
 - [client/src/account/account.c](../../client/src/account/account.c) wraps the key and supports password-free header rewrites.

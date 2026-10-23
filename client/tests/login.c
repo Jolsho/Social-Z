@@ -539,7 +539,7 @@ static void authenticated_bad_record(uint8_t tag, uint8_t kind, bool invalid_pag
     assert(marshal_account_header(plain, sizeof(plain), &size, &account_header) == 0);
     plain[3] = kind;
     if (invalid_pages) {
-        plain[11] = 8; // First feed page exceeds current page 7.
+        plain[11] = 8; // First recipient page exceeds current page 3.
     }
 
     uint8_t* stream_header = changed + ACCOUNT_KEY_ENVELOPE_SIZE;
@@ -645,7 +645,7 @@ static void header_updates_without_password(void) {
     assert(memcmp(host.cli->account_key_envelope, blob, ACCOUNT_KEY_ENVELOPE_SIZE) == 0);
 
     AccountHeader updated = host.cli->account;
-    updated.current_feed_page++;
+    updated.current_recipient_page++;
     uint8_t changed[ENCRYPTED_ACCOUNT_HEADER_SIZE];
     assert(rewrite_account_header(
         changed, host.cli->username, host.cli->account_key_envelope, &updated
@@ -667,7 +667,7 @@ static void header_updates_without_password(void) {
     assert(rewrite_account_header(changed, "alice", changed, &updated) == 0);
     uint8_t before[sizeof(changed)];
     memcpy(before, changed, sizeof(before));
-    updated.first_feed_page = updated.current_feed_page + 1;
+    updated.first_recipient_page = updated.current_recipient_page + 1;
     assert(rewrite_account_header(changed, "alice", changed, &updated) == -1);
     assert(memcmp(changed, before, sizeof(changed)) == 0);
 
@@ -730,7 +730,7 @@ static void failed_header_outputs(void) {
     uint8_t out[ENCRYPTED_ACCOUNT_HEADER_SIZE];
     memset(out, 0xa5, sizeof(out));
     header = account_header;
-    header.first_feed_page = header.current_feed_page + 1;
+    header.first_recipient_page = header.current_recipient_page + 1;
     assert(encrypt_account_header(out, "alice", password, sizeof(password) - 1, &header) == -1);
     for (size_t i = 0; i < sizeof(out); i++) {
         assert(out[i] == 0xa5);
@@ -748,8 +748,6 @@ int main(void) {
     uint8_t seed[32] = {1, 2, 3};
     assert(crypto_sign_seed_keypair(identity.pub.b, identity.priv.b, seed) == 0);
     memset(owner_key.b, 0xa5, KEY_SIZE);
-    account_header.first_feed_page = 2;
-    account_header.current_feed_page = 7;
     account_header.first_recipient_page = 1;
     account_header.current_recipient_page = 3;
     memset(account_header.inbox_head_locator.b, 0xcc, HASH_SIZE);

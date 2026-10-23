@@ -105,7 +105,7 @@ AGREED: ACCOUNT AND KEYS
     Authenticated decryption and format validation must succeed before installing account state.
     Bind the recovered signing identity to the returned account public key.
     One account blob contains a password-wrapped data_key and a header encrypted with data_key.
-    The header plaintext is 100 bytes; the key envelope is 113 bytes and the complete account blob is 254 bytes.
+    The header plaintext is 84 bytes; the key envelope is 113 bytes and the complete account blob is 238 bytes.
     The password-derived key protects only data_key; data_key protects header fields and private pages.
     data_key protects owner-managed pages and private metadata, including retained package keys.
     Changing a password can replace only the key envelope while preserving header ciphertext, identity, and data_key.
@@ -186,7 +186,7 @@ AGREED: FEEDS AND PACKAGES
     Exclude the string terminator; Feed.id is stable within the owner's namespace.
     Feed identities and page bounds come from the directory; login does not load individual pages.
     The shared blob locator scopes labels by owner; feed operations derive their labels internally.
-    The account codec still retains its old feed indices; feed operations no longer use them.
+    The account header has no feed indices; the feed directory owns per-feed page bounds.
     Navigation requests and broader client-state integration remain unfinished.
 
 
@@ -336,7 +336,7 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Define recipient-index labels and remove obsolete account feed indices.
+    Define recipient-index labels.
     How are recipient pages partitioned, split, and searched, and where are permissions looked up?
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
