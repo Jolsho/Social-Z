@@ -28,7 +28,9 @@ sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../
     ../src/networking/context.c ../../common/src/hash/hash.c
     ../../common/src/requests/requests.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
-set(client_sources ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
+set(client_sources ../src/contacts/contacts.c ../src/contacts/contact_page_codec.c
+    ../src/contacts/contact_page_requests.c ../../common/src/codec/fs.c
+    ../src/filesystem/filesystem.c ../src/filesystem/cache.c ../src/client.c
     ../src/feed/feed.c ../src/feed/feed_page.c ../src/feed/feed_create.c
     ../src/feed/feed_directory.c ../src/feed/feed_directory_requests.c
     ../src/account/account_put.c ../src/account/login.c
@@ -128,3 +130,6 @@ sz_add_test(client contacts contacts.c ../src/contacts/contacts.c
 target_link_libraries(sz_contacts_test PRIVATE blake3)
 target_compile_definitions(sz_contacts_test PRIVATE
     malloc=contact_test_malloc calloc=contact_test_calloc realloc=contact_test_realloc)
+
+sz_add_test(client contact_page_get contact_page_get.c ${client_sources})
+target_link_libraries(sz_contact_page_get_test PRIVATE sodium blake3)

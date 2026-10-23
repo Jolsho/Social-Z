@@ -231,7 +231,10 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     A page may contain one contact; automatic splitting and merging are deferred.
     Plaintext contact pages use version:u16=1, kind:u16=5, page_number:u64, count:u32, then entries.
     Parse pages into the sorted contact list; reject duplicate keys and grants not addressed to the owner.
-    Contact page networking, deterministic labels, and account integration remain pending.
+    Contact-page labels are BLAKE3("sz/contact-page" || page_number:u64 big-endian), in the owner namespace.
+    contact_page_get decrypts with data_key and checks the requested page before appending contacts.
+    Missing pages report CLIENT_NOT_FOUND; loading does not infer that a missing page is empty.
+    Contact-page uploads, account page-range metadata, and login integration remain pending.
     Present the received permission when sending to that peer; retain the issued hash for local revocation.
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.

@@ -39,7 +39,21 @@ It rejects malformed lengths, invalid UTF-8, duplicate keys, and received grants
 Failed parsing leaves the existing list unchanged.
 Successful parsing copies the input; the caller may immediately release its page buffer.
 
+## Retrieval
+
+contact_page_get() requests the logged-in owner's numbered page under BLAKE3("sz/contact-page" || page_number:u64 big-endian).
+The label excludes the string terminator; owner scoping is supplied by the existing blob request.
+The response uses existing blob hash verification and incremental decryption with data_key.
+Authenticated plaintext chunks accumulate in owned heap storage because a page can exceed pool buffers.
+The existing ciphertext cache budget still bounds the download.
+Only after hash and final-tag verification does the operation check the requested page number and append parsed contacts.
+Failed, canceled, malformed, or missing responses leave the destination list unchanged.
+A missing page reports CLIENT_NOT_FOUND; it is not silently treated as an empty list.
+The caller keeps the destination list alive until completion and can release the host response bytes after each parser call.
+Decoded names and hashes remain owned by the destination list after the request finishes.
+
 Contact lists are not yet installed in Client or loaded during login.
+Contact-page uploads and account page-range metadata remain unfinished.
 The operations that register, exchange, and revoke permissions remain separate integration work.
 
 ## References
@@ -48,3 +62,5 @@ The operations that register, exchange, and revoke permissions remain separate i
 - [Page codec contract](../../client/src/contacts/contact_page_codec.h)
 - [Codec implementation](../../client/src/contacts/contact_page_codec.c)
 - [Contact tests](../../client/tests/contacts.c)
+
+- [Page retrieval](../../client/src/contacts/contact_page_requests.h)

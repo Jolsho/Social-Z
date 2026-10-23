@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "client.h"
+#include "contacts/contact_page_requests.h"
+#include "contacts/contact_page_codec.h"
+#include "blob/blob_get.h"
+#include "blob/encrypted_blob_load.h"
+#include "networking/dispatch.h"
+#include "networking/context.h"
+#include "sz_common/hash.h"
+#include <stdlib.h>
+#include <sodium.h>
+
+typedef struct ContactPageLoad {
+    EncryptedBlobLoad blob;
+    Buffer plaintext; // Owned heap storage: variable-length pages can exceed pool buffers.
+    uint64_t page_number;
+    ContactList* destination; // Borrowed; parsing appends only after the whole blob is verified.
+} ContactPageLoad;
+
+void contact_page_label(HashT* label, uint64_t page_number) {
+    static const uint8_t prefix[] = "sz/contact-page";
+    uint8_t index[8];
+    for (size_t i = sizeof(index); i > 0; page_number >>= 8) {
+        index[--i] = (uint8_t)page_number;
+    }
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, prefix, sizeof(prefix) - 1);
+    hash_update(&hasher, index, sizeof(index));
+    *label = hash_finalize(&hasher);
+}
+
+CleanupResult contact_page_cleanup(struct Client* cli, ContextID id) {
+    ContactPageLoad* load = cli->net.states[id].context;
+    if (load) {
+        encrypted_blob_clear(cli, id, &load->blob);
+        if (load->plaintext.b) {
+            sodium_memzero(load->plaintext.b, load->plaintext.cap);
+            free(load->plaintext.b);
+        }
+        sodium_memzero(load, sizeof(*load));
+        free(load);
+    }
+    return CLEANUP_DONE;
+}
+
+static int contact_page_plaintext(
+    struct Client* cli, ContextID id, const uint8_t* bytes, size_t size
+) {
+    ContactPageLoad* load = cli->net.states[id].context;
+    Buffer* plaintext = &load->plaintext;
+    if (!size) {
+        return CLIENT_OK;
+    }
+    if (size > UINT32_MAX - plaintext->size) {
+        return CLIENT_ERR;
+    }
+
+    size_t needed = plaintext->size + size;
+    if (needed > plaintext->cap) {
+        // The ciphertext cache already bounds the download; grow only as plaintext arrives.
+        size_t capacity = plaintext->cap ? plaintext->cap : CRYPT_RECORD_MAX;
+        while (capacity < needed) {
+            capacity = capacity > UINT32_MAX / 2 ? UINT32_MAX : capacity * 2;
+        }
+        uint8_t* owned = realloc(plaintext->b, capacity);
+        if (!owned) {
+            return CLIENT_ERR;
+        }
+        plaintext->b = owned;
+        plaintext->cap = (uint32_t)capacity;
+    }
+    memcpy(plaintext->b + plaintext->size, bytes, size);
+    plaintext->size += (uint32_t)size;
+    return CLIENT_OK;
+}
+
+int contact_page_get(
+    struct Client* cli, uint64_t page_number, ContactList* destination, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !destination || !id) {
+        return CLIENT_ERR;
+    }
+    ContextID context = networker_new_context(&cli->net);
+    if (!valid_id(context)) {
+        return CLIENT_CONN_BUSY;
+    }
+    RequestContext* state = &cli->net.states[context];
+    state->handler_id = HANDLER_ID_CONTACT_PAGE;
+    ContactPageLoad* load = calloc(1, sizeof(*load));
+    state->context = load;
+    if (!load) {
+        networker_close_context(&cli->net, context);
+        return CLIENT_ERR;
+    }
+    load->blob.key = cli->account.data_key;
+    load->page_number = page_number;
+    load->destination = destination;
+
+    HashT label;
+    contact_page_label(&label, page_number);
+    *id = context;
+    return blob_send_get(cli, context, &cli->keys.pub, &label);
+}
+
+int contact_page_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes,
+    uint64_t size, uint64_t* consumed
+) {
+    *consumed = size;
+    ContactPageLoad* load = cli->net.states[id].context;
+    int result = encrypted_blob_read(cli, id, &load->blob, bytes, size, contact_page_plaintext);
+    if (result == CLIENT_OK) {
+        return result;
+    }
+
+    if (result == CLIENT_PARSE_DONE) {
+        // Check the requested page before the parser can append anything to the live list.
+        uint64_t number = 0;
+        if (load->plaintext.size >= CONTACT_PAGE_HEADER_SIZE) {
+            for (size_t i = 4; i < 12; i++) {
+                number = (number << 8) | load->plaintext.b[i];
+            }
+        }
+        if (load->plaintext.size < CONTACT_PAGE_HEADER_SIZE || number != load->page_number ||
+            parse_contact_page(
+                load->destination, &number, load->plaintext.b, load->plaintext.size, &cli->keys.pub
+            ) != 0) {
+            result = CLIENT_ERR;
+        }
+    }
+    networker_close_context(&cli->net, id);
+    return result;
+}

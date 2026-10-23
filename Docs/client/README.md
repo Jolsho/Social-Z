@@ -49,7 +49,8 @@ Shared permission kinds, wire encoding, and signed hashes remain in common.
 ### [contacts](contacts.md)
 
 contacts/ owns contact storage, public-key and name lookup, and plaintext page codecs.
-Contact loading is not yet connected to login or networking.
+contact_page_requests.* fetches and decrypts numbered pages into a caller-owned list.
+Contact loading is not yet connected to login.
 
 ### blob
 

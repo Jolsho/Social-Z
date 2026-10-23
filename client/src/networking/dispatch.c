@@ -12,8 +12,13 @@
 #include "feed/feed_directory_requests.h"
 #include "feed/feed_create.h"
 #include "feed/post_publish.h"
+#include "contacts/contact_page_requests.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_CONTACT_PAGE] = {
+        .parse_response = contact_page_handle_response,
+        .cleanup = contact_page_cleanup,
+    },
     [HANDLER_ID_FEED_CREATE] = {
         .parse_response = feed_create_handle_response,
         .cleanup = feed_create_cleanup,
