@@ -37,20 +37,20 @@ Transport errors and invalid ciphertext do not count as an absent directory.
 
 feed_create() starts with a zeroed, caller-owned FeedCreation and an audience mode.
 It generates one random feed ID and prepares an empty page 0.
-The client uploads that encrypted page, then uploads a directory snapshot containing its entry.
-Only both storage acknowledgements make the feed visible in the local collection.
+The client first uploads a directory snapshot containing its entry, then uploads the encrypted page.
+The directory acknowledgement makes the feed visible locally before page upload begins.
 Existing feeds and their loaded pages are preserved.
 SELECTED starts with no recipients; recipient-list population remains separate work.
 
 One networking context points directly to FeedCreation through both PUTs.
 Its sender uses the existing blob uploader for bytes; no extra host hooks are needed.
-Failure or cancellation leaves local membership unchanged and retains staging for feed_create_retry().
+Failure or cancellation retains staging for feed_create_retry().
+Once the directory is acknowledged, its entry remains visible even if page upload fails.
 Retries preserve the feed ID, labels, ciphertext, and the first unacknowledged phase.
 feed_create_destroy() releases staging once no attempt is active.
-Partial failure may already have saved a remote page; cleanup does not delete it automatically.
 Retry state is currently in memory and does not survive restart.
-Losing a new feed ID before its directory is saved can orphan its initial page.
-If both writes succeed, the next login discovers the feed through its saved directory.
+The saved directory preserves the feed ID across restart, even when its page upload never completes.
+A missing page can be repaired later after an explicit unavailable response; that repair remains to be implemented.
 The caller serializes directory changes and operations borrowing Feed pointers through completion or retry.
 Collection capacity is reserved before sending, so installing an acknowledged entry cannot allocate.
 
@@ -135,11 +135,13 @@ Feed pages fit one encrypted chunk; large packages use file-backed preparation a
 
 post_publish() takes a prepared package file, a feed ID, and one packed post entry.
 It stages an append to the selected feed's latest loaded page without changing live posts.
-The package upload must be acknowledged before the staged page is uploaded.
-For an existing page, its acknowledgement installs the staged page in the live feed.
+For an existing page, upload the changed page before its referenced package.
+The page acknowledgement installs the post reference locally, even if package upload later fails.
 A full page starts the next numbered page with just the new post.
-After uploading that page, publication uploads a directory snapshot with the selected feed's new current page number.
-Only the directory acknowledgement installs the new page and advances its live directory entry.
+On rollover, save the directory's new current page number first, then the new page, then the package.
+Each reference acknowledgement updates its local counterpart; later failure does not roll it back.
+On rollover, advancing the directory also caches the new page before its upload begins.
+The uploading client can read that page locally while its remote PUT is pending.
 Local feed capacity is reserved before upload so final installation needs no allocation.
 The caller serializes collection, directory, and feed changes while publication or retry is pending.
 The staged page number derives the same feed label across attempts.
@@ -151,9 +153,10 @@ The next request begins on a later poll, after the previous outgoing buffer is r
 Publication and standalone blob PUT share blob_upload_write_next() for byte sending only.
 That function does not allocate operation state or install callbacks.
 
-Failure retains the provisional page and its exact ciphertext for post_publish_retry().
-An acknowledged package is not uploaded again when only the page needs retrying.
-An acknowledged page is not uploaded again when only the directory needs retrying.
+Failure retains unacknowledged staging and exact ciphertext for post_publish_retry().
+An acknowledged directory or page is not uploaded again when a later step needs retrying.
+Package retries restart from byte zero.
+A later explicit package-unavailable response allows removal of a dangling post reference; transport errors do not.
 The directory snapshot retains its exact encrypted bytes across retries.
 Lost replies can follow successful remote writes, so retries preserve hashes, signatures, and bytes.
 Cancellation waits for any borrowed file read to return before the attempt's callback.

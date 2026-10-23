@@ -11,8 +11,8 @@
 
 typedef enum FeedCreatePhase {
     FEED_CREATE_EMPTY,
-    FEED_CREATE_PAGE,
     FEED_CREATE_DIRECTORY,
+    FEED_CREATE_PAGE,
     FEED_CREATE_DONE,
 } FeedCreatePhase;
 
@@ -25,7 +25,7 @@ typedef struct FeedCreation {
     FeedCreatePhase phase;
     ContextID request;
     FeedDirectoryEntry entry; // Generated once; retries keep its feed ID.
-    Feed feed; // Owned empty first page, moved into the live collection after both writes.
+    Feed feed; // Owned empty first page, moved into the collection after its directory is stored.
     size_t index;
     Buffer page_ciphertext, directory_ciphertext;
     HashT page_hash, directory_hash;
@@ -37,7 +37,7 @@ typedef struct FeedCreation {
 } FeedCreation;
 
 // Start with zeroed state; keep its address stable until an attempt's callback finishes.
-// Save page 0, then the directory. Publish local membership only after both STORED replies.
+// Save the directory reference first, then page 0. An acknowledged reference survives later failure.
 // Serialize collection/directory changes and operations borrowing its Feed pointers through retries.
 // SELECTED starts with no recipients; recipient-list population is separate work.
 // CLIENT_OK queues work; callback reports CLIENT_PARSE_DONE or CLIENT_ERR.

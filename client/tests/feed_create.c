@@ -83,7 +83,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 int request_end(struct Client* cli, ContextID id) {
     Upload* upload = &host.uploads[host.active];
     assert(upload->received == upload->request.data.blob.ciphertext_size);
-    assert(cli->feeds.directory.size == host.initial_count);
+    assert(cli->feeds.directory.size == host.initial_count + (host.active == 0));
     Hasher hasher = new_hasher();
     hash_update(&hasher, upload->bytes, upload->received);
     HashT hash = hash_finalize(&hasher);
@@ -215,13 +215,14 @@ static void successful(bool existing, bool immediate) {
             client_poll(cli);
         }
     } else {
-        for (int phase = FEED_CREATE_PAGE; phase <= FEED_CREATE_DIRECTORY; phase++) {
+        for (int phase = FEED_CREATE_DIRECTORY; phase <= FEED_CREATE_PAGE; phase++) {
             assert(creation.phase == phase);
             drive_upload(cli, &creation);
             assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
-            if (phase == FEED_CREATE_PAGE) {
+            if (phase == FEED_CREATE_DIRECTORY) {
+                assert(feed_collection_find(&cli->feeds, &id));
                 client_poll(cli);
-                assert(!host.requests[1]); // The old host copy must return before the next PUT.
+                assert(!host.requests[0]); // The old host copy must return before the next PUT.
             }
         }
     }
@@ -242,7 +243,7 @@ static void retry_failure(int failed_phase, bool cancel) {
     struct Client* cli = setup(&creation, true);
     assert(feed_create(cli, &creation, FEED_AUDIENCE_ALL, created, &host) == CLIENT_OK);
     HashT id = creation.entry.id;
-    if (failed_phase == FEED_CREATE_DIRECTORY) {
+    if (failed_phase == FEED_CREATE_PAGE) {
         drive_upload(cli, &creation);
         assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
     }
@@ -259,7 +260,9 @@ static void retry_failure(int failed_phase, bool cancel) {
         assert(respond(cli, creation.request, false) == CLIENT_ERR);
     }
     assert(host.callbacks == 1 && host.result == CLIENT_ERR);
-    assert(cli->feeds.directory.size == 2 && !feed_collection_find(&cli->feeds, &id));
+    bool referenced = failed_phase == FEED_CREATE_PAGE;
+    assert(cli->feeds.directory.size == 2 + referenced);
+    assert((feed_collection_find(&cli->feeds, &id) != NULL) == referenced);
     return_buffer(cli);
     assert(feed_create_retry(cli, &creation) == CLIENT_OK);
     drive_upload(cli, &creation);
@@ -268,13 +271,52 @@ static void retry_failure(int failed_phase, bool cancel) {
     assert(memcmp(&upload->request.data.blob, &request.data.blob, sizeof(BlobRequest)) == 0);
     free(ciphertext);
     assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
-    if (failed_phase == FEED_CREATE_PAGE) {
+    if (failed_phase == FEED_CREATE_DIRECTORY) {
         drive_upload(cli, &creation);
         assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
     }
     assert(host.callbacks == 2 && host.result == CLIENT_PARSE_DONE);
     assert(host.requests[0] == (failed_phase == FEED_CREATE_PAGE ? 2 : 1));
     assert(feed_collection_find(&cli->feeds, &id));
+    destroy(cli, &creation);
+}
+
+static void abandoned_page(void) {
+    FeedCreation creation = {0};
+    struct Client* cli = setup(&creation, false);
+    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_OK);
+    HashT id = creation.entry.id;
+    drive_upload(cli, &creation);
+    assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
+    assert(feed_collection_find(&cli->feeds, &id));
+    assert(!host.requests[0]); // The reference is saved before any page upload begins.
+
+    Upload* directory_upload = &host.uploads[1];
+    size_t size = directory_upload->received;
+    uint8_t* saved = malloc(size);
+    assert(saved);
+    memcpy(saved, directory_upload->bytes, size);
+    assert(feed_create_cancel(cli, &creation) == CLIENT_OK);
+    destroy(cli, &creation);
+
+    // A fresh client can discover the feed from the node's saved directory alone.
+    cli = setup(&creation, false);
+    BlobCrypt crypt = {0};
+    assert(decrypt_blob_header(
+        &crypt, saved, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key
+    ) == 0);
+    Buffer plaintext = {
+        saved + ENCRYPTED_BLOB_HEADER_SIZE,
+        (uint32_t)(size - ENCRYPTED_BLOB_HEADER_SIZE),
+        (uint32_t)(size - ENCRYPTED_BLOB_HEADER_SIZE),
+    };
+    assert(decrypt_blob_chunk(&crypt, &plaintext, true) == 0);
+    FeedDirectory directory = {0};
+    assert(parse_feed_directory(&directory, plaintext.b, plaintext.size) == FEED_DIRECTORY_OK);
+    assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
+    Feed* feed = feed_collection_find(&cli->feeds, &id);
+    assert(feed && !feed->pages && !feed->current_page_number);
+    free(saved);
     destroy(cli, &creation);
 }
 
@@ -320,10 +362,11 @@ int main(void) {
     successful(false, false);
     successful(true, false);
     successful(false, true);
-    for (int phase = FEED_CREATE_PAGE; phase <= FEED_CREATE_DIRECTORY; phase++) {
+    for (int phase = FEED_CREATE_DIRECTORY; phase <= FEED_CREATE_PAGE; phase++) {
         retry_failure(phase, false);
         retry_failure(phase, true);
     }
     rejected_creation();
+    abandoned_page();
     return 0;
 }

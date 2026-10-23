@@ -112,8 +112,21 @@ int feed_create_handle_response(
         return CLIENT_ERR;
     }
 
-    if (creation->phase == FEED_CREATE_PAGE) {
-        creation->phase = FEED_CREATE_DIRECTORY;
+    if (creation->phase == FEED_CREATE_DIRECTORY) {
+        // Keep the saved reference visible even if page upload fails or the client restarts.
+        // Reserved capacity makes these insertions independent of allocation failures.
+        FeedCollection* feeds = &cli->feeds;
+        size_t index = creation->index;
+        size_t following = feeds->directory.size - index;
+        memmove(feeds->items + index + 1, feeds->items + index, following * sizeof(Feed));
+        memmove(feeds->directory.entries + index + 1, feeds->directory.entries + index,
+                following * sizeof(FeedDirectoryEntry));
+        feeds->items[index] = creation->feed;
+        feeds->directory.entries[index] = creation->entry;
+        feeds->directory.size++;
+        creation->feed = (Feed){0};
+
+        creation->phase = FEED_CREATE_PAGE;
         state->request_started = false;
         if (prepare_feed_creation_upload(cli, creation) == CLIENT_OK) {
             networker_start_sending(&cli->net, id);
@@ -122,18 +135,6 @@ int feed_create_handle_response(
         }
         return CLIENT_PARSE_DONE;
     }
-
-    // Capacity was reserved before sending; neither insertion can allocate after remote storage.
-    FeedCollection* feeds = &cli->feeds;
-    size_t index = creation->index;
-    size_t following = feeds->directory.size - index;
-    memmove(feeds->items + index + 1, feeds->items + index, following * sizeof(Feed));
-    memmove(feeds->directory.entries + index + 1, feeds->directory.entries + index,
-            following * sizeof(FeedDirectoryEntry));
-    feeds->items[index] = creation->feed;
-    feeds->directory.entries[index] = creation->entry;
-    feeds->directory.size++;
-    creation->feed = (Feed){0};
     creation->phase = FEED_CREATE_DONE;
     creation->result = CLIENT_PARSE_DONE;
     networker_close_context(&cli->net, id);
@@ -217,7 +218,7 @@ int feed_create(
         goto fail;
     }
 
-    creation->phase = FEED_CREATE_PAGE;
+    creation->phase = FEED_CREATE_DIRECTORY;
     creation->ready = ready;
     creation->context = context;
     result = feed_create_retry(cli, creation);

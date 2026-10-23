@@ -128,11 +128,12 @@ AGREED: FEEDS AND PACKAGES
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Recipient-page partitioning remains open.
-    feed_create saves an empty page 0, then its directory entry, before installing local membership.
+    feed_create saves the directory reference before uploading empty page 0.
+    Directory acknowledgement installs local membership, which survives later page-upload failure.
     It generates one random feed ID; retries preserve the ID and exact encrypted snapshots.
-    Retry state is currently in memory; a crash before saving the directory can orphan the new page.
-    Deterministic page labels remain recoverable only when their feed ID and page number are known.
-    Durable recovery of new feed IDs and unreferenced package hashes remains open.
+    Save references before their content, preserving feed IDs and package hashes across restart.
+    In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
+    Repair dangling references later on explicit unavailability, not temporary transport failures.
     Each page contains packed fixed-size post metadata.
     A post stores originator, creation time, package hash, package key, and blob count.
     Append while the page has room; on fullness, increment the page number and start a new page.
@@ -275,17 +276,22 @@ AGREED: INCOMING FEED DELIVERY
 
 
 PROPOSED: PUBLICATION AND REDEMPTION
-    Client post_publish uploads a prepared package, then its feed page, then the feed directory on rollover.
-    Local state advances only after all required acknowledgements; retries retain exact ciphertext.
+    Client post_publish uploads its feed reference before the prepared package.
+    Rollover saves the directory reference first, then the new page, then the package.
+    Local references advance on their own acknowledgements and survive later failures.
+    On rollover, advancing the directory also installs the staged page in the local feed cache.
+    That client need not fetch its new page while the remote page upload is pending.
+    Explicit retries retain exact ciphertext and restart the failed upload from byte zero.
     Voucher publication remains unfinished.
-    Build and encrypt the package before publishing its feed reference.
-    Stage bounded uploads and verify exact hashes and lengths before making references visible.
+    Prepare the package locally to obtain its hash before saving its reference.
+    Stage bounded uploads and verify exact hashes and lengths before committing their content.
     Track pending voucher delivery alongside publication so failures can be retried.
     Update only the selected feed's directory entry when advancing to a new page.
     Notification delivery is separate from publication and can be retried explicitly.
     No atomic transaction spans two home nodes.
-    Finalize durable files before publishing references in the local index.
-    Record enough state to recover abandoned staging and lost replies after restart.
+    Discard incomplete transfers after timeout; users can restart from the beginning.
+    No download offsets or transfer-resumption state are required.
+    Node timeout cleanup remains to be wired with node storage integration.
     Avoid duplicate simultaneous transfer attempts for the same pending delivery.
     Failure releases reservations and permits an explicit retry unless expired or canceled.
     Exchange completion follows verified cache commit at the recipient client, not storage at its node.
@@ -340,7 +346,7 @@ OPEN DECISIONS
 VALIDATION AND REFERENCES
     Run focused common/client/node tests through the existing project test presets.
     Cover malformed boundaries, ownership retention, authorization failures, and resource cleanup.
-    Later add temporary-storage tests for interrupted publication, restart, and lost receipt replies.
+    Cover interrupted publication, references surviving restart, and lost replies.
     Exercise revocation, deletion, duplicate delivery, and content larger than memory buffers.
     Verify publication/retrieval on one node and across two nodes before declaring integration complete.
     Keep code concise, with blank lines and occasional useful comments as specified in AGENTS.md.

@@ -96,6 +96,14 @@ static void publication_file_read_callback(struct Client* cli, StorageID file, v
     publication->read_ready = true;
 }
 
+static void borrow_publication_file(struct Client* cli, PostPublication* publication) {
+    FileSession* file = &cli->fs.sessions[publication->file];
+    publication->file_ready = file->on_ready;
+    publication->file_context = file->context;
+    file->on_ready = publication_file_read_callback;
+    file->context = publication;
+}
+
 int post_publish_retry(struct Client* cli, PostPublication* publication) {
     if (!cli->logged_in || publication->request ||
         (publication->phase != POST_PUBLISH_PACKAGE &&
@@ -121,10 +129,7 @@ int post_publish_retry(struct Client* cli, PostPublication* publication) {
     cli->net.states[id].handler_id = HANDLER_ID_POST_PUBLISH;
     cli->net.states[id].context = publication;
     if (publication->phase == POST_PUBLISH_PACKAGE) {
-        publication->file_ready = file->on_ready;
-        publication->file_context = file->context;
-        file->on_ready = publication_file_read_callback;
-        file->context = publication;
+        borrow_publication_file(cli, publication);
     }
     networker_start_sending(&cli->net, id);
     return CLIENT_OK;
@@ -158,37 +163,43 @@ int post_publish_handle_response(
         return CLIENT_ERR;
     }
 
-    if (publication->phase == POST_PUBLISH_PACKAGE ||
-        (publication->phase == POST_PUBLISH_FEED && publication->directory_ciphertext.b)) {
-        if (publication->phase == POST_PUBLISH_PACKAGE) {
-            restore_publication_file(cli, publication);
-            publication->phase = POST_PUBLISH_FEED;
-        } else {
-            publication->phase = POST_PUBLISH_DIRECTORY;
+    Feed* feed = &cli->feeds.items[publication->feed_index];
+    if (publication->phase == POST_PUBLISH_DIRECTORY) {
+        uint64_t page_number = publication->page.page_number;
+        // Advancing the directory exposes this page locally, even while its PUT is pending.
+        if (feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
+            networker_close_context(&cli->net, id);
+            return CLIENT_ERR;
         }
+        cli->feeds.directory.entries[publication->feed_index].current_page_number = page_number;
+        feed->current_page_number = page_number;
+        publication->phase = POST_PUBLISH_FEED;
+    } else if (publication->phase == POST_PUBLISH_FEED) {
+        // The node now has the post reference. Keep it locally even if its package upload fails.
+        // Rollover already moved its page into the cache when the directory advanced.
+        if (publication->page.posts &&
+            feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
+            networker_close_context(&cli->net, id);
+            return CLIENT_ERR;
+        }
+        publication->phase = POST_PUBLISH_PACKAGE;
+        borrow_publication_file(cli, publication);
+    } else {
+        restore_publication_file(cli, publication);
+        publication->phase = POST_PUBLISH_DONE;
+    }
 
-        // Reuse this context for the next PUT. Polling waits if the host still owns its buffer.
+    if (publication->phase != POST_PUBLISH_DONE) {
+        // Reuse the context, waiting for the previous host-held send copy before the next PUT.
         state->request_started = false;
         if (prepare_publication_upload(cli, publication) == CLIENT_OK) {
             networker_start_sending(&cli->net, id);
         } else {
             networker_close_context(&cli->net, id);
         }
-        return CLIENT_PARSE_DONE; // Stops delivery for the acknowledged request, not the next PUT.
+        return CLIENT_PARSE_DONE;
     }
 
-    // All required writes succeeded; install staging before notifying the caller.
-    uint64_t page_number = publication->page.page_number;
-    Feed* feed = &cli->feeds.items[publication->feed_index];
-    if (feed_store_page(feed, &publication->page) != FEED_PAGE_OK) {
-        networker_close_context(&cli->net, id);
-        return CLIENT_ERR;
-    }
-    if (publication->phase == POST_PUBLISH_DIRECTORY) {
-        cli->feeds.directory.entries[publication->feed_index].current_page_number = page_number;
-        feed->current_page_number = page_number;
-    }
-    publication->phase = POST_PUBLISH_DONE;
     publication->result = CLIENT_PARSE_DONE;
     networker_close_context(&cli->net, id);
     return CLIENT_PARSE_DONE;
@@ -216,6 +227,7 @@ int post_publish(
     );
     if (!current || file->state != FS_IDLE || !file->readable ||
         file->mode != STORAGE_CREATE || file->canceled ||
+        !file->size || file->size > SZ_PACKAGE_CIPHERTEXT_MAX ||
         memcmp(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE) != 0 ||
         memcmp(post + POST_PACKAGE_HASH_OFFSET, file->name.b, HASH_SIZE) != 0) {
         return CLIENT_ERR;
@@ -293,7 +305,7 @@ int post_publish(
         }
     }
 
-    publication->phase = POST_PUBLISH_PACKAGE;
+    publication->phase = rollover ? POST_PUBLISH_DIRECTORY : POST_PUBLISH_FEED;
     publication->feed_index = feed_index;
     feed_page_label(
         &publication->feed_label, feed_id, publication->page.page_number
