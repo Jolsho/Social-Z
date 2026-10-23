@@ -17,6 +17,7 @@ ExternalProject_Add(lmdb_ep
     BUILD_IN_SOURCE 1
     CONFIGURE_COMMAND ""
     BUILD_COMMAND make -j
+    BUILD_BYPRODUCTS "${DEPS_SRC_DIR}/lmdb/src/lmdb_ep/libraries/liblmdb/liblmdb.a"
     INSTALL_COMMAND ""
 )
 
@@ -86,6 +87,7 @@ ExternalProject_Add(blst_ep
     BUILD_IN_SOURCE 1
     CONFIGURE_COMMAND ""
     BUILD_COMMAND ./build.sh
+    BUILD_BYPRODUCTS "${DEPS_SRC_DIR}/blst/src/blst_ep/libblst.a"
     INSTALL_COMMAND ""
 )
 

@@ -1,0 +1,56 @@
+# Linux builds
+
+The node uses Linux epoll and eventfd.
+Build it inside Linux when developing on macOS.
+This image supplies the compiler and build tools; the project stays on the host.
+Docker Desktop must be running.
+
+Run these commands from the repository root.
+
+```sh
+docker build -t sz-linux-build - < Development/linux/Dockerfile
+
+docker run --rm \
+    --mount "type=bind,source=$PWD,target=/src,readonly" \
+    --mount type=volume,source=sz-linux-build,target=/build \
+    sz-linux-build \
+    cmake -S /src -B /build/node -G Ninja \
+        -DBUILD_CLIENT=OFF -DBUILD_NODE=ON \
+        -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX=/build/install
+
+docker run --rm \
+    --mount "type=bind,source=$PWD,target=/src,readonly" \
+    --mount type=volume,source=sz-linux-build,target=/build \
+    sz-linux-build cmake --build /build/node --parallel 4
+```
+
+CMake downloads the project's dependencies into the build volume.
+The volume retains dependencies and object files between runs.
+It is separate from native macOS build directories.
+The build uses Docker's current platform, normally linux/arm64 on Apple Silicon.
+Use a separate volume for a different architecture or toolchain.
+A successful compilation does not establish that node runtime behavior is correct.
+
+## Tests
+
+After configuring the node, reuse its BLAKE3 checkout for the existing common/client tests.
+These tests do not yet exercise node actor integration.
+
+```sh
+docker run --rm \
+    --mount "type=bind,source=$PWD,target=/src,readonly" \
+    --mount type=volume,source=sz-linux-build,target=/build \
+    sz-linux-build \
+    cmake --preset tests -B /build/tests -G Ninja \
+        -DFETCHCONTENT_SOURCE_DIR_BLAKE3=/build/node/_deps/blake3/src
+
+docker run --rm \
+    --mount "type=bind,source=$PWD,target=/src,readonly" \
+    --mount type=volume,source=sz-linux-build,target=/build \
+    sz-linux-build cmake --build /build/tests --parallel 4
+
+docker run --rm \
+    --mount "type=bind,source=$PWD,target=/src,readonly" \
+    --mount type=volume,source=sz-linux-build,target=/build \
+    sz-linux-build ctest --test-dir /build/tests --output-on-failure
+```

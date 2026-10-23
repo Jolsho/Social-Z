@@ -336,7 +336,8 @@ PERMISSIONS AND VOUCHERS
     Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
     Define canonical permission/voucher encoding before replacing existing native-layout codecs.
     Permission encoding is implemented; voucher encoding remains native-layout.
-    Node FS compile verification on macOS is blocked by actor.h's existing Linux-only bits/pthreadtypes.h include.
+    Node compilation, including FS permission readers, is verified in the Linux ARM64 Docker build.
+    Development/linux documents the compiler environment; native macOS node builds remain unsupported.
 
 
 AGREED: INCOMING FEED DELIVERY
