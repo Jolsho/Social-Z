@@ -10,6 +10,8 @@
 #include "blob/blob_transfer.h"
 #include "blob/blob_get.h"
 #include "feed/feed_directory_requests.h"
+#include "contacts/contact_page_requests.h"
+#include "contacts/contact_page_codec.h"
 #include <sodium.h>
 #include <stdlib.h>
 
@@ -17,19 +19,23 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     if (cli->login_id == id) {
         LoginOperation* login = cli->net.states[id].context;
         blob_discard_partial(cli, id, &login->blob);
-        encrypted_blob_clear(cli, id, &login->directory_blob);
+        encrypted_blob_clear(cli, id, &login->page_blob);
 
         Buffer* password = &login->password;
         if (password->b) {
             sodium_memzero(password->b, password->cap);
             buffer_pool_push(&cli->pool, password->b, password->cap);
         }
-        if (login->directory_plaintext.b) {
-            sodium_memzero(login->directory_plaintext.b, login->directory_plaintext.cap);
-            buffer_pool_push(
-                &cli->pool, login->directory_plaintext.b, login->directory_plaintext.cap
-            );
+        if (login->plaintext.b) {
+            sodium_memzero(login->plaintext.b, login->plaintext.cap);
+            if (login->plaintext_pooled) {
+                buffer_pool_push(&cli->pool, login->plaintext.b, login->plaintext.cap);
+            } else {
+                free(login->plaintext.b);
+            }
         }
+        feed_directory_destroy(&login->directory);
+        contact_list_destroy(&login->contacts);
         sodium_memzero(login, sizeof(*login));
         free(login);
         cli->login_id = 0;
@@ -38,24 +44,58 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     return CLEANUP_DONE;
 }
 
-int login_send_directory(struct Client* cli, ContextID id) {
+int login_send_next_page(struct Client* cli, ContextID id) {
     LoginOperation* login = cli->net.states[id].context;
     networker_stop_sending(&cli->net, id);
 
     HashT label;
-    feed_directory_label(&label);
+    if (login->phase == LOGIN_DIRECTORY) {
+        feed_directory_label(&label);
+    } else {
+        contact_page_label(&label, login->contact_page);
+    }
     return blob_send_get(cli, id, &login->keys.pub, &label);
 }
 
-static int login_directory_plaintext(
+static int login_page_plaintext(
     struct Client* cli, ContextID id, const uint8_t* bytes, size_t size
 ) {
     LoginOperation* login = cli->net.states[id].context;
-    Buffer* plaintext = &login->directory_plaintext;
-    if (size > CRYPT_RECORD_MAX - plaintext->size) {
+    Buffer* plaintext = &login->plaintext;
+    if (!size) {
+        return CLIENT_OK;
+    }
+    uint64_t maximum = login->page_blob.total_size -
+        ENCRYPTED_BLOB_HEADER_SIZE - ENCRYPTED_CHUNK_OVERHEAD;
+    if (maximum > UINT32_MAX) {
         return CLIENT_ERR;
     }
-
+    if (maximum > plaintext->cap) {
+        // Reuse the previous page's allocation when it fits; otherwise return it before acquiring.
+        if (plaintext->b) {
+            sodium_memzero(plaintext->b, plaintext->cap);
+            if (login->plaintext_pooled) {
+                buffer_pool_push(&cli->pool, plaintext->b, plaintext->cap);
+            } else {
+                free(plaintext->b);
+            }
+        }
+        *plaintext = (Buffer){0};
+        size_t capacity = (size_t)maximum;
+        plaintext->b = buffer_pool_pop(&cli->pool, &capacity);
+        login->plaintext_pooled = plaintext->b != NULL;
+        if (!plaintext->b) {
+            capacity = (size_t)maximum;
+            plaintext->b = malloc(capacity);
+        }
+        if (!plaintext->b) {
+            return CLIENT_ERR;
+        }
+        plaintext->cap = (uint32_t)capacity;
+    }
+    if (size > plaintext->cap - plaintext->size) {
+        return CLIENT_ERR;
+    }
     memcpy(plaintext->b + plaintext->size, bytes, size);
     plaintext->size += size;
     return CLIENT_OK;
@@ -178,42 +218,79 @@ int login_handle_response(
     LoginOperation* login = cli->net.states[id].context;
     int r = CLIENT_ERR;
 
-    if (login->account_ready) {
-        // The second response uses the same context, with staged keys and its own blob reader.
+    if (login->phase != LOGIN_ACCOUNT) {
         if (cli->net.states[id].state != CON_RECEIVING) {
             goto done;
         }
-
-        r = encrypted_blob_read(
-            cli, id, &login->directory_blob, b, len, login_directory_plaintext
-        );
-        // Login alone treats an absent directory as an account with no feeds.
-        bool missing = r == CLIENT_NOT_FOUND;
-        if (missing) {
-            r = CLIENT_PARSE_DONE;
-        }
+        r = encrypted_blob_read(cli, id, &login->page_blob, b, len, login_page_plaintext);
         if (r == CLIENT_OK) {
             return r;
         }
-        if (r == CLIENT_PARSE_DONE) {
-            FeedDirectory directory = {0};
-            Buffer* plaintext = &login->directory_plaintext;
-            if ((!missing && parse_feed_directory(
-                    &directory, plaintext->b, plaintext->size
-                ) != FEED_DIRECTORY_OK) ||
-                feed_collection_load(&cli->feeds, &directory) != FEED_DIRECTORY_OK) {
+
+        bool missing = r == CLIENT_NOT_FOUND;
+        bool empty_contacts = login->phase == LOGIN_CONTACTS &&
+            login->account.first_contact_page == 0 && login->account.current_contact_page == 0;
+        if (missing && (login->phase == LOGIN_DIRECTORY || empty_contacts)) {
+            r = CLIENT_PARSE_DONE;
+        }
+        if (r != CLIENT_PARSE_DONE) {
+            goto done;
+        }
+
+        Buffer* plaintext = &login->plaintext;
+        if (login->phase == LOGIN_DIRECTORY) {
+            if (!missing && parse_feed_directory(
+                    &login->directory, plaintext->b, plaintext->size
+                ) != FEED_DIRECTORY_OK) {
                 r = CLIENT_ERR;
-            } else {
-                // Install the account and its directory together, after all fallible work.
+                goto done;
+            }
+            login->phase = LOGIN_CONTACTS;
+            login->contact_page = login->account.first_contact_page;
+        } else {
+            // Reject a valid but differently numbered page before appending its contacts.
+            uint64_t number = 0;
+            if (plaintext->size >= CONTACT_PAGE_HEADER_SIZE) {
+                for (size_t i = 4; i < 12; i++) {
+                    number = (number << 8) | plaintext->b[i];
+                }
+            }
+            if (!missing && (plaintext->size < CONTACT_PAGE_HEADER_SIZE ||
+                number != login->contact_page || parse_contact_page(
+                    &login->contacts, &number, plaintext->b, plaintext->size, &login->keys.pub
+                ) != 0)) {
+                r = CLIENT_ERR;
+                goto done;
+            }
+            if (login->contact_page == login->account.current_contact_page) {
+                // Every referenced page is verified. Install all state after the last fallible step.
+                if (feed_collection_load(&cli->feeds, &login->directory) != FEED_DIRECTORY_OK) {
+                    r = CLIENT_ERR;
+                    goto done;
+                }
+                contact_list_destroy(&cli->contacts);
+                cli->contacts = login->contacts;
+                login->contacts = (ContactList){0};
                 cli->account = login->account;
                 cli->keys = login->keys;
                 memcpy(cli->account_key_envelope, login->key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE);
                 memcpy(cli->username, login->username, sizeof(cli->username));
                 cli->logged_in = true;
+                goto done;
             }
-            feed_directory_destroy(&directory);
+            login->contact_page++; // Compare before incrementing so UINT64_MAX never wraps.
         }
-        goto done;
+
+        // Reuse the reader and staging buffer for the next sequential GET.
+        encrypted_blob_clear(cli, id, &login->page_blob);
+        login->page_blob.key = login->account.data_key;
+        if (plaintext->b) {
+            sodium_memzero(plaintext->b, plaintext->size);
+        }
+        plaintext->size = 0;
+        cli->net.states[id].request_started = false;
+        networker_start_sending(&cli->net, id);
+        return CLIENT_PARSE_DONE;
     }
 
     if (!b) {
@@ -268,16 +345,10 @@ int login_handle_response(
         buffer_pool_push(&cli->pool, login->password.b, login->password.cap);
         login->password = (Buffer){0};
 
-        login->directory_blob.key = login->account.data_key;
-        login->directory_blob.transfer.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
-        if (buffer_ensure_min_cap(
-                &cli->pool, &login->directory_plaintext, CRYPT_RECORD_MAX
-            ) != CLIENT_OK) {
-            goto done;
-        }
-
-        // End the account reply now; polling waits for its host-held buffer before the GET.
-        login->account_ready = true;
+        login->page_blob.key = login->account.data_key;
+        login->page_blob.transfer.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
+        // Polling waits for the previous host-held buffer before fetching the directory.
+        login->phase = LOGIN_DIRECTORY;
         cli->net.states[id].request_started = false;
         networker_start_sending(&cli->net, id);
         return CLIENT_PARSE_DONE;

@@ -11,6 +11,7 @@
 #include "feed/feed.h"
 #include "filesystem/filesystem.h"
 #include "account/account.h"
+#include "contacts/contacts.h"
 
 #ifdef NATIVE
 
@@ -41,6 +42,7 @@ struct Client {
 
     ///////// DATA STORES ///////////
     FeedCollection  feeds;
+    ContactList     contacts;
     Store           blob_store;
 
 

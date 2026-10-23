@@ -25,9 +25,9 @@ GOAL AND SCOPE
 CURRENT IMPLEMENTATION
     Core client initialization, cleanup, pooled buffers, and blob assembly are implemented.
     Signing uses Ed25519; pairwise encryption uses supported Ed25519-to-X25519 conversion.
-    Login unlocks the account header locally, then loads the encrypted feed directory on the same context.
-    Account state and its feed collection are installed together only after directory validation.
-    An explicit directory NOT_FOUND instead completes login with no feeds and does not queue a write.
+    Login unlocks the account header locally, then loads the encrypted feed directory and contact-page range on the same context.
+    Account state, feeds, and contacts are installed together only after all referenced pages validate.
+    An explicit directory NOT_FOUND stages no feeds and does not queue a write; contact loading still follows.
     First-feed creation saves the directory; transport/decryption failures never imply an empty directory.
     Account request and response metadata codecs are shared in common.
     parse_request handles account retrieval and blob get/put/delete request headers.
@@ -238,7 +238,9 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Download staging reserves once from the declared blob size rather than repeatedly growing.
     contact_page_put snapshots one page, encrypts in place with data_key, and queues a signed blob PUT.
     The existing uploader owns the snapshot; callers retain the contact list and may retry after failure.
-    Account page-range metadata and login integration remain pending.
+    The account header holds inclusive first_contact_page/current_contact_page bounds.
+    Login fetches that range sequentially and stages all contacts until final installation.
+    Only [0, 0] permits missing page 0 as an empty contact list; other missing pages fail login.
     Present the received permission when sending to that peer; retain the issued hash for local revocation.
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.

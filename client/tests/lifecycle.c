@@ -78,6 +78,15 @@ static void test_setup_and_allocation_failures(void)
         assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
         assert(feed_store_page(&cli->feeds.items[i], &page) == FEED_PAGE_OK);
     }
+    cli->contacts.contacts = calloc(1, sizeof(Contact));
+    assert(cli->contacts.contacts);
+    cli->contacts.size = 1;
+    cli->contacts.contacts[0].name = malloc(4);
+    cli->contacts.contacts[0].issued_feed_permission_hashes = malloc(sizeof(HashT));
+    assert(cli->contacts.contacts[0].name && cli->contacts.contacts[0].issued_feed_permission_hashes);
+    memcpy(cli->contacts.contacts[0].name, "Bob", 4);
+    cli->contacts.contacts[0].name_size = 3;
+    cli->contacts.contacts[0].issued_feed_permission_count = 1;
     destroy_client(cli);
     destroy_client(NULL);
     for (size_t failed = 1; failed <= allocations; failed++) {

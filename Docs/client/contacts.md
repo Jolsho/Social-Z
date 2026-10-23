@@ -53,8 +53,10 @@ A missing page reports CLIENT_NOT_FOUND; it is not silently treated as an empty 
 The caller keeps the destination list alive until completion and can release the host response bytes after each parser call.
 Decoded names and hashes remain owned by the destination list after the request finishes.
 
-Contact lists are not yet installed in Client or loaded during login.
-Account page-range metadata and login integration remain unfinished.
+Client owns the loaded ContactList.
+Login loads the inclusive first_contact_page/current_contact_page range after staging the feed directory.
+Only [0, 0] accepts missing page 0 as an empty list; all other referenced pages must exist.
+Contacts stay provisional until the whole login succeeds, and client destruction releases them.
 The operations that register, exchange, and revoke permissions remain separate integration work.
 
 ## Saving

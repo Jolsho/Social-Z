@@ -1,24 +1,26 @@
 # Account header
 
 The account header unlocks the user's identity and locates their private pages.
-It contains the signing seed, data_key, recipient-page indices, and inbox locator.
+It contains the signing seed, data_key, contact-page indices, and inbox locator.
 The password-derived key wraps data_key.
 data_key encrypts the remaining header, private pages, and account data.
 Post packages keep their own keys, retained in encrypted feed metadata.
-Login retrieves and decrypts this header, then loads the encrypted feed directory.
+Login retrieves and decrypts this header, then loads the encrypted feed directory and contact-page range.
 Feed identities and page bounds belong to the feed directory, not the account header.
 
 ## Plaintext format
 
 V1 starts with version:u16=1 and record_kind:u16=2.
-Then come first_recipient_page:u64 and current_recipient_page:u64.
+Then come first_contact_page:u64 and current_contact_page:u64.
 Next is inbox_head_locator:32 and signing_seed:32.
 data_key remains in the in-memory AccountHeader but comes from the separate key envelope.
 All integers use big-endian order.
 The record is exactly 84 bytes.
 
-The first recipient-page index must be at most its current-page index.
-Zero and equal indices are accepted.
+The first contact-page index must be at most its current-page index.
+The range is inclusive; zero and equal indices are accepted.
+Only [0, 0] permits a missing contact page 0, representing a new account with no contacts.
+Every other referenced contact page must exist and validate.
 Page indices use the full u64 range.
 The locator is copied as opaque bytes.
 Checking that it resolves to a valid inbox remains separate work.

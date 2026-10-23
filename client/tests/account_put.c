@@ -78,7 +78,7 @@ int request_end(struct Client* cli, ContextID id) {
         &updated, &keys, &identity.pub, "alice", password,
         sizeof(password) - 1, host.bytes, sizeof(host.bytes)
     ) == 0);
-    assert(updated.current_recipient_page == original.current_recipient_page + 1);
+    assert(updated.current_contact_page == original.current_contact_page + 1);
     assert(memcmp(updated.data_key.b, original.data_key.b, KEY_SIZE) == 0);
     assert(memcmp(&keys, &identity, sizeof(keys)) == 0);
     sodium_memzero(&updated, sizeof(updated));
@@ -124,7 +124,7 @@ static void upload_update(bool immediate, int failure, bool cancel) {
     host.immediate = immediate;
     host.failure = failure;
     AccountHeader updated = original;
-    updated.current_recipient_page++;
+    updated.current_contact_page++;
     ContextID id;
     assert(account_header_put(cli, &updated, &id) == CLIENT_OK);
     blob_put_on_complete(cli, id, upload_complete_callback, &host);
@@ -166,7 +166,7 @@ static void rejected_updates(void) {
     updated.signing_seed.b[0] ^= 1;
     assert(account_header_put(cli, &updated, &id) == CLIENT_ERR);
     updated = original;
-    updated.first_recipient_page = updated.current_recipient_page + 1;
+    updated.first_contact_page = updated.current_contact_page + 1;
     assert(account_header_put(cli, &updated, &id) == CLIENT_ERR);
     cli->logged_in = false;
     assert(account_header_put(cli, &original, &id) == CLIENT_ERR);

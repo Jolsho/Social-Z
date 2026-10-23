@@ -32,16 +32,21 @@ The node resolves the username and sends metadata followed by encrypted header c
 The account response can finish before its outgoing buffer is returned.
 After unlocking the header, login wipes the password and stages the recovered account and keys.
 client_poll() sends a directory blob GET on the same ContextID once the host returns the previous buffer.
-The client decrypts and parses that directory before installing account state and the feed collection.
-An explicit BLOB_GET_NOT_FOUND response instead installs an empty feed collection for a new account.
+The client decrypts and stages the directory, then fetches contact pages from first_contact_page through current_contact_page, inclusively.
+Each page uses the same context and data_key; the reader and plaintext allocation are reused between pages.
+Plaintext storage uses an available pooled buffer first, with heap fallback when necessary.
+Only after every page validates are account state, feeds, and contacts installed together.
+An explicit directory BLOB_GET_NOT_FOUND response stages an empty feed collection for a new account.
 This response is accepted only before any directory bytes arrive.
 Login does not save an empty directory; first-feed creation will do that.
-Directory failure or cancellation leaves the client locked.
+For the contact range [0, 0], an explicit missing page 0 means no contacts yet.
+Missing pages elsewhere in the range fail login.
+Wrong page numbers, duplicate contacts, invalid grants, decryption failure, or cancellation discard all staged state and leave the client locked.
 Cancellation and completion reserve a context until its host-held buffer is returned.
 
 CLIENT_OK means more work is pending.
 CLIENT_PARSE_DONE ends the current response.
-The account response returns it before the directory request begins.
+The account, directory, and intermediate contact responses return it before the next request begins.
 Use client_is_logged_in() to distinguish completed login from that intermediate step.
 Failures close the login context without installing account keys.
 client_is_logged_in() and client_get_public_key() expose the resulting public state.
@@ -80,7 +85,7 @@ The public header and length-prefixed username are authenticated additional data
 
 The second stream contains a 24-byte header and 101-byte ciphertext encrypted with data_key.
 Its authenticated additional data is that stream header and the length-prefixed username.
-Its 84-byte plaintext contains version:u16=1, record_kind:u16=2, recipient-page indices, inbox locator, and signing_seed.
+Its 84-byte plaintext contains version:u16=1, record_kind:u16=2, contact-page indices, inbox locator, and signing_seed.
 See [account header](account.md) for the exact field order.
 The recovered signing identity must match the response's account key before login succeeds.
 Plaintext, derived unlock keys, and stream state are wiped after decoding.
@@ -99,7 +104,7 @@ Password-change publication remains separate work.
 Implement the node-side username resolver and bounded pre-login access policy.
 Connect the bootstrap bodies to the node-side resolver and operation framing.
 Add protected local credential storage and password-change publication.
-Registration, recovery, and retrieval of the referenced private pages are still unfinished.
+Registration, recovery, inbox retrieval, and contact mutations remain unfinished.
 Password encryption and plaintext interpretation live together in client/src/account/account.c.
 client/src/account/login.c coordinates requests, responses, and cancellation.
 Shared username request and response metadata helpers live in common/src/requests/requests.c.

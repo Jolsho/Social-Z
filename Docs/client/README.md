@@ -50,7 +50,7 @@ Shared permission kinds, wire encoding, and signed hashes remain in common.
 
 contacts/ owns contact storage, public-key and name lookup, and plaintext page codecs.
 contact_page_requests.* fetches and decrypts numbered pages into a caller-owned list.
-Contact loading is not yet connected to login.
+Login stages the account's contact-page range before installing contacts alongside keys and feeds.
 
 ### blob
 

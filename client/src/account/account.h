@@ -17,8 +17,8 @@ extern "C" {
 #define ENCRYPTED_ACCOUNT_HEADER_SIZE 238
 
 typedef struct AccountHeader {
-    uint64_t first_recipient_page;
-    uint64_t current_recipient_page;
+    uint64_t first_contact_page;
+    uint64_t current_contact_page;
 
     HashT inbox_head_locator;
 
@@ -26,7 +26,7 @@ typedef struct AccountHeader {
     Key data_key; // Recovered from the password envelope; omitted from the header plaintext.
 } AccountHeader;
 
-/* V1, kind 2 plaintext. Integers are big-endian; first recipient page cannot exceed current.
+/* V1, kind 2 plaintext. Integers are big-endian; first contact page cannot exceed current.
  * data_key encrypts this header and private data; the password wraps only data_key.
  * Return 0 or -1. Failed calls leave outputs unchanged.
  */

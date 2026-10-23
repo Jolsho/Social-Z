@@ -12,6 +12,14 @@
 #include "memory/buffers.h"
 #include "blob/blob_transfer.h"
 #include "blob/encrypted_blob_load.h"
+#include "contacts/contacts.h"
+#include "feed/feed_directory.h"
+
+typedef enum LoginPhase {
+    LOGIN_ACCOUNT,
+    LOGIN_DIRECTORY,
+    LOGIN_CONTACTS,
+} LoginPhase;
 
 typedef struct LoginOperation {
     BlobTransfer blob;
@@ -20,20 +28,24 @@ typedef struct LoginOperation {
     Buffer password;
     AccountResponseMetadata metadata;
 
-    // Account credentials stay provisional until the directory has also been verified.
-    bool account_ready;
+    // All account state stays provisional until the directory and contact range validate.
+    LoginPhase phase;
     AccountHeader account;
     KeyPair keys;
     uint8_t key_envelope[ACCOUNT_KEY_ENVELOPE_SIZE];
-    EncryptedBlobLoad directory_blob;
-    Buffer directory_plaintext;
+    EncryptedBlobLoad page_blob;
+    Buffer plaintext; // Reused between pages; never borrows host response bytes.
+    bool plaintext_pooled;
+    FeedDirectory directory;
+    ContactList contacts;
+    uint64_t contact_page;
 } LoginOperation;
 
-// One context handles account metadata/header, then a polled directory GET.
-// Credentials stay provisional until both responses validate; cleanup wipes them on failure.
+// One context handles account metadata/header, directory, then the inclusive contact-page range.
+// Credentials and lists stay provisional until all responses validate.
 int login_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,
     uint64_t size, uint64_t* consumed
 );
 CleanupResult login_cleanup(struct Client* cli, ContextID id);
-int login_send_directory(struct Client* cli, ContextID id);
+int login_send_next_page(struct Client* cli, ContextID id);

@@ -8,8 +8,8 @@
 
 static void exact_format(void) {
     AccountHeader header = {
-        .first_recipient_page = UINT64_C(0x2122232425262728),
-        .current_recipient_page = UINT64_C(0x3132333435363738),
+        .first_contact_page = UINT64_C(0x2122232425262728),
+        .current_contact_page = UINT64_C(0x3132333435363738),
     };
 
     uint8_t expected[ACCOUNT_HEADER_SIZE] = {
@@ -38,8 +38,8 @@ static void exact_format(void) {
     // Parsed fields must remain valid after the host reuses its input memory.
     memset(bytes, 0, sizeof(bytes));
 
-    assert(parsed.first_recipient_page == header.first_recipient_page);
-    assert(parsed.current_recipient_page == header.current_recipient_page);
+    assert(parsed.first_contact_page == header.first_contact_page);
+    assert(parsed.current_contact_page == header.current_contact_page);
     assert(memcmp(parsed.inbox_head_locator.b, header.inbox_head_locator.b, HASH_SIZE) == 0);
     assert(memcmp(parsed.signing_seed.b, header.signing_seed.b, KEY_SIZE) == 0);
     const Key empty = {0};
@@ -102,7 +102,7 @@ static void reject_marshal(const AccountHeader* header, size_t capacity) {
 
 static void page_bounds(void) {
     AccountHeader header = {
-        .current_recipient_page = UINT64_MAX,
+        .current_contact_page = UINT64_MAX,
     };
 
     uint8_t bytes[ACCOUNT_HEADER_SIZE];
@@ -111,20 +111,20 @@ static void page_bounds(void) {
 
     assert(marshal_account_header(bytes, sizeof(bytes), &size, &header) == 0);
     assert(parse_account_header(&parsed, bytes, size) == 0);
-    assert(parsed.first_recipient_page == 0 && parsed.current_recipient_page == UINT64_MAX);
+    assert(parsed.first_contact_page == 0 && parsed.current_contact_page == UINT64_MAX);
 
-    header.first_recipient_page = UINT64_MAX;
+    header.first_contact_page = UINT64_MAX;
 
     assert(marshal_account_header(bytes, sizeof(bytes), &size, &header) == 0);
     assert(parse_account_header(&parsed, bytes, size) == 0);
-    assert(parsed.first_recipient_page == UINT64_MAX);
+    assert(parsed.first_contact_page == UINT64_MAX);
 
     reject_marshal(&header, ACCOUNT_HEADER_SIZE - 1);
     reject_marshal(NULL, ACCOUNT_HEADER_SIZE);
     assert(marshal_account_header(NULL, sizeof(bytes), &size, &header) == -1);
     assert(marshal_account_header(bytes, sizeof(bytes), NULL, &header) == -1);
 
-    header.current_recipient_page = UINT64_MAX - 1;
+    header.current_contact_page = UINT64_MAX - 1;
     reject_marshal(&header, sizeof(bytes));
 }
 

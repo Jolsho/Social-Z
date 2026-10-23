@@ -45,8 +45,9 @@ typedef int16_t ContextID;
 
 
 // Login copies the password locally. A fresh client is required to switch accounts.
-// After account unlock, client_poll sends the directory GET on the same ContextID.
-// CLIENT_PARSE_DONE ends each reply; client_is_logged_in becomes true only after directory loading.
+// After account unlock, client_poll fetches the directory and inclusive contact-page range.
+// One ContextID is reused; CLIENT_PARSE_DONE ends each reply, not necessarily the whole login.
+// client_is_logged_in becomes true only after all account state has been installed.
 int client_login(struct Client* cli, const char* username,
     const uint8_t* password, size_t password_size, ContextID* id);
 int client_cancel_login(struct Client* cli);
