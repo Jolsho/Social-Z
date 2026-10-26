@@ -260,14 +260,14 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Create an empty private feed first; invitations are separate from feed creation.
     Public discovery and public feed records are deferred to a separate node structure using readable, hashed, signed data.
     Every ordinary peer message first presents a CONTACT permission; feed delivery additionally presents its FEED permission.
-    Contact grants are directional; mutual contacts exchange reciprocal grants.
+    Contact permissions are directional; mutual contacts exchange reciprocal permissions.
     Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
-    Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact grant addressed to Alice.
+    Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact permission addressed to Alice.
     Alice scans Bob's QR and uses his grant to send her reciprocal contact permission over the network.
     A permission is bound to its intended holder; a targeted QR grant requires knowing that holder's public key.
     Register the issued permission hash with the local node before offering the grant for network use.
     Contact revocation removes the issued hash from the local node and removes the client contact entry.
-    Without that active contact grant, the peer cannot use feed grants to bypass contact admission.
+    Without that active contact permission, the peer cannot use feed grants to bypass contact admission.
     Removing a contact invalidates all feed permissions associated with that contact relationship.
     Remove that peer and its permissions from every local feed-recipient list; stop deliveries under invalidated grants.
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
@@ -284,7 +284,7 @@ PERMISSIONS AND VOUCHERS
     Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
     Include both identity keys, kind, nonce, and the entire encrypted body in the signed permission hash.
     Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
-    A FEED grant cannot substitute for the CONTACT grant required at peer-message admission.
+    A FEED grant cannot substitute for the CONTACT permission required at peer-message admission.
     The FEED plaintext body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
     CONTACT has no private fields; its identities, kind, and nonce remain signed.
     Feed IDs and invitation binding never become public outer fields.

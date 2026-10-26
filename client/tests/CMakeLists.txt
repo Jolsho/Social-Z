@@ -140,3 +140,7 @@ target_link_libraries(sz_contact_page_put_test PRIVATE sodium blake3)
 
 sz_add_test(client permission_requests permission_requests.c ${client_sources})
 target_link_libraries(sz_permission_requests_test PRIVATE sodium blake3)
+
+sz_add_test(client permission permission.c ../src/permissions/permission.c
+    ../../common/src/codec/fs.c ../../common/src/crypto/crypto.c ../../common/src/hash/hash.c)
+target_link_libraries(sz_permission_test PRIVATE sodium blake3)

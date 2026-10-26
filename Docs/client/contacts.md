@@ -2,7 +2,7 @@
 
 Contacts are an account-wide list for choosing people to invite.
 They are separate from each feed's recipient list.
-A contact contains their public key, the CONTACT permission they gave us, the hash of our CONTACT grant to them, our issued FEED hashes, and a local display name.
+A contact contains their public key, the CONTACT permission they gave us, the hash of our CONTACT permission to them, our issued FEED hashes, and a local display name.
 Full FEED permissions received belong in feed recipient lists.
 
 ## Storage and lookup

@@ -63,7 +63,7 @@ static void page_round_trip(void) {
     assert(marshal_contact_page(wire, sizeof(wire), &size, &source, 7, NULL) == 0);
     assert(size == 16 + 207 * 2 + 3 + 5 + sizeof(hashes));
     assert(wire[1] == 1 && wire[3] == 5 && wire[11] == 7 && wire[15] == 2);
-    assert(wire[16] == 3); // Public key is followed by the 138-byte CONTACT grant.
+    assert(wire[16] == 3); // Public key is followed by the 138-byte CONTACT permission.
     assert(wire[16 + 32 + 65] == PERMISSION_CONTACT);
     assert(wire[16 + 32 + 138 + 32 + 3] == 4);
     assert(wire[16 + 206 + sizeof(hashes)] == 3);

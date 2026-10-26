@@ -5,6 +5,14 @@ Its wire codec and signature hash live in common.
 The private feed fields belong to the client in client/src/permissions/permission_body.*.
 These helpers are not part of the host API.
 
+## Creating contact permissions
+
+create_contact_permission() takes the giver's key pair and recipient public key.
+It fills a CONTACT permission with a fresh nonce and signs its canonical hash.
+It performs no allocation or network request.
+Register hash_perm() through permissions_update() and wait for APPLIED before offering the grant.
+Contact exchange and persistence of pending grants remain unfinished.
+
 ## Plaintext and encryption
 
 The plaintext starts with version:u16=1 in big-endian order.
