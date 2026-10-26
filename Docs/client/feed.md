@@ -8,14 +8,13 @@ Client operations support encrypted retrieval and signed page uploads.
 ## Feed directory
 
 FeedDirectory describes which feeds exist without loading their pages.
-Each entry contains its stable feed ID, first/current page numbers, and audience mode.
-SELECTED=0 refers to that feed's recipient list; an empty list delivers to nobody.
-ALL=1 uses the global possible-recipient directory.
+Each entry contains its stable feed ID and first/current page numbers.
+Each feed uses its own recipient list of accepted permissions; an empty list delivers to nobody.
 Recipient-list storage is a separate format.
 
 The plaintext header is version:u16=1, kind:u16=4, count:u32.
-Each entry is feed_id:32 bytes, first_page:u64, current_page:u64, audience:u8.
-Integers are big-endian; each entry occupies 49 bytes without struct padding.
+Each entry is feed_id:32 bytes, first_page:u64, current_page:u64.
+Integers are big-endian; each entry occupies 48 bytes without struct padding.
 Entries are ordered by feed ID bytes and cannot repeat an ID.
 First page cannot exceed current page.
 
@@ -35,13 +34,13 @@ Transport errors and invalid ciphertext do not count as an absent directory.
 
 ## Creating a feed
 
-feed_create() starts with a zeroed, caller-owned FeedCreation and an audience mode.
+feed_create() starts with a zeroed, caller-owned FeedCreation.
 It generates one random feed ID and prepares an empty page 0.
 The client first uploads a directory snapshot containing its entry, then uploads the encrypted page.
 The new feed remains owned by FeedCreation until both uploads are acknowledged.
 Only then does it join the live collection with its empty page 0.
 Existing feeds and their loaded pages are preserved.
-SELECTED starts with no recipients; recipient-list population remains separate work.
+New feeds start with no recipients; invitations and recipient-list population remain separate work.
 
 One networking context points directly to FeedCreation through both PUTs.
 Its sender uses the existing blob uploader for bytes; no extra host hooks are needed.

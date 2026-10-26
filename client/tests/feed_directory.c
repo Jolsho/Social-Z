@@ -21,9 +21,8 @@ static void directory_format(void) {
             .id = {{0x12}},
             .first_page_number = UINT64_C(0x0102030405060708),
             .current_page_number = UINT64_MAX,
-            .audience = FEED_AUDIENCE_ALL,
         },
-        {.id = {{0x34}}, .audience = FEED_AUDIENCE_SELECTED},
+        {.id = {{0x34}}},
     };
     FeedDirectory input = {.entries = entries, .size = 2}, parsed = {0};
     uint8_t bytes[FEED_DIRECTORY_HEADER_SIZE + 2 * FEED_DIRECTORY_ENTRY_SIZE];
@@ -36,8 +35,7 @@ static void directory_format(void) {
     const uint8_t first[] = {1, 2, 3, 4, 5, 6, 7, 8};
     memcpy(expected + 40, first, sizeof(first));
     memset(expected + 48, 0xff, 8);
-    expected[56] = 1;
-    expected[57] = 0x34;
+    expected[56] = 0x34;
     assert(size == sizeof(bytes) && memcmp(bytes, expected, size) == 0);
 
     assert(parse_feed_directory(&parsed, bytes, size) == FEED_DIRECTORY_OK);
@@ -45,8 +43,6 @@ static void directory_format(void) {
     assert(parsed.size == 2 && parsed.entries != entries);
     assert(parsed.entries[0].first_page_number == entries[0].first_page_number);
     assert(parsed.entries[0].current_page_number == UINT64_MAX);
-    assert(parsed.entries[0].audience == FEED_AUDIENCE_ALL);
-    assert(parsed.entries[1].audience == FEED_AUDIENCE_SELECTED);
     assert(memcmp(parsed.entries[1].id.b, entries[1].id.b, HASH_SIZE) == 0);
 
     // An empty directory is valid and releases previously loaded entries.
@@ -68,13 +64,12 @@ static void rejected_directory(
     assert(memcmp(directory->entries[0].id.b, saved.id.b, HASH_SIZE) == 0);
     assert(directory->entries[0].first_page_number == saved.first_page_number);
     assert(directory->entries[0].current_page_number == saved.current_page_number);
-    assert(directory->entries[0].audience == saved.audience);
 }
 
 static void malformed_directories(void) {
     FeedDirectoryEntry entries[] = {
         {.id = {{1}}, .first_page_number = 3, .current_page_number = 5},
-        {.id = {{2}}, .audience = FEED_AUDIENCE_ALL},
+        {.id = {{2}}},
     };
     FeedDirectory input = {.entries = entries, .size = 2}, parsed = {0};
     uint8_t bytes[FEED_DIRECTORY_HEADER_SIZE + 2 * FEED_DIRECTORY_ENTRY_SIZE + 1];
@@ -88,9 +83,9 @@ static void malformed_directories(void) {
     rejected_directory(&parsed, bytes, size + 1);
     rejected_directory(&parsed, NULL, size);
 
-    // Unsupported version/kind, wrong count, reversed page range, and unknown audience.
-    const size_t fields[] = {1, 3, 7, 47, 56};
-    const uint8_t invalid[] = {2, 3, 3, 6, 2};
+    // Unsupported version/kind, wrong count, and reversed page range.
+    const size_t fields[] = {1, 3, 7, 47};
+    const uint8_t invalid[] = {2, 3, 3, 6};
     for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
         uint8_t saved = bytes[fields[i]];
         bytes[fields[i]] = invalid[i];
@@ -98,11 +93,11 @@ static void malformed_directories(void) {
         bytes[fields[i]] = saved;
     }
 
-    bytes[57] = 1; // Duplicate feed ID.
+    bytes[56] = 1; // Duplicate feed ID.
     rejected_directory(&parsed, bytes, size);
-    bytes[57] = 0; // Out-of-order feed ID.
+    bytes[56] = 0; // Out-of-order feed ID.
     rejected_directory(&parsed, bytes, size);
-    bytes[57] = 2;
+    bytes[56] = 2;
 
     fail_allocation = true;
     rejected_directory(&parsed, bytes, size);

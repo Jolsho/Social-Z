@@ -143,12 +143,11 @@ int feed_create_handle_response(
 }
 
 int feed_create(
-    struct Client* cli, FeedCreation* creation, FeedAudience audience,
+    struct Client* cli, FeedCreation* creation,
     FeedCreateCallback ready, void* context
 ) {
     assert(creation && creation->phase == FEED_CREATE_EMPTY && ready);
     if (!cli || !cli->logged_in ||
-        (audience != FEED_AUDIENCE_SELECTED && audience != FEED_AUDIENCE_ALL) ||
         cli->feeds.directory.size >=
             (CRYPT_RECORD_MAX - FEED_DIRECTORY_HEADER_SIZE) / FEED_DIRECTORY_ENTRY_SIZE) {
         return CLIENT_ERR;
@@ -157,7 +156,6 @@ int feed_create(
     do {
         randombytes_buf(creation->entry.id.b, HASH_SIZE);
     } while (feed_collection_find(&cli->feeds, &creation->entry.id));
-    creation->entry.audience = audience;
     creation->feed.id = creation->entry.id;
     while (creation->index < cli->feeds.directory.size && memcmp(
             cli->feeds.directory.entries[creation->index].id.b, creation->entry.id.b, HASH_SIZE

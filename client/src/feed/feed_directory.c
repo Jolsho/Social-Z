@@ -47,7 +47,6 @@ int marshal_feed_directory(
     for (size_t i = 0; i < directory->size; i++) {
         const FeedDirectoryEntry* entry = &directory->entries[i];
         if (entry->first_page_number > entry->current_page_number ||
-            (entry->audience != FEED_AUDIENCE_SELECTED && entry->audience != FEED_AUDIENCE_ALL) ||
             (i && memcmp(directory->entries[i - 1].id.b, entry->id.b, HASH_SIZE) >= 0)) {
             return FEED_DIRECTORY_ERR;
         }
@@ -65,7 +64,6 @@ int marshal_feed_directory(
         memcpy(encoded, entry->id.b, HASH_SIZE);
         write_uint(encoded + HASH_SIZE, entry->first_page_number, 8);
         write_uint(encoded + HASH_SIZE + 8, entry->current_page_number, 8);
-        encoded[HASH_SIZE + 16] = (uint8_t)entry->audience;
     }
 
     *size = total;
@@ -92,9 +90,8 @@ int parse_feed_directory(FeedDirectory* out, const uint8_t* bytes, size_t size) 
         const uint8_t* entry = entries + i * FEED_DIRECTORY_ENTRY_SIZE;
         uint64_t first = read_uint(entry + HASH_SIZE, 8);
         uint64_t current = read_uint(entry + HASH_SIZE + 8, 8);
-        uint8_t audience = entry[HASH_SIZE + 16];
 
-        if (first > current || audience > FEED_AUDIENCE_ALL ||
+        if (first > current ||
             (i && memcmp(entry - FEED_DIRECTORY_ENTRY_SIZE, entry, HASH_SIZE) >= 0)) {
             return FEED_DIRECTORY_ERR;
         }
@@ -115,7 +112,6 @@ int parse_feed_directory(FeedDirectory* out, const uint8_t* bytes, size_t size) 
         memcpy(entry->id.b, encoded, HASH_SIZE);
         entry->first_page_number = read_uint(encoded + HASH_SIZE, 8);
         entry->current_page_number = read_uint(encoded + HASH_SIZE + 8, 8);
-        entry->audience = (FeedAudience)encoded[HASH_SIZE + 16];
     }
 
     // Input may refer to the previous allocation, so release it only after copying.

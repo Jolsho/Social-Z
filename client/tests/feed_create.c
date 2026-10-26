@@ -116,7 +116,6 @@ int request_end(struct Client* cli, ContextID id) {
         FeedDirectoryEntry* entry = &directory.entries[host.creation->index];
         assert(hash_is_equal(&entry->id, &host.creation->entry.id));
         assert(!entry->first_page_number && !entry->current_page_number);
-        assert(entry->audience == host.creation->entry.audience);
         for (size_t i = 0; i < host.initial_count; i++) {
             size_t target = i + (i >= host.creation->index);
             assert(hash_is_equal(&directory.entries[target].id, &cli->feeds.directory.entries[i].id));
@@ -204,7 +203,7 @@ static void successful(bool existing, bool immediate) {
     FeedCreation creation = {0};
     struct Client* cli = setup(&creation, existing);
     FeedPage* previous_pages = existing ? cli->feeds.items[0].pages : NULL;
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_OK);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_OK);
     HashT id = creation.entry.id;
     host.immediate = immediate;
     host.destroy_on_ready = immediate;
@@ -242,7 +241,7 @@ static void successful(bool existing, bool immediate) {
 static void retry_failure(int failed_phase, bool cancel) {
     FeedCreation creation = {0};
     struct Client* cli = setup(&creation, true);
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_ALL, created, &host) == CLIENT_OK);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_OK);
     HashT id = creation.entry.id;
     if (failed_phase == FEED_CREATE_PAGE) {
         drive_upload(cli, &creation);
@@ -284,7 +283,7 @@ static void retry_failure(int failed_phase, bool cancel) {
 static void abandoned_page(void) {
     FeedCreation creation = {0};
     struct Client* cli = setup(&creation, false);
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_OK);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_OK);
     HashT id = creation.entry.id;
     drive_upload(cli, &creation);
     assert(respond(cli, creation.request, true) == CLIENT_PARSE_DONE);
@@ -324,9 +323,8 @@ static void rejected_creation(void) {
     FeedCreation creation = {0};
     struct Client* cli = setup(&creation, false);
     cli->logged_in = false;
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_ERR);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_ERR);
     cli->logged_in = true;
-    assert(feed_create(cli, &creation, (FeedAudience)99, created, &host) == CLIENT_ERR);
 
     ContextID reserved[MAX_CONNS];
     size_t count = 0;
@@ -337,7 +335,7 @@ static void rejected_creation(void) {
         }
         reserved[count++] = id;
     }
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_CONN_BUSY);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_CONN_BUSY);
     assert(creation.phase == FEED_CREATE_EMPTY && !creation.feed.pages);
     assert(!creation.page_ciphertext.b && !creation.directory_ciphertext.b);
     assert(!cli->feeds.directory.size && !host.callbacks);
@@ -346,7 +344,7 @@ static void rejected_creation(void) {
     }
 
     host.reject_begin = true;
-    assert(feed_create(cli, &creation, FEED_AUDIENCE_SELECTED, created, &host) == CLIENT_OK);
+    assert(feed_create(cli, &creation, created, &host) == CLIENT_OK);
     client_poll(cli);
     assert(!creation.request && host.callbacks == 1 && host.result == CLIENT_ERR);
     assert(!cli->feeds.directory.size);

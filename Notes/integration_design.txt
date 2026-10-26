@@ -125,7 +125,7 @@ AGREED: FEEDS AND PACKAGES
     Contact and feed-recipient entries vary with their permission counts.
     Store private contact and recipient pages as encrypted blobs.
     Derive feed-recipient labels from feed identity and page index.
-    The current FeedDirectory codec still has audience mode; remove it when implementing this model.
+    FeedDirectory stores feed IDs and page ranges; there is no audience mode.
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Fill recipient pages sequentially and continue onto new pages; a recipient may span pages.

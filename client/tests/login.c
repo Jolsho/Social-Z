@@ -125,7 +125,7 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buff) {
 static int deliver_directory(Host* host, bool malformed) {
     FeedDirectoryEntry entries[] = {
         {.id = {{1}}, .first_page_number = 2, .current_page_number = 7},
-        {.id = {{2}}, .current_page_number = 3, .audience = FEED_AUDIENCE_ALL},
+        {.id = {{2}}, .current_page_number = 3},
     };
     FeedDirectory directory = {.entries = entries, .size = 2};
     uint8_t bytes[512];

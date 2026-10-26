@@ -40,10 +40,10 @@ typedef struct FeedCreation {
 // Upload the directory reference followed by page 0, then install the feed locally.
 // Failure/cancellation leaves live membership unchanged and retains staging for retry.
 // Serialize collection/directory changes and operations borrowing its Feed pointers through retries.
-// SELECTED starts with no recipients; recipient-list population is separate work.
+// New feeds have no recipients; invitation and recipient-list handling is separate work.
 // CLIENT_OK queues work; callback reports CLIENT_PARSE_DONE or CLIENT_ERR.
 int feed_create(
-    struct Client* cli, FeedCreation* creation, FeedAudience audience,
+    struct Client* cli, FeedCreation* creation,
     FeedCreateCallback ready, void* context
 );
 int feed_create_retry(struct Client* cli, FeedCreation* creation);

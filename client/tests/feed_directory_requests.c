@@ -82,7 +82,7 @@ static struct Client* setup(void) {
 
 static Buffer encrypt_directory(struct Client* cli, bool malformed, HashT* hash) {
     FeedDirectoryEntry entries[] = {
-        {.id = {{1}}, .current_page_number = 7, .audience = FEED_AUDIENCE_ALL},
+        {.id = {{1}}, .current_page_number = 7},
         {.id = {{2}}, .current_page_number = 3},
     };
     FeedDirectory directory = {.entries = entries, .size = 2};
@@ -134,7 +134,6 @@ static void directory_download(void) {
         assert(directory.size == (offset + 1 == wire.size ? 2 : 0));
     }
     assert(directory.entries[0].current_page_number == 7);
-    assert(directory.entries[1].audience == FEED_AUDIENCE_SELECTED);
     return_buffer(cli);
 
     // A cached ciphertext reply still decrypts and validates before replacing the directory.
