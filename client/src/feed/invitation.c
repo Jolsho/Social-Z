@@ -4,6 +4,7 @@
  */
 
 #include "feed/invitation.h"
+#include "permissions/permission_body.h"
 #include "crypto/crypto.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
@@ -135,5 +136,71 @@ int open_feed_invitation(
 
     sodium_memzero(encrypted, sizeof(encrypted));
     crypt_clear(&crypto);
+    return result;
+}
+
+int create_feed_invitation_reply(
+    Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
+    const Key* expected_sender, const HashT* destination_feed_id,
+    const Key* invitation_key, const Key* reply_key
+) {
+    if (!out || !invitation || !receiver || !expected_sender || !destination_feed_id ||
+        !invitation_key || !reply_key) {
+        return -1;
+    }
+
+    PermissionBody body = {.destination_feed_id = *destination_feed_id};
+    Perm permission = {
+        .giver = receiver->pub, .recipient = *expected_sender, .kind = PERMISSION_FEED,
+    };
+    int result = -1;
+    if (open_feed_invitation(&body.source_feed_id, invitation,
+            expected_sender, &receiver->pub, invitation_key) != 0) {
+        goto done;
+    }
+
+    // The reply reverses identities and key direction; its body retains the original invitation identity.
+    body.invitation_hash = hash_feed_invitation(invitation);
+    randombytes_buf(permission.nonce.b, sizeof(permission.nonce.b));
+    if (encrypt_permission_body(&permission, &body, reply_key) == 0) {
+        HashT hash = hash_perm(&permission);
+        if (sign_hash(&receiver->priv, &permission.signature, &hash) == 0) {
+            *out = permission;
+            result = 0;
+        }
+    }
+
+done:
+    sodium_memzero(&body, sizeof(body));
+    sodium_memzero(&permission, sizeof(permission));
+    return result;
+}
+
+int open_feed_invitation_reply(
+    HashT* destination_feed_id, const Perm* permission, const FeedInvitation* original,
+    const HashT* expected_source_feed_id, const Key* reply_key
+) {
+    if (!destination_feed_id || !permission || !original || !expected_source_feed_id || !reply_key ||
+        permission->kind != PERMISSION_FEED || sodium_init() < 0 ||
+        memcmp(permission->giver.b, original->recipient.b, KEY_SIZE) != 0 ||
+        memcmp(permission->recipient.b, original->sender.b, KEY_SIZE) != 0) {
+        return -1;
+    }
+    HashT hash = hash_perm(permission);
+    if (!valid_signature(&original->recipient, &permission->signature, &hash)) {
+        return -1;
+    }
+
+    PermissionBody body = {0};
+    HashT invitation_hash = hash_feed_invitation(original);
+    int result = -1;
+    if (decrypt_permission_body(&body, permission, reply_key) == 0 &&
+        hash_is_equal(&body.source_feed_id, expected_source_feed_id) &&
+        hash_is_equal(&body.invitation_hash, &invitation_hash)) {
+        *destination_feed_id = body.destination_feed_id;
+        result = 0;
+    }
+
+    sodium_memzero(&body, sizeof(body));
     return result;
 }

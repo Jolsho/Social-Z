@@ -262,6 +262,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Hash and sign H("sz/feed-invitation" || public wire prefix || encrypted_data), excluding NUL and signature.
     The supplied shared peer key encrypts the body, authenticating that domain and public prefix; opening verifies both identities and the signature first.
     Bob returns that invitation followed by his signed permission for the source/destination relationship.
+    create_feed_invitation_reply verifies/opens the invitation and creates the FEED permission with Bob as giver and Alice as holder.
+    open_feed_invitation_reply checks the signature, identities, source, and invitation hash against Alice's original retained invitation before returning Bob's destination.
     Feed invitations have no automatic expiry.
     Accept a reply only while its invitation remains pending and its contact and source feed still exist.
     Explicit cancellation, contact removal, or source-feed deletion invalidates an unanswered invitation.

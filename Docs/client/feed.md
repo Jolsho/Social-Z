@@ -104,9 +104,22 @@ If using directional keys, creation uses the sender's transmit key and opening u
 marshal_feed_invitation() needs room for 215 output bytes; parse_feed_invitation() accepts exactly one full record.
 Parsing alone does not verify or decrypt the invitation.
 
+create_feed_invitation_reply() verifies and opens the invitation, then creates a signed FEED permission.
+The identities reverse: Bob gives Alice permission to deliver from her source feed into his chosen destination.
+Its encrypted body contains that source, destination, and hash_feed_invitation(original).
+With directional keys, Bob uses his receive key to open the invitation and his transmit key to encrypt the permission.
+The reply uses the original invitation followed by the existing 277-byte FEED permission; it adds no reply struct or wire codec.
+Retain the created permission for retries and register its hash with Bob's node before sending it.
+
+open_feed_invitation_reply() checks giver and holder against Alice's original locally retained invitation.
+It verifies the permission signature before decrypting, then matches both the expected source feed and invitation hash.
+Only a valid match returns Bob's selected destination.
+Pass the trusted pending invitation, not a peer-supplied returned copy; the exchange still has to check pending membership.
+These helpers do not enforce first acceptance, reject canceled invitations, or persist recipient-page changes.
+
 These helpers allocate nothing, retain no pointers, and preserve outputs on failure.
 They do not check current contact membership, pending/canceled state, or previous acceptance.
-Transport, durable pending invitations, permission creation/registration, and reply acceptance remain separate work.
+Transport, durable pending invitations, permission registration, and recipient-list updates remain separate work.
 See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
 
 ## Creating a feed

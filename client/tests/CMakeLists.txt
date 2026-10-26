@@ -127,7 +127,8 @@ sz_add_test(client permission_body permission_body.c ../src/permissions/permissi
 target_link_libraries(sz_permission_body_test PRIVATE sodium blake3)
 
 sz_add_test(client feed_invitation feed_invitation.c ../src/feed/invitation.c
-    ../src/crypto/crypto.c ../../common/src/crypto/crypto.c ../../common/src/hash/hash.c)
+    ../src/permissions/permission_body.c ../src/crypto/crypto.c
+    ../../common/src/codec/fs.c ../../common/src/crypto/crypto.c ../../common/src/hash/hash.c)
 target_link_libraries(sz_feed_invitation_test PRIVATE sodium blake3)
 
 sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)

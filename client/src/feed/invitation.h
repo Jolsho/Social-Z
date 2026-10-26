@@ -44,6 +44,26 @@ int open_feed_invitation(
     const Key* expected_sender, const Key* expected_recipient, const Key* shared_key
 );
 
+// Bob verifies/opens Alice's invitation, then signs a FEED permission with giver=Bob, holder=Alice.
+// invitation_key receives Alice's invitation; reply_key encrypts Bob's permission in the other direction.
+// The private permission body binds source, chosen destination, and the original invitation hash.
+// Creation is fresh each time: retries must retain the created permission.
+// Register its hash with Bob's node before returning the original invitation followed by this permission.
+int create_feed_invitation_reply(
+    Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
+    const Key* expected_sender, const HashT* destination_feed_id,
+    const Key* invitation_key, const Key* reply_key
+);
+
+// Alice verifies Bob's permission, decrypts it, and matches its source and invitation hash.
+// original must be Alice's trusted, locally retained invitation, not the peer's untrusted returned copy.
+// expected_source_feed_id identifies her still-existing source feed; reply_key receives Bob's reply.
+// Only then return Bob's selected destination. Pending membership and duplicate acceptance are separate.
+int open_feed_invitation_reply(
+    HashT* destination_feed_id, const Perm* permission, const FeedInvitation* original,
+    const HashT* expected_source_feed_id, const Key* reply_key
+);
+
 // All helpers use caller storage, allocate nothing, and retain no input pointers.
 // Except hash_feed_invitation, return 0 on success or -1 on error; outputs remain unchanged on error.
 // Inputs must not overlap outputs.
