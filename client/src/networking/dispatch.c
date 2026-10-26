@@ -9,6 +9,7 @@
 #include "blob/blob_put.h"
 #include "account/login.h"
 #include "feed/feed_page_requests.h"
+#include "feed/recipient_page_requests.h"
 #include "feed/feed_directory_requests.h"
 #include "feed/feed_create.h"
 #include "feed/post_publish.h"
@@ -16,6 +17,10 @@
 #include "permissions/permission_requests.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_RECIPIENT_PAGE] = {
+        .parse_response = recipient_page_handle_response,
+        .cleanup = recipient_page_cleanup,
+    },
     [HANDLER_ID_PERMISSIONS] = {
         .parse_response = permissions_handle_response,
         .cleanup = permissions_cleanup,

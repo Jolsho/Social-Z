@@ -124,7 +124,8 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buff) {
 
 static int deliver_directory(Host* host, bool malformed) {
     FeedDirectoryEntry entries[] = {
-        {.id = {{1}}, .first_page_number = 2, .current_page_number = 7},
+        {.id = {{1}}, .first_page_number = 2, .current_page_number = 7,
+         .first_recipient_page = 1, .current_recipient_page = 3},
         {.id = {{2}}, .current_page_number = 3},
     };
     FeedDirectory directory = {.entries = entries, .size = 2};
@@ -323,6 +324,8 @@ static void finish_login(Host* host) {
     assert(host->cli->contacts.size == 3);
     assert(host->cli->contacts.contacts[0].page_number == 1);
     assert(host->cli->feeds.directory.size == 2);
+    assert(host->cli->feeds.directory.entries[0].first_recipient_page == 1);
+    assert(host->cli->feeds.directory.entries[0].current_recipient_page == 3);
     assert(host->cli->feeds.items[0].current_page_number == 7);
     assert(!host->cli->feeds.items[0].pages);
     if (host->pending) {

@@ -124,8 +124,9 @@ AGREED: FEEDS AND PACKAGES
     Keep account-wide contacts separately, for choosing whom to invite.
     Contact and feed-recipient entries vary with their permission counts.
     Store private contact and recipient pages as encrypted blobs.
-    Derive feed-recipient labels from feed identity and page index.
-    FeedDirectory stores feed IDs and page ranges; there is no audience mode.
+    Recipient-page labels are BLAKE3("sz/recipient-page" || feed_id:32 || page_number:u64 big-endian), in the owner namespace.
+    FeedDirectory stores feed IDs and inclusive post-page and recipient-page ranges; there is no audience mode.
+    New feeds use recipient range [0, 0] without saving page 0 yet; raw page GET still reports explicit misses.
     Directory GET/PUT uses BLAKE3("sz/feed-directory") in the owner's namespace, encrypted with data_key.
     These small snapshots are limited to 64 KiB plaintext; login loads them before installing account state.
     Fill recipient pages sequentially and continue onto new pages; a recipient may span pages.
@@ -248,6 +249,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
     Recipient-page plaintext is version:u16=1, kind:u16=7, page_number:u64, recipient_count:u32, feed_id:32, then records.
     Parsing owns records and one flat permission array; it checks FEED kinds and giver/owner identities without verifying signatures or private routing.
+    Recipient-page GET validates before replacing its destination; PUT snapshots without changing live pages or directory bounds.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
@@ -284,7 +286,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
     Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
     Retain pending revocation hashes until the node acknowledges removal.
-    Contacts and per-feed recipient labels and detailed lookup formats still need definition.
+    Recipient-list loading, invitation-driven edits, and lookup indexes remain unfinished.
 
 
 PERMISSIONS AND VOUCHERS
@@ -440,7 +442,6 @@ NEXT STEPS
 
 
 OPEN DECISIONS
-    Define recipient-index labels.
     Define contact/recipient lookup indexes; recipient pages contain full permissions and may continue one recipient across pages.
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?

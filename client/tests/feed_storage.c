@@ -23,13 +23,16 @@ static void collection_lifecycle(void) {
     FeedDirectory directory = {.entries = calloc(2, sizeof(FeedDirectoryEntry)), .size = 2};
     assert(directory.entries);
     directory.entries[0] = (FeedDirectoryEntry){.id = {{1}}, .current_page_number = 7};
-    directory.entries[1] = (FeedDirectoryEntry){.id = {{2}}, .current_page_number = 3};
+    directory.entries[1] = (FeedDirectoryEntry){.id = {{2}}, .current_page_number = 3,
+        .first_recipient_page = 4, .current_recipient_page = 7};
     FeedCollection feeds = {0};
     assert(feed_collection_load(&feeds, &directory) == FEED_DIRECTORY_OK);
     assert(!directory.entries && !directory.size);
     HashT id = {{2}}, missing = {{3}};
     assert(feed_collection_find(&feeds, &id) == &feeds.items[1]);
     assert(feeds.items[1].current_page_number == 3 && !feeds.items[1].pages);
+    assert(feeds.directory.entries[1].first_recipient_page == 4);
+    assert(feeds.directory.entries[1].current_recipient_page == 7);
     assert(!feed_collection_find(&feeds, &missing));
 
     FeedDirectoryEntry* original_entries = feeds.directory.entries;

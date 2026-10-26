@@ -47,6 +47,7 @@ int marshal_feed_directory(
     for (size_t i = 0; i < directory->size; i++) {
         const FeedDirectoryEntry* entry = &directory->entries[i];
         if (entry->first_page_number > entry->current_page_number ||
+            entry->first_recipient_page > entry->current_recipient_page ||
             (i && memcmp(directory->entries[i - 1].id.b, entry->id.b, HASH_SIZE) >= 0)) {
             return FEED_DIRECTORY_ERR;
         }
@@ -64,6 +65,8 @@ int marshal_feed_directory(
         memcpy(encoded, entry->id.b, HASH_SIZE);
         write_uint(encoded + HASH_SIZE, entry->first_page_number, 8);
         write_uint(encoded + HASH_SIZE + 8, entry->current_page_number, 8);
+        write_uint(encoded + HASH_SIZE + 16, entry->first_recipient_page, 8);
+        write_uint(encoded + HASH_SIZE + 24, entry->current_recipient_page, 8);
     }
 
     *size = total;
@@ -90,8 +93,10 @@ int parse_feed_directory(FeedDirectory* out, const uint8_t* bytes, size_t size) 
         const uint8_t* entry = entries + i * FEED_DIRECTORY_ENTRY_SIZE;
         uint64_t first = read_uint(entry + HASH_SIZE, 8);
         uint64_t current = read_uint(entry + HASH_SIZE + 8, 8);
+        uint64_t first_recipient = read_uint(entry + HASH_SIZE + 16, 8);
+        uint64_t current_recipient = read_uint(entry + HASH_SIZE + 24, 8);
 
-        if (first > current ||
+        if (first > current || first_recipient > current_recipient ||
             (i && memcmp(entry - FEED_DIRECTORY_ENTRY_SIZE, entry, HASH_SIZE) >= 0)) {
             return FEED_DIRECTORY_ERR;
         }
@@ -112,6 +117,8 @@ int parse_feed_directory(FeedDirectory* out, const uint8_t* bytes, size_t size) 
         memcpy(entry->id.b, encoded, HASH_SIZE);
         entry->first_page_number = read_uint(encoded + HASH_SIZE, 8);
         entry->current_page_number = read_uint(encoded + HASH_SIZE + 8, 8);
+        entry->first_recipient_page = read_uint(encoded + HASH_SIZE + 16, 8);
+        entry->current_recipient_page = read_uint(encoded + HASH_SIZE + 24, 8);
     }
 
     // Input may refer to the previous allocation, so release it only after copying.

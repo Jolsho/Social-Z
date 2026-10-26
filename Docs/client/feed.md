@@ -8,15 +8,16 @@ Client operations support encrypted retrieval and signed page uploads.
 ## Feed directory
 
 FeedDirectory describes which feeds exist without loading their pages.
-Each entry contains its stable feed ID and first/current page numbers.
+Each entry contains its stable feed ID and first/current page numbers for posts and recipients.
 Each feed uses its own recipient list of accepted permissions; an empty list delivers to nobody.
 Recipient-list storage is a separate format.
 
 The plaintext header is version:u16=1, kind:u16=4, count:u32.
-Each entry is feed_id:32 bytes, first_page:u64, current_page:u64.
-Integers are big-endian; each entry occupies 48 bytes without struct padding.
+Each entry is feed_id:32 bytes, first_page:u64, current_page:u64, first_recipient:u64, current_recipient:u64.
+Integers are big-endian; each entry occupies 64 bytes without struct padding.
 Entries are ordered by feed ID bytes and cannot repeat an ID.
-First page cannot exceed current page.
+Both page ranges are inclusive; neither first page may exceed its current page.
+New feeds use [0, 0] for recipients without saving a page yet.
 
 marshal_feed_directory() borrows the input entries.
 parse_feed_directory() copies input into owned storage and replaces its destination only on success.
@@ -51,8 +52,24 @@ parse_recipient_page() copies the complete input and replaces its destination on
 It checks lengths, the expected feed ID, FEED kinds, each permission's giver against the record key, and its recipient against our account key.
 Signature verification and encrypted source/destination checks belong to invitation acceptance.
 These codecs do not establish that a permission is registered or that an invitation was accepted.
-Encrypted GET/PUT, page labels and range tracking, invitation acceptance, and publication integration remain separate work.
 See [recipient_page.h](../../client/src/feed/recipient_page.h) for layout and ownership contracts.
+
+recipient_page_get() retrieves one owner-managed page and decrypts it with data_key.
+Its label is BLAKE3("sz/recipient-page" || feed_id:32 || page_number:u64 big-endian), excluding NUL.
+The shared blob request supplies owner scoping.
+Plaintext staging uses the pool first, with heap fallback, reserving once from the declared ciphertext size.
+Only a verified whole hash, final tag, requested feed/page, and valid records can replace the destination.
+Missing pages report CLIENT_NOT_FOUND; failures and cancellation preserve the previous page.
+The caller keeps the destination stable through completion and can release host response bytes after each call.
+
+recipient_page_put() snapshots and encrypts in one allocation, using the same pool-first policy.
+The existing uploader takes ownership, so input records may change immediately after return.
+PUT uses the normal signed blob protocol and STORED acknowledgement, with optional blob_put_on_complete().
+GET and PUT accept at most 64 MiB ciphertext; the ciphertext cache budget also bounds retrieval.
+PUT does not install the page or update directory bounds; those belong to the calling operation after acknowledgement.
+Login retains recipient ranges without fetching pages automatically.
+Recipient-list loading, invitation acceptance, page rollover, and publication integration remain separate work.
+See [recipient_page_requests.h](../../client/src/feed/recipient_page_requests.h) for the network interface.
 
 ## Creating a feed
 

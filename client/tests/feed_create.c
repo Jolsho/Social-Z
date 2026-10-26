@@ -116,9 +116,14 @@ int request_end(struct Client* cli, ContextID id) {
         FeedDirectoryEntry* entry = &directory.entries[host.creation->index];
         assert(hash_is_equal(&entry->id, &host.creation->entry.id));
         assert(!entry->first_page_number && !entry->current_page_number);
+        assert(!entry->first_recipient_page && !entry->current_recipient_page);
         for (size_t i = 0; i < host.initial_count; i++) {
             size_t target = i + (i >= host.creation->index);
             assert(hash_is_equal(&directory.entries[target].id, &cli->feeds.directory.entries[i].id));
+            assert(directory.entries[target].first_recipient_page ==
+                   cli->feeds.directory.entries[i].first_recipient_page);
+            assert(directory.entries[target].current_recipient_page ==
+                   cli->feeds.directory.entries[i].current_recipient_page);
         }
         feed_directory_destroy(&directory);
     }
@@ -166,6 +171,8 @@ static struct Client* setup(FeedCreation* creation, bool existing) {
     if (existing) {
         FeedDirectory directory = {.entries = calloc(2, sizeof(FeedDirectoryEntry)), .size = 2};
         assert(directory.entries);
+        directory.entries[0].first_recipient_page = 1;
+        directory.entries[0].current_recipient_page = 3;
         memset(directory.entries[1].id.b, 0xff, HASH_SIZE);
         assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
         for (size_t i = 0; i < 2; i++) {
