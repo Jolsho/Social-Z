@@ -35,7 +35,10 @@ client_poll() sends a directory blob GET on the same ContextID once the host ret
 The client decrypts and stages the directory, then fetches contact pages from first_contact_page through current_contact_page, inclusively.
 Each page uses the same context and data_key; the reader and plaintext allocation are reused between pages.
 Plaintext storage uses an available pooled buffer first, with heap fallback when necessary.
-Only after every page validates are account state, feeds, and contacts installed together.
+After the contact pages, login fetches the fixed pending-contact-permissions blob.
+A missing pending blob means an empty list; malformed contents fail login.
+Completed contacts identify leftover pending records by their exact issued permission hash.
+Only after all of this validates are account state, feeds, contacts, and pending permissions installed together.
 An explicit directory BLOB_GET_NOT_FOUND response stages an empty feed collection for a new account.
 This response is accepted only before any directory bytes arrive.
 Login does not save an empty directory; first-feed creation will do that.

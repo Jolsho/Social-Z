@@ -88,6 +88,7 @@ void destroy_client(struct Client* cli) {
     buffer_pool_destroy(&cli->pool);
     feed_collection_destroy(&cli->feeds);
     contact_list_destroy(&cli->contacts);
+    free(cli->pending_contacts.permissions);
     free(cli->wrld.bvh.nodes);
     free(cli->wrld.bvh.entity_to_leaf);
     volatile uint8_t* bytes = (volatile uint8_t*)cli;

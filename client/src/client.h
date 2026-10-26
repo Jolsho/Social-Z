@@ -12,6 +12,7 @@
 #include "filesystem/filesystem.h"
 #include "account/account.h"
 #include "contacts/contacts.h"
+#include "contacts/pending_contacts.h"
 
 #ifdef NATIVE
 
@@ -43,6 +44,7 @@ struct Client {
     ///////// DATA STORES ///////////
     FeedCollection  feeds;
     ContactList     contacts;
+    PendingContacts pending_contacts;
     Store           blob_store;
 
 

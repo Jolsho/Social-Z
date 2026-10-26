@@ -13,12 +13,14 @@
 #include "blob/blob_transfer.h"
 #include "blob/encrypted_blob_load.h"
 #include "contacts/contacts.h"
+#include "contacts/pending_contacts.h"
 #include "feed/feed_directory.h"
 
 typedef enum LoginPhase {
     LOGIN_ACCOUNT,
     LOGIN_DIRECTORY,
     LOGIN_CONTACTS,
+    LOGIN_PENDING_CONTACTS,
 } LoginPhase;
 
 typedef struct LoginOperation {
@@ -28,7 +30,7 @@ typedef struct LoginOperation {
     Buffer password;
     AccountResponseMetadata metadata;
 
-    // All account state stays provisional until the directory and contact range validate.
+    // Keep account state provisional until feeds, contacts, and pending permissions validate.
     LoginPhase phase;
     AccountHeader account;
     KeyPair keys;
@@ -38,10 +40,11 @@ typedef struct LoginOperation {
     bool plaintext_pooled;
     FeedDirectory directory;
     ContactList contacts;
+    PendingContacts pending_contacts;
     uint64_t contact_page;
 } LoginOperation;
 
-// One context handles account metadata/header, directory, then the inclusive contact-page range.
+// One context loads the account, directory, contact-page range, then pending permissions.
 // Credentials and lists stay provisional until all responses validate.
 int login_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes,

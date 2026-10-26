@@ -91,7 +91,7 @@ Serialize all list membership changes while a new contact save is pending.
 ## QR permission exchange
 
 contact_exchange_begin() takes the expected peer public key and caller-owned ContactExchange state.
-It creates our CONTACT permission once, then registers its hash through permissions_update().
+It creates our CONTACT permission once, saves the pending list, then registers its hash through permissions_update().
 The completion callback observes READY only after APPLIED; the permission may then be displayed as a QR.
 Use marshal_perm() and unmarshal_perm() around the host's QR rendering and scanning.
 The expected peer identity comes from the user's QR exchange, not an arbitrary incoming network message.
@@ -106,9 +106,21 @@ No new request type or reply codec is introduced for exchanging permissions over
 
 Keep the exchange structure stable until its asynchronous callback returns.
 Between callbacks it owns no heap buffers, but its registered permission still matters for revocation.
-Pending exchanges are not persisted or automatically expired yet.
+Client owns a PendingContacts list of outgoing permissions, with one permission per peer.
+The list is encrypted with data_key under the fixed owner-scoped BLAKE3("sz/pending-contacts") label, excluding NUL.
+Its plaintext is version:u16=1, kind:u16=6, count:u32, then canonical CONTACT permissions.
+The uploader snapshots and encrypts in one allocation, using the buffer pool first.
+Only one pending-list PUT may be outstanding at a time.
+Login loads the list after contact pages; a missing blob means no pending exchanges.
+Starting a fresh exchange for a pending peer reuses the saved permission and registers the same hash again.
+The node must treat duplicate registrations as successful no-ops.
+
+Once the completed contact is stored, the client removes its pending record and saves the list again.
+That cleanup is best effort and cannot turn a successfully stored contact into a failed exchange.
+Login discards stale pending records only when their exact issued hash matches a completed contact.
+Automatic expiry and explicit abandonment/revocation remain unfinished.
 Discarding exchange state does not revoke a registered permission.
-Peer-message reply binding, QR graphics, and durable pending exchange storage remain separate work.
+Peer-message reply binding and QR graphics remain separate work.
 
 ## References
 
@@ -119,3 +131,4 @@ Peer-message reply binding, QR graphics, and durable pending exchange storage re
 - [Page retrieval and saving](../../client/src/contacts/contact_page_requests.h)
 
 - [QR exchange interface](../../client/src/contacts/contact_exchange.h) describes phases and caller ownership.
+- [Pending storage](../../client/src/contacts/pending_contacts.h) describes the durable list and save contract.

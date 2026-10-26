@@ -10,8 +10,9 @@ These helpers are not part of the host API.
 create_contact_permission() takes the giver's key pair and recipient public key.
 It fills a CONTACT permission with a fresh nonce and signs its canonical hash.
 It performs no allocation or network request.
-Register hash_perm() through permissions_update() and wait for APPLIED before offering the grant.
-Contact exchange and persistence of pending grants remain unfinished.
+contact_exchange_begin() persists the permission before registering hash_perm() through permissions_update().
+Wait for APPLIED before offering the permission for network use.
+See [contacts](contacts.md) for QR exchange and pending storage.
 
 ## Plaintext and encryption
 

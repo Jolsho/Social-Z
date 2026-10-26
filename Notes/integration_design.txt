@@ -264,10 +264,15 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Contact permissions are directional; mutual contacts exchange reciprocal permissions.
     Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
     Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact permission addressed to Alice.
-    Alice scans Bob's QR and uses his permission to send her reciprocal contact permission over the network.
+    Alice scans Bob's QR and returns her reciprocal contact permission through QR too.
     The current client exchange accepts QR-scanned permissions only; authenticated peer-message reply binding is deferred.
-    contact_exchange_begin registers our permission; contact_exchange_finish verifies the scan and saves the contact.
-    Exchange state is caller-owned in memory; durable pending state and client-driven expiry remain unfinished.
+    contact_exchange_begin persists our outgoing permission before registering its hash.
+    Pending permissions use one data_key-encrypted blob under the owner-scoped H("sz/pending-contacts") label.
+    Login loads that list after contact pages; a missing blob means no pending exchanges.
+    Retry reuses the saved permission and idempotently registers the same hash.
+    contact_exchange_finish verifies the scan and saves the contact before removing its pending entry.
+    Pending cleanup is best effort; login ignores leftovers whose exact issued hash matches a saved contact.
+    Exchange callback state stays caller-owned in memory; client-driven expiry remains unfinished.
     A permission is bound to its intended holder; a targeted QR grant requires knowing that holder's public key.
     Register the issued permission hash with the local node before offering the grant for network use.
     Contact revocation removes the issued hash from the local node and removes the client contact entry.

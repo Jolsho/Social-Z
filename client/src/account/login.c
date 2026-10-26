@@ -36,6 +36,7 @@ CleanupResult login_cleanup(struct Client* cli, ContextID id) {
         }
         feed_directory_destroy(&login->directory);
         contact_list_destroy(&login->contacts);
+        free(login->pending_contacts.permissions);
         sodium_memzero(login, sizeof(*login));
         free(login);
         cli->login_id = 0;
@@ -51,6 +52,8 @@ int login_send_next_page(struct Client* cli, ContextID id) {
     HashT label;
     if (login->phase == LOGIN_DIRECTORY) {
         feed_directory_label(&label);
+    } else if (login->phase == LOGIN_PENDING_CONTACTS) {
+        pending_contacts_label(&label);
     } else {
         contact_page_label(&label, login->contact_page);
     }
@@ -230,7 +233,8 @@ int login_handle_response(
         bool missing = r == CLIENT_NOT_FOUND;
         bool empty_contacts = login->phase == LOGIN_CONTACTS &&
             login->account.first_contact_page == 0 && login->account.current_contact_page == 0;
-        if (missing && (login->phase == LOGIN_DIRECTORY || empty_contacts)) {
+        if (missing && (login->phase == LOGIN_DIRECTORY ||
+            login->phase == LOGIN_PENDING_CONTACTS || empty_contacts)) {
             r = CLIENT_PARSE_DONE;
         }
         if (r != CLIENT_PARSE_DONE) {
@@ -247,7 +251,7 @@ int login_handle_response(
             }
             login->phase = LOGIN_CONTACTS;
             login->contact_page = login->account.first_contact_page;
-        } else {
+        } else if (login->phase == LOGIN_CONTACTS) {
             // Reject a valid but differently numbered page before appending its contacts.
             uint64_t number = 0;
             if (plaintext->size >= CONTACT_PAGE_HEADER_SIZE) {
@@ -263,22 +267,39 @@ int login_handle_response(
                 goto done;
             }
             if (login->contact_page == login->account.current_contact_page) {
-                // Every referenced page is verified. Install all state after the last fallible step.
-                if (feed_collection_load(&cli->feeds, &login->directory) != FEED_DIRECTORY_OK) {
-                    r = CLIENT_ERR;
-                    goto done;
-                }
-                contact_list_destroy(&cli->contacts);
-                cli->contacts = login->contacts;
-                login->contacts = (ContactList){0};
-                cli->account = login->account;
-                cli->keys = login->keys;
-                memcpy(cli->account_key_envelope, login->key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE);
-                memcpy(cli->username, login->username, sizeof(cli->username));
-                cli->logged_in = true;
+                login->phase = LOGIN_PENDING_CONTACTS;
+            } else {
+                login->contact_page++; // Compare before incrementing so UINT64_MAX never wraps.
+            }
+        } else {
+            if (!missing && parse_pending_contacts(
+                    &login->pending_contacts, plaintext->b, plaintext->size, &login->keys.pub
+                ) != CLIENT_OK) {
+                r = CLIENT_ERR;
                 goto done;
             }
-            login->contact_page++; // Compare before incrementing so UINT64_MAX never wraps.
+            pending_contacts_prune(&login->pending_contacts, &login->contacts);
+
+            // Every referenced page is verified. Install all state after the last fallible step.
+            if (feed_collection_load(&cli->feeds, &login->directory) != FEED_DIRECTORY_OK) {
+                r = CLIENT_ERR;
+                goto done;
+            }
+
+            contact_list_destroy(&cli->contacts);
+            cli->contacts = login->contacts;
+            login->contacts = (ContactList){0};
+
+            free(cli->pending_contacts.permissions);
+            cli->pending_contacts = login->pending_contacts;
+            login->pending_contacts = (PendingContacts){0};
+
+            cli->account = login->account;
+            cli->keys = login->keys;
+            memcpy(cli->account_key_envelope, login->key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE);
+            memcpy(cli->username, login->username, sizeof(cli->username));
+            cli->logged_in = true;
+            goto done;
         }
 
         // Reuse the reader and staging buffer for the next sequential GET.

@@ -8,6 +8,7 @@
 #include "contacts/contact_exchange.h"
 #include "contacts/contact_page_requests.h"
 #include "contacts/contact_page_codec.h"
+#include "contacts/pending_contacts.h"
 #include "permissions/permission.h"
 #include "crypto/encrypted_blob_reader.h"
 #include "sz_common/crypto.h"
@@ -20,9 +21,10 @@ typedef struct HostRequest {
     Buffer* pending;
     Buffer ciphertext;
     HashT registered;
-    bool ended;
+    bool ended, pending_list;
 } HostRequest;
 static HostRequest host[MAX_CONNS];
+static Buffer stored_pending;
 static size_t callbacks;
 static int last_result;
 
@@ -48,8 +50,12 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         } else {
             assert(parsed.kind == REQUEST_BLOB_PUT && verify_blob_request_signature(&parsed));
             HashT label;
-            contact_page_label(&label, cli->account.current_contact_page);
-            assert(hash_is_equal(&label, &parsed.data.blob.label));
+            pending_contacts_label(&label);
+            request->pending_list = hash_is_equal(&label, &parsed.data.blob.label);
+            if (!request->pending_list) {
+                contact_page_label(&label, cli->account.current_contact_page);
+                assert(hash_is_equal(&label, &parsed.data.blob.label));
+            }
             request->ciphertext.cap = (uint32_t)parsed.data.blob.ciphertext_size;
             request->ciphertext.b = malloc(request->ciphertext.cap);
             assert(request->ciphertext.b);
@@ -103,6 +109,13 @@ static void acknowledge(struct Client* cli, ContextID id, bool accepted) {
         assert(marshal_blob_put_response(reply,
             accepted ? BLOB_PUT_STORED : BLOB_PUT_REJECTED) == sizeof(reply));
     }
+    if (accepted && host[id].pending_list) {
+        free(stored_pending.b);
+        stored_pending = (Buffer){.b = malloc(host[id].ciphertext.size),
+            .size = host[id].ciphertext.size, .cap = host[id].ciphertext.size};
+        assert(stored_pending.b);
+        memcpy(stored_pending.b, host[id].ciphertext.b, stored_pending.size);
+    }
     assert(test_parse_response(cli, id, reply, sizeof(reply)) ==
            (accepted ? CLIENT_PARSE_DONE : CLIENT_ERR));
 }
@@ -120,6 +133,7 @@ static void exchange_ready(
 
 static struct Client* setup(void) {
     memset(host, 0, sizeof(host));
+    stored_pending = (Buffer){0};
     callbacks = 0;
     last_result = 0;
     struct Client* cli = init_client(0);
@@ -144,21 +158,60 @@ static void destroy(struct Client* cli) {
         returned(cli, id);
         free(host[id].ciphertext.b);
     }
+    free(stored_pending.b);
+    stored_pending = (Buffer){0};
     destroy_client(cli);
 }
 
-static void save_round_trip(bool reject_first) {
+static ContextID persist_then_register(struct Client* cli, ContactExchange* exchange) {
+    assert(exchange->phase == CONTACT_EXCHANGE_PERSISTING);
+    ContextID saving = exchange->request;
+    send_request(cli, saving);
+    assert(host[saving].pending_list);
+    acknowledge(cli, saving, true);
+    assert(exchange->phase == CONTACT_EXCHANGE_REGISTERING && exchange->request != saving);
+    returned(cli, saving);
+    send_request(cli, exchange->request);
+    return exchange->request;
+}
+
+static void cleanup_pending(struct Client* cli, ContactExchange* exchange, bool accepted) {
+    assert(exchange->phase == CONTACT_EXCHANGE_CLEANING);
+    ContextID cleanup = exchange->request;
+    send_request(cli, cleanup);
+    assert(host[cleanup].pending_list);
+    acknowledge(cli, cleanup, accepted);
+    returned(cli, cleanup);
+    assert(exchange->phase == CONTACT_EXCHANGE_COMPLETE && cli->pending_contacts.size == 0);
+}
+
+static PendingContacts reload_pending(struct Client* cli) {
+    uint8_t* bytes = malloc(stored_pending.size);
+    assert(bytes);
+    memcpy(bytes, stored_pending.b, stored_pending.size);
+    BlobCrypt crypt = {0};
+    assert(decrypt_blob_header(&crypt, bytes, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key) == 0);
+    Buffer body = {bytes + ENCRYPTED_BLOB_HEADER_SIZE,
+        stored_pending.size - ENCRYPTED_BLOB_HEADER_SIZE,
+        stored_pending.size - ENCRYPTED_BLOB_HEADER_SIZE};
+    assert(decrypt_blob_chunk(&crypt, &body, true) == 0);
+    PendingContacts pending = {0};
+    assert(parse_pending_contacts(&pending, body.b, body.size, &cli->keys.pub) == CLIENT_OK);
+    free(bytes);
+    return pending;
+}
+
+static void save_round_trip(bool reject_first, bool cleanup_accepted) {
     struct Client* cli = setup();
     KeyPair peer;
     assert(new_keypair(&peer) == 0);
     ContactExchange exchange = {0};
     assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
-    assert(exchange.phase == CONTACT_EXCHANGE_REGISTERING && !callbacks);
+    assert(exchange.phase == CONTACT_EXCHANGE_PERSISTING && !callbacks);
     Perm premature;
     assert(create_contact_permission(&premature, &peer, &cli->keys.pub) == 0);
     assert(contact_exchange_finish(cli, &exchange, &premature, "Bob", 3) == CLIENT_ERR);
-    ContextID registration = exchange.request;
-    send_request(cli, registration);
+    ContextID registration = persist_then_register(cli, &exchange);
     HashT issued_hash = hash_perm(&exchange.permission);
     assert(hash_is_equal(&issued_hash, &host[registration].registered));
     acknowledge(cli, registration, true);
@@ -204,6 +257,13 @@ static void save_round_trip(bool reject_first) {
         acknowledge(cli, saving, true);
         returned(cli, saving);
     }
+    cleanup_pending(cli, &exchange, cleanup_accepted);
+    PendingContacts remaining = reload_pending(cli);
+    assert(remaining.size == (cleanup_accepted ? 0 : 1));
+    pending_contacts_prune(&remaining, &cli->contacts);
+    assert(remaining.size == 0); // A stale record must never be mistaken for an unused active permission.
+    free(remaining.permissions);
+
     // Decode the uploaded page too: installation alone would not prove the new entry was persisted.
     BlobCrypt crypt = {0};
     Buffer* ciphertext = &host[saving].ciphertext;
@@ -237,8 +297,7 @@ static void registration_retry_and_cancel(void) {
     assert(new_keypair(&peer) == 0);
     ContactExchange exchange = {0};
     assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
-    ContextID id = exchange.request;
-    send_request(cli, id);
+    ContextID id = persist_then_register(cli, &exchange);
     HashT first = hash_perm(&exchange.permission);
     acknowledge(cli, id, false);
     returned(cli, id);
@@ -246,8 +305,7 @@ static void registration_retry_and_cancel(void) {
     assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
     HashT retry = hash_perm(&exchange.permission);
     assert(hash_is_equal(&first, &retry));
-    id = exchange.request;
-    send_request(cli, id);
+    id = persist_then_register(cli, &exchange);
     acknowledge(cli, id, true);
     returned(cli, id);
     Perm permission;
@@ -266,8 +324,7 @@ static void first_contact(void) {
     assert(new_keypair(&peer) == 0);
     ContactExchange exchange = {0};
     assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
-    ContextID id = exchange.request;
-    send_request(cli, id);
+    ContextID id = persist_then_register(cli, &exchange);
     acknowledge(cli, id, true);
     returned(cli, id);
     Perm permission;
@@ -277,16 +334,127 @@ static void first_contact(void) {
     send_request(cli, id);
     acknowledge(cli, id, true);
     returned(cli, id);
+    cleanup_pending(cli, &exchange, true);
     assert(exchange.phase == CONTACT_EXCHANGE_COMPLETE && cli->contacts.size == 1);
     assert(cli->contacts.contacts[0].page_number == 0);
     assert(cli->account.first_contact_page == 0 && cli->account.current_contact_page == 0);
     destroy(cli);
 }
 
+static void restore_after_restart(void) {
+    struct Client* cli = setup();
+    KeyPair peer;
+    assert(new_keypair(&peer) == 0);
+    ContactExchange exchange = {0};
+    assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
+    ContextID id = persist_then_register(cli, &exchange);
+    HashT original = hash_perm(&exchange.permission);
+    // Registration outcome is uncertain, but the previously stored permission is recoverable.
+    assert(client_cancel_request(cli, id) == CLIENT_OK);
+    returned(cli, id);
+    PendingContacts restored = reload_pending(cli);
+    KeyPair identity = cli->keys;
+    destroy(cli);
+
+    cli = setup();
+    cli->keys = identity;
+    cli->contacts.contacts[0].received_permission.recipient = identity.pub;
+    cli->pending_contacts = restored;
+    exchange = (ContactExchange){0};
+    assert(contact_exchange_begin(cli, &exchange, &peer.pub, exchange_ready, &callbacks) == CLIENT_OK);
+    HashT resumed = hash_perm(&exchange.permission);
+    assert(hash_is_equal(&original, &resumed));
+    id = persist_then_register(cli, &exchange);
+    acknowledge(cli, id, true);
+    returned(cli, id);
+    assert(exchange.phase == CONTACT_EXCHANGE_READY && cli->pending_contacts.size == 1);
+    destroy(cli);
+}
+
+static void pending_save_failure(void) {
+    struct Client* cli = setup();
+    Key peer = {{42}};
+    ContactExchange exchange = {0};
+    assert(contact_exchange_begin(cli, &exchange, &peer, exchange_ready, &callbacks) == CLIENT_OK);
+    ContactExchange concurrent = {0};
+    Key other = {{43}};
+    assert(contact_exchange_begin(cli, &concurrent, &other, NULL, NULL) == CLIENT_CONN_BUSY);
+    assert(concurrent.phase == CONTACT_EXCHANGE_EMPTY && cli->pending_contacts.size == 1);
+
+    ContextID id = exchange.request;
+    send_request(cli, id);
+    assert(host[id].pending_list);
+    acknowledge(cli, id, false);
+    returned(cli, id);
+    assert(exchange.phase == CONTACT_EXCHANGE_PREPARED && last_result == CLIENT_ERR);
+    assert(cli->pending_contacts.size == 1 && !stored_pending.b);
+    HashT original = hash_perm(&exchange.permission);
+    assert(contact_exchange_begin(cli, &exchange, &peer, exchange_ready, &callbacks) == CLIENT_OK);
+    id = persist_then_register(cli, &exchange);
+    HashT retried = hash_perm(&exchange.permission);
+    assert(hash_is_equal(&original, &retried));
+    acknowledge(cli, id, true);
+    returned(cli, id);
+    destroy(cli);
+}
+
+static void pending_codec_validation(void) {
+    KeyPair owner;
+    assert(new_keypair(&owner) == 0);
+    Perm permissions[2];
+    Key peers[2] = {{{2}}, {{1}}};
+    for (size_t i = 0; i < 2; i++) {
+        assert(create_contact_permission(&permissions[i], &owner, &peers[i]) == 0);
+    }
+
+    uint8_t bytes[PENDING_CONTACTS_HEADER_SIZE + 2 * CONTACT_PERMISSION_SIZE + 1];
+    Buffer wire = {.b = bytes, .cap = sizeof(bytes)};
+    PendingContacts source = {.permissions = permissions, .size = 2};
+    PendingContacts parsed = {0};
+    assert(marshal_pending_contacts(&wire, &source) == CLIENT_OK);
+    assert(parse_pending_contacts(&parsed, wire.b, wire.size, &owner.pub) == CLIENT_OK);
+    assert(parsed.size == 2 && parsed.permissions != permissions);
+    assert(pending_contact_find(&parsed, &peers[0]));
+    assert(pending_contact_find(&parsed, &peers[1]));
+    Perm* retained = parsed.permissions;
+
+    // Invalid storage must not replace a previously loaded list.
+    for (size_t size = 0; size < wire.size; size++) {
+        assert(parse_pending_contacts(&parsed, wire.b, size, &owner.pub) == CLIENT_ERR);
+        assert(parsed.permissions == retained && parsed.size == 2);
+    }
+    assert(parse_pending_contacts(&parsed, wire.b, wire.size + 1, &owner.pub) == CLIENT_ERR);
+    size_t corrupt[] = {1, 3, 7, PENDING_CONTACTS_HEADER_SIZE,
+        PENDING_CONTACTS_HEADER_SIZE + 65}; // Version, kind, count, giver, permission kind.
+    for (size_t i = 0; i < sizeof(corrupt) / sizeof(corrupt[0]); i++) {
+        wire.b[corrupt[i]] ^= 1;
+        assert(parse_pending_contacts(&parsed, wire.b, wire.size, &owner.pub) == CLIENT_ERR);
+        assert(parsed.permissions == retained && parsed.size == 2);
+        wire.b[corrupt[i]] ^= 1;
+    }
+
+    memcpy(wire.b + PENDING_CONTACTS_HEADER_SIZE + CONTACT_PERMISSION_SIZE,
+           wire.b + PENDING_CONTACTS_HEADER_SIZE, CONTACT_PERMISSION_SIZE);
+    assert(parse_pending_contacts(&parsed, wire.b, wire.size, &owner.pub) == CLIENT_ERR);
+    assert(parsed.permissions == retained && parsed.size == 2);
+    assert(memcmp(pending_contact_find(&parsed, &peers[1])->recipient.b,
+                  peers[1].b, KEY_SIZE) == 0); // Parsed records own their bytes.
+
+    source.size = 0;
+    assert(marshal_pending_contacts(&wire, &source) == CLIENT_OK);
+    assert(wire.size == PENDING_CONTACTS_HEADER_SIZE);
+    assert(parse_pending_contacts(&parsed, wire.b, wire.size, &owner.pub) == CLIENT_OK);
+    assert(!parsed.permissions && !parsed.size);
+}
+
 int main(void) {
-    save_round_trip(false);
-    save_round_trip(true);
+    save_round_trip(false, true);
+    save_round_trip(true, true);
+    save_round_trip(false, false);
     registration_retry_and_cancel();
     first_contact();
+    restore_after_restart();
+    pending_save_failure();
+    pending_codec_validation();
     return 0;
 }

@@ -9,10 +9,13 @@
 #include "feed/feed_directory_requests.h"
 #include "contacts/contact_page_requests.h"
 #include "contacts/contact_page_codec.h"
+#include "contacts/pending_contacts.h"
+#include "permissions/permission.h"
 #include <stdlib.h>
 #include "blob/blob_put.h"
 #include "networking/context.h"
 #include "sz_common/hash.h"
+#include "sz_common/crypto.h"
 #include <sodium.h>
 #include <assert.h>
 
@@ -30,7 +33,8 @@ typedef struct Host {
     bool fail, synchronous, retain;
     Buffer* pending;
     int response;
-    bool directory_request, contact_request;
+    bool directory_request, contact_request, pending_request;
+    int pending_mode;
     uint64_t contact_page;
 } Host;
 
@@ -88,17 +92,22 @@ int request_write(struct Client* cli, ContextID id, struct Buffer* buff) {
     memcpy(host->request, buff->b, buff->size);
     Request request;
     assert(parse_request(&request, buff->b, buff->size) == 0);
-    host->directory_request = host->contact_request = false;
+    host->directory_request = host->contact_request = host->pending_request = false;
     if (request.kind == REQUEST_BLOB_GET) {
         HashT label;
         feed_directory_label(&label);
         host->directory_request = hash_is_equal(&request.data.blob.label, &label);
         if (!host->directory_request) {
             LoginOperation* login = cli->net.states[id].context;
-            assert(login->phase == LOGIN_CONTACTS);
-            host->contact_request = true;
-            host->contact_page = login->contact_page;
-            contact_page_label(&label, host->contact_page);
+            if (login->phase == LOGIN_PENDING_CONTACTS) {
+                host->pending_request = true;
+                pending_contacts_label(&label);
+            } else {
+                assert(login->phase == LOGIN_CONTACTS);
+                host->contact_request = true;
+                host->contact_page = login->contact_page;
+                contact_page_label(&label, host->contact_page);
+            }
             assert(hash_is_equal(&request.data.blob.label, &label));
         }
         assert(memcmp(request.data.blob.owner.b, identity.pub.b, KEY_SIZE) == 0);
@@ -191,6 +200,32 @@ static int deliver_contacts(Host* host, uint64_t page_number, int failure) {
     return result;
 }
 
+static int deliver_pending(Host* host, int mode) {
+    if (!mode) {
+        uint8_t missing[BLOB_GET_RESPONSE_SIZE];
+        marshal_blob_get_response(missing, BLOB_GET_NOT_FOUND);
+        return test_parse_response(host->cli, host->id, missing, sizeof(missing));
+    }
+    Perm permission;
+    Key peer = {{99}};
+    assert(create_contact_permission(&permission, &identity, &peer) == 0);
+    PendingContacts pending = {.permissions = &permission, .size = 1};
+    uint8_t bytes[512];
+    Buffer wire = {bytes, sizeof(bytes), 0};
+    assert(marshal_pending_contacts(&wire, &pending) == CLIENT_OK);
+    if (mode == 2) {
+        bytes[3] = 99;
+    }
+    HashT hash;
+    assert(blob_encrypt_in_place(&wire, &account_header.data_key, &hash) == CLIENT_OK);
+    uint8_t reply[HASH_SIZE + 8 + sizeof(bytes)];
+    memcpy(reply, hash.b, HASH_SIZE);
+    uint64_t total = wire.size;
+    memcpy(reply + HASH_SIZE, &total, sizeof(total));
+    memcpy(reply + HASH_SIZE + 8, wire.b, wire.size);
+    return test_parse_response(host->cli, host->id, reply, HASH_SIZE + 8 + wire.size);
+}
+
 int request_begin(struct Client* cli, ContextID id) {
     assert(active_host && active_host->cli == cli);
     (void)id;
@@ -202,7 +237,9 @@ int request_end(struct Client* cli, ContextID id) {
     if (host->fail) {
         return CLIENT_ERR;
     }
-    if (host->synchronous && host->contact_request) {
+    if (host->synchronous && host->pending_request) {
+        host->response = deliver_pending(host, host->pending_mode);
+    } else if (host->synchronous && host->contact_request) {
         host->response = deliver_contacts(host, host->contact_page, 0);
     } else if (host->synchronous && host->directory_request) {
         host->response = deliver_directory(host, false);
@@ -256,9 +293,11 @@ static void finish_contacts(Host* host) {
         }
         size_t calls = host->calls;
         client_poll(host->cli);
-        assert(host->contact_request && host->calls == calls + 1);
+        assert((host->contact_request || host->pending_request) && host->calls == calls + 1);
         if (!host->synchronous) {
-            assert(deliver_contacts(host, host->contact_page, 0) == CLIENT_PARSE_DONE);
+            int result = host->pending_request ? deliver_pending(host, host->pending_mode)
+                : deliver_contacts(host, host->contact_page, 0);
+            assert(result == CLIENT_PARSE_DONE);
         }
     }
     if (host->pending) {
@@ -301,6 +340,7 @@ static void assert_locked(struct Client* cli) {
     assert(cli->username[0] == '\0');
     assert(!cli->feeds.items && !cli->feeds.directory.entries && !cli->feeds.directory.size);
     assert(!cli->contacts.contacts && !cli->contacts.size);
+    assert(!cli->pending_contacts.permissions && !cli->pending_contacts.size);
 }
 
 static void password_stays_local(void) {
@@ -539,7 +579,7 @@ static void absent_directory(void) {
             assert(result < 0);
             assert_locked(host.cli);
         }
-        assert(host.calls == (failure == 0 ? 5 : 2)); // Directory absence never queues a PUT.
+        assert(host.calls == (failure == 0 ? 6 : 2)); // Directory absence never queues a PUT.
         assert(!host.cli->net.states[host.id].context);
         client_return_buffer(host.cli, host.pending);
         destroy_client(host.cli);
@@ -699,7 +739,9 @@ static void contact_range_boundaries(void) {
             assert(result < 0);
             assert_locked(host.cli);
         } else {
-            assert(result == CLIENT_PARSE_DONE && client_is_logged_in(host.cli));
+            assert(result == CLIENT_PARSE_DONE && !client_is_logged_in(host.cli));
+            finish_contacts(&host);
+            assert(client_is_logged_in(host.cli));
             assert(host.cli->contacts.size == (scenario <= 1 ? 0 : 1));
             if (scenario == 2) {
                 assert(host.cli->contacts.contacts[0].page_number == UINT64_MAX);
@@ -714,6 +756,34 @@ static void contact_range_boundaries(void) {
     account_header = original;
     assert(encrypt_account_header(blob, "alice", password, sizeof(password) - 1,
                                   &account_header) == 0);
+}
+
+static void pending_permissions_login(void) {
+    Host host = new_host();
+    host.pending_mode = 1;
+    begin(&host, password, sizeof(password) - 1);
+    resolve(&host, blob, &identity.pub);
+    assert(deliver_blob(&host, blob, 11) == CLIENT_PARSE_DONE);
+    finish_login(&host);
+    assert(host.cli->pending_contacts.size == 1);
+    assert(host.cli->pending_contacts.permissions[0].recipient.b[0] == 99);
+    HashT hash = hash_perm(&host.cli->pending_contacts.permissions[0]);
+    assert(valid_signature(&identity.pub, &host.cli->pending_contacts.permissions[0].signature, &hash));
+    destroy_client(host.cli);
+
+    host = new_host();
+    begin_contact_pages(&host);
+    for (uint64_t page = 1; page <= 3; page++) {
+        assert(deliver_contacts(&host, page, 0) == CLIENT_PARSE_DONE);
+        client_return_buffer(host.cli, host.pending);
+        host.pending = NULL;
+        client_poll(host.cli);
+    }
+    assert(host.pending_request && !client_is_logged_in(host.cli));
+    assert(deliver_pending(&host, 2) == CLIENT_ERR);
+    assert_locked(host.cli);
+    client_return_buffer(host.cli, host.pending);
+    destroy_client(host.cli);
 }
 
 static void authenticated_bad_record(uint8_t tag, uint8_t kind, bool invalid_pages) {
@@ -879,7 +949,7 @@ static void synchronous_transport(void) {
     active_host = &host;
     assert(client_login(host.cli, "alice", password, sizeof(password) - 1, &host.id) == CLIENT_OK);
     finish_login(&host);
-    assert(client_is_logged_in(host.cli) && host.calls == 5);
+    assert(client_is_logged_in(host.cli) && host.calls == 6);
     destroy_client(host.cli);
     host = new_host();
     host.synchronous = true;
@@ -955,6 +1025,7 @@ int main(void) {
     absent_directory();
     contact_failures();
     contact_range_boundaries();
+    pending_permissions_login();
     sodium_memzero(&identity, sizeof(identity));
     sodium_memzero(&owner_key, sizeof(owner_key));
     sodium_memzero(&account_header, sizeof(account_header));

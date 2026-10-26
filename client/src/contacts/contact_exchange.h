@@ -11,9 +11,11 @@
 typedef enum ContactExchangePhase {
     CONTACT_EXCHANGE_EMPTY,
     CONTACT_EXCHANGE_PREPARED, // Permission retained for retry after uncertain registration failure.
+    CONTACT_EXCHANGE_PERSISTING, // Save the full outgoing permission before registering its hash.
     CONTACT_EXCHANGE_REGISTERING,
     CONTACT_EXCHANGE_READY, // Registration acknowledged; permission may now be shown as a QR.
     CONTACT_EXCHANGE_SAVING,
+    CONTACT_EXCHANGE_CLEANING, // Contact is stored; removing its pending record is best effort.
     CONTACT_EXCHANGE_COMPLETE,
 } ContactExchangePhase;
 
@@ -34,6 +36,7 @@ typedef struct ContactExchange {
 // Peer identity comes from the user's QR exchange. Register before displaying this permission.
 // Keep the generated permission unchanged throughout the exchange.
 // Retry PREPARED state with the same peer; reuses the same permission and registered hash.
+// A fresh exchange also resumes that peer's permission from the pending list loaded during login.
 // ready reports registration result, with phase READY or PREPARED and request cleared.
 int contact_exchange_begin(
     struct Client* cli, ContactExchange* exchange, const Key* peer,
@@ -52,4 +55,5 @@ int contact_exchange_finish(
 );
 
 // Immediate errors queue no callback. Keep registered permission state until exchanged or revoked.
-// Pending exchange persistence and expiry are not implemented by this caller-owned structure.
+// The client persists pending permissions; automatic expiry remains unfinished.
+// Pending cleanup failure after contact storage does not undo a completed exchange.
