@@ -5,6 +5,7 @@
 
 #include "contacts/contact_page_codec.h"
 #include <stdlib.h>
+#include <stdbool.h>
 
 // Fixed entry fields, including the name-length byte; hashes and name follow variably.
 enum { CONTACT_FIXED_SIZE = KEY_SIZE + CONTACT_PERMISSION_SIZE + HASH_SIZE + 4 + 1 };
@@ -88,13 +89,23 @@ size_t contact_page_size(
     // Select page members before writing; public-key sorting can scatter them across the array.
     size_t total = CONTACT_PAGE_HEADER_SIZE;
     uint32_t count = 0;
-    for (size_t i = 0; i < list->size; i++) {
-        const Contact* contact = &list->contacts[i];
+    bool replaced = false;
+    for (size_t i = 0; i <= list->size; i++) {
+        const Contact* contact;
+        if (i == list->size) {
+            if (!replacement || replaced) {
+                break;
+            }
+            contact = replacement; // A new contact is encoded after the existing page members.
+        } else {
+            contact = &list->contacts[i];
+        }
         if (contact->page_number != page_number) {
             continue;
         }
         if (replacement && memcmp(contact->public_key.b, replacement->public_key.b, KEY_SIZE) == 0) {
             contact = replacement;
+            replaced = true;
         }
         if (!contact->name || !valid_contact_name((const uint8_t*)contact->name, contact->name_size) ||
             contact->received_permission.kind != PERMISSION_CONTACT ||
@@ -127,13 +138,23 @@ int marshal_contact_page(
     write_contact_uint(out + 2, 5, 2);
     write_contact_uint(out + 4, page_number, 8);
     uint8_t* cursor = out + CONTACT_PAGE_HEADER_SIZE;
-    for (size_t i = 0; i < list->size; i++) {
-        const Contact* contact = &list->contacts[i];
+    bool replaced = false;
+    for (size_t i = 0; i <= list->size; i++) {
+        const Contact* contact;
+        if (i == list->size) {
+            if (!replacement || replaced) {
+                break;
+            }
+            contact = replacement; // A new contact is encoded after the existing page members.
+        } else {
+            contact = &list->contacts[i];
+        }
         if (contact->page_number != page_number) {
             continue;
         }
         if (replacement && memcmp(contact->public_key.b, replacement->public_key.b, KEY_SIZE) == 0) {
             contact = replacement;
+            replaced = true;
         }
         count++;
         memcpy(cursor, contact->public_key.b, KEY_SIZE);

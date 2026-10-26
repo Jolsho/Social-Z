@@ -29,12 +29,13 @@ int contact_page_put(
     const Contact* replacement, ContextID* id
 );
 
-// Save a separate draft of an existing contact; preserve its current page membership.
+// Save a separate draft; existing contacts retain their page, new contacts use the current page.
 // Draft edits must not modify name/hash storage borrowed from the live contact.
 // Copy the draft before returning and install it only after the node acknowledges its page PUT.
 // Failure/cancellation leaves the live contact unchanged. Immediate errors queue no callback.
 // The caller may release draft storage after return; ready may be NULL.
-// Serialize saves and other edits of the same page until ready; identity must remain unchanged.
+// Serialize saves and other edits of the same page, and all list membership changes, until ready.
+// Adding can move the contact array before completion; borrowed Contact pointers become invalid.
 int contact_save(
     struct Client* cli, const Contact* draft,
     BlobPutCallback ready, void* context, ContextID* id

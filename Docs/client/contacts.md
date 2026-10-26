@@ -34,6 +34,7 @@ The codec imposes no fixed 64 KiB page limit.
 marshal_contact_page() selects every contact belonging to the requested page, regardless of array position.
 The caller provides enough output capacity; insufficient capacity leaves the buffer unchanged.
 An optional replacement entry lets the serializer build a changed page without editing the source list.
+If that key is absent from the page, encoding appends it as a new entry.
 Page assignment, splitting, merging, and upload remain outside the codec.
 parse_contact_page() appends one page to the loaded list and sorts the combined contacts.
 It rejects malformed lengths, invalid UTF-8, duplicate keys, and received grants with the wrong giver, recipient, or kind.
@@ -58,7 +59,7 @@ Client owns the loaded ContactList.
 Login loads the inclusive first_contact_page/current_contact_page range after staging the feed directory.
 Only [0, 0] accepts missing page 0 as an empty list; all other referenced pages must exist.
 Contacts stay provisional until the whole login succeeds, and client destruction releases them.
-The operations that register, exchange, and revoke permissions remain separate integration work.
+Node-side permission registry handling, peer-message delivery, and contact revocation remain separate integration work.
 
 ## Saving
 
@@ -74,8 +75,10 @@ Completion uses the existing blob PUT response handler and optional blob_put_on_
 Success reports CLIENT_PARSE_DONE after STORED; failure/cancellation releases the snapshot and reports CLIENT_ERR.
 The caller retains its contact list for retry; retrying makes a fresh encrypted snapshot.
 
-contact_save() persists a separate draft of an existing contact and installs it only after STORED.
-The public key selects the live contact; its existing page number is retained.
+contact_save() persists a separate draft and installs it only after STORED.
+Existing contacts retain their page; new contacts use current_contact_page.
+Adding reserves an array slot before upload and inserts the contact in public-key order after success.
+Reserving can move the array, so previously borrowed Contact pointers must be reacquired.
 Edit draft strings and hash arrays independently of the live contact's owned storage.
 Saving copies the draft before returning, so the caller may release its draft buffers immediately.
 Page encoding substitutes that copy while serializing, without changing the live list.
@@ -83,7 +86,29 @@ Success replaces the live entry before invoking the supplied completion callback
 Rejection or cancellation discards the copy and leaves the live contact unchanged.
 Immediate errors queue no callback; later completion uses the callback supplied to contact_save().
 Serialize saves and other edits to the same page until completion; concurrent replacement ordering is not implemented.
-This updates existing contacts only; adding contacts and registering or revoking grants remain separate work.
+Serialize all list membership changes while a new contact save is pending.
+
+## QR permission exchange
+
+contact_exchange_begin() takes the expected peer public key and caller-owned ContactExchange state.
+It creates our CONTACT permission once, then registers its hash through permissions_update().
+The completion callback observes READY only after APPLIED; the permission may then be displayed as a QR.
+Use marshal_perm() and unmarshal_perm() around the host's QR rendering and scanning.
+The expected peer identity comes from the user's QR exchange, not an arbitrary incoming network message.
+
+contact_exchange_finish() accepts the scanned permission and a local display name.
+It verifies CONTACT kind, both identities, and the peer's signature before calling contact_save().
+The callback observes COMPLETE only after the contact page is stored and the live entry installed.
+Registration failure returns to PREPARED; retrying begin preserves the same permission and hash.
+Save failure or cancellation returns to READY; the user may retry the same scan without registering another permission.
+Cancel an outstanding step through client_cancel_request() using exchange.request.
+No new request type or reply codec is introduced for exchanging permissions over QR.
+
+Keep the exchange structure stable until its asynchronous callback returns.
+Between callbacks it owns no heap buffers, but its registered permission still matters for revocation.
+Pending exchanges are not persisted or automatically expired yet.
+Discarding exchange state does not revoke a registered permission.
+Peer-message reply binding, QR graphics, and durable pending exchange storage remain separate work.
 
 ## References
 
@@ -92,3 +117,5 @@ This updates existing contacts only; adding contacts and registering or revoking
 - [Codec implementation](../../client/src/contacts/contact_page_codec.c)
 - [Contact tests](../../client/tests/contacts.c)
 - [Page retrieval and saving](../../client/src/contacts/contact_page_requests.h)
+
+- [QR exchange interface](../../client/src/contacts/contact_exchange.h) describes phases and caller ownership.

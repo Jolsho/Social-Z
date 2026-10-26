@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-bool valid_signature(Key* signer, Signature* sig, HashT* hash);
+bool valid_signature(const Key* signer, const Signature* sig, const HashT* hash);
 int sign_hash(const SigningKey* signer, Signature* sig, const HashT* hash);
 
 int new_keypair(KeyPair* keys);

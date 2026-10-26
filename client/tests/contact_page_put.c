@@ -272,7 +272,7 @@ static void save_contact(int failure) {
         if (failure == 4) {
             draft.name_size = 65;
         } else if (failure == 5) {
-            draft.public_key.b[0] = 99;
+            draft.received_permission.giver.b[0] = 99;
         }
         assert(contact_save(cli, failure == 6 ? live : &draft,
                             upload_complete, &host, &id) == CLIENT_ERR);

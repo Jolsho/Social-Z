@@ -20,7 +20,7 @@ _Static_assert(KEY_SIZE == crypto_kx_PUBLICKEYBYTES, "Exchange public key size")
 _Static_assert(KEY_SIZE == crypto_kx_SESSIONKEYBYTES, "Session key size");
 _Static_assert(SIGNATURE_SIZE == crypto_sign_BYTES, "Signature size");
 
-bool valid_signature(Key* signer, Signature* sig, HashT* hash) {
+bool valid_signature(const Key* signer, const Signature* sig, const HashT* hash) {
     return crypto_sign_verify_detached(sig->b, hash->b, HASH_SIZE, signer->b) == 0;
 }
 int sign_hash(const SigningKey* signer, Signature* sig, const HashT* hash) {

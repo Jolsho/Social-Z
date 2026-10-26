@@ -26,6 +26,8 @@ typedef struct ContactPageLoad {
 
 typedef struct ContactSave {
     Contact updated; // Owned draft; moved into the live list only after STORED.
+    bool adding;
+    size_t contact_count; // Reserved insertion slot assumes membership stays unchanged until completion.
     BlobPutCallback ready;
     void* context;
 } ContactSave;
@@ -205,6 +207,21 @@ static void contact_save_complete(struct Client* cli, ContextID id, int result, 
     ContactSave* save = context;
     if (result == CLIENT_PARSE_DONE) {
         Contact* live = contact_list_find_by_key(&cli->contacts, &save->updated.public_key);
+        if (save->adding && (live || cli->contacts.size != save->contact_count)) {
+            live = NULL; // Membership changed while saving; do not consume an unreserved slot.
+        } else if (save->adding) {
+            size_t index = 0;
+            while (index < cli->contacts.size && memcmp(
+                cli->contacts.contacts[index].public_key.b, save->updated.public_key.b, KEY_SIZE
+            ) < 0) {
+                index++;
+            }
+            memmove(cli->contacts.contacts + index + 1, cli->contacts.contacts + index,
+                    (cli->contacts.size - index) * sizeof(Contact));
+            live = &cli->contacts.contacts[index];
+            *live = (Contact){0};
+            cli->contacts.size++;
+        }
         if (live) {
             free(live->name);
             free(live->issued_feed_permission_hashes);
@@ -233,12 +250,12 @@ int contact_save(
         return CLIENT_ERR;
     }
     Contact* live = contact_list_find_by_key(&cli->contacts, &draft->public_key);
-    if (!live || live == draft ||
+    if (live == draft ||
         memcmp(draft->received_permission.recipient.b, cli->keys.pub.b, KEY_SIZE) != 0) {
         return CLIENT_ERR;
     }
     Contact candidate = *draft;
-    candidate.page_number = live->page_number;
+    candidate.page_number = live ? live->page_number : cli->account.current_contact_page;
     ContactList single = {.contacts = &candidate, .size = 1};
     size_t size = contact_page_size(&single, candidate.page_number, NULL);
     if (!size || size > SZ_PACKAGE_CIPHERTEXT_MAX) {
@@ -250,6 +267,8 @@ int contact_save(
         return CLIENT_ERR;
     }
     save->updated = candidate;
+    save->adding = live == NULL;
+    save->contact_count = cli->contacts.size;
     save->updated.issued_feed_permission_hashes = NULL;
     save->updated.name = malloc((size_t)candidate.name_size + 1);
     int result = CLIENT_ERR;
@@ -270,6 +289,17 @@ int contact_save(
     save->ready = ready;
     save->context = context;
 
+    if (save->adding) {
+        if (cli->contacts.size >= SIZE_MAX / sizeof(Contact)) {
+            goto failed;
+        }
+        Contact* contacts = realloc(cli->contacts.contacts,
+                                    (cli->contacts.size + 1) * sizeof(Contact));
+        if (!contacts) {
+            goto failed;
+        }
+        cli->contacts.contacts = contacts; // Reserve capacity now; membership changes only after STORED.
+    }
     result = contact_page_put(cli, candidate.page_number, &cli->contacts, &save->updated, id);
     if (result == CLIENT_OK) {
         blob_put_on_complete(cli, *id, contact_save_complete, save);

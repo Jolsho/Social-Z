@@ -238,7 +238,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Download staging reserves once from the declared blob size rather than repeatedly growing.
     contact_page_put snapshots one page, encrypts in place with data_key, and queues a signed blob PUT.
     The existing uploader owns the snapshot; callers retain the contact list and may retry after failure.
-    contact_save copies a draft of an existing contact and installs it only after its page PUT is acknowledged.
+    contact_save copies a draft and installs it only after its page PUT is acknowledged.
+    Existing contacts retain their page; new contacts use current_contact_page and are inserted in public-key order.
     Failure or cancellation leaves the live contact unchanged; serialize saves and other edits of the same page.
     The account header holds inclusive first_contact_page/current_contact_page bounds.
     Login fetches that range sequentially and stages all contacts until final installation.
@@ -263,7 +264,10 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Contact permissions are directional; mutual contacts exchange reciprocal permissions.
     Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
     Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact permission addressed to Alice.
-    Alice scans Bob's QR and uses his grant to send her reciprocal contact permission over the network.
+    Alice scans Bob's QR and uses his permission to send her reciprocal contact permission over the network.
+    The current client exchange accepts QR-scanned permissions only; authenticated peer-message reply binding is deferred.
+    contact_exchange_begin registers our permission; contact_exchange_finish verifies the scan and saves the contact.
+    Exchange state is caller-owned in memory; durable pending state and client-driven expiry remain unfinished.
     A permission is bound to its intended holder; a targeted QR grant requires knowing that holder's public key.
     Register the issued permission hash with the local node before offering the grant for network use.
     Contact revocation removes the issued hash from the local node and removes the client contact entry.

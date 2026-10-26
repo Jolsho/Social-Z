@@ -16,7 +16,8 @@
  * No name padding or encoded terminator; empty names are allowed.
  * Pages have variable byte lengths; the caller supplies the output capacity.
  * Marshal selects contacts by their in-memory page_number, regardless of array order.
- * Optional replacement substitutes the same public key while encoding, without editing the list.
+ * Optional replacement substitutes the same public key or adds it if absent from this page.
+ * Encoding never changes the source list.
  * These private codecs handle plaintext only, without signature verification or networking.
  */
 // Encoded plaintext size for the selected page, or zero for invalid contacts/overflow.
