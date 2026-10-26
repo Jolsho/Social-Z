@@ -7,6 +7,7 @@
 
 #include "feed/feed_page.h"
 #include "feed/feed_directory.h"
+#include "feed/recipient_page.h"
 
 struct Client;
 
@@ -19,6 +20,7 @@ typedef struct Feed {
     size_t size;
     size_t cap;
     uint64_t current_page_number;
+    RecipientList recipients;
 } Feed;
 
 typedef struct FeedCollection {

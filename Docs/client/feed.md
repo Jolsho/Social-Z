@@ -68,8 +68,20 @@ PUT uses the normal signed blob protocol and STORED acknowledgement, with option
 GET and PUT accept at most 64 MiB ciphertext; the ciphertext cache budget also bounds retrieval.
 PUT does not install the page or update directory bounds; those belong to the calling operation after acknowledgement.
 Login retains recipient ranges without fetching pages automatically.
-Recipient-list loading, invitation acceptance, page rollover, and publication integration remain separate work.
 See [recipient_page_requests.h](../../client/src/feed/recipient_page_requests.h) for the network interface.
+
+recipient_list_get() loads the directory entry's inclusive range into a RecipientList.
+Feed owns its loaded list at Feed.recipients; recipient_list_destroy() releases all pages.
+The loader copies feed metadata and uses one context for the whole range.
+client_poll() starts each GET after the previous host-owned send buffer returns.
+The same reader and plaintext allocation are reused, growing only when a later page needs more space.
+Decoded pages stay provisional until the entire range validates, then replace the destination together.
+Any failure or cancellation preserves the previous list and releases all provisional pages.
+Only range [0, 0] treats missing page 0 as an empty list; all other referenced pages must exist.
+Each response returns CLIENT_PARSE_DONE independently; the supplied callback reports final completion once.
+Keep the destination and callback context alive and serialize list, directory, and collection changes until that callback.
+Recipient records stay separate across pages, including continuations for the same peer.
+Invitation acceptance, page rollover, and publication integration remain separate work.
 
 ## Creating a feed
 

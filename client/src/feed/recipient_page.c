@@ -31,6 +31,14 @@ void recipient_page_destroy(RecipientPage* page) {
     *page = (RecipientPage){0};
 }
 
+void recipient_list_destroy(RecipientList* list) {
+    for (size_t i = 0; i < list->size; i++) {
+        recipient_page_destroy(&list->pages[i]);
+    }
+    free(list->pages);
+    *list = (RecipientList){0};
+}
+
 size_t recipient_page_size(const RecipientPage* page) {
     if (!page || page->size > UINT32_MAX || (page->size && !page->recipients)) {
         return 0;

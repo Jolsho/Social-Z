@@ -20,6 +20,7 @@ const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_RECIPIENT_PAGE] = {
         .parse_response = recipient_page_handle_response,
         .cleanup = recipient_page_cleanup,
+        .sender = recipient_page_send_next,
     },
     [HANDLER_ID_PERMISSIONS] = {
         .parse_response = permissions_handle_response,

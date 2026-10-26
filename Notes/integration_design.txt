@@ -250,6 +250,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Recipient-page plaintext is version:u16=1, kind:u16=7, page_number:u64, recipient_count:u32, feed_id:32, then records.
     Parsing owns records and one flat permission array; it checks FEED kinds and giver/owner identities without verifying signatures or private routing.
     Recipient-page GET validates before replacing its destination; PUT snapshots without changing live pages or directory bounds.
+    recipient_list_get stages the inclusive range on one polled context, replacing Feed.recipients only after every page validates.
+    Only [0, 0] accepts missing page 0 as an empty list; failures preserve the old list and report once through the completion callback.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
@@ -286,7 +288,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
     Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
     Retain pending revocation hashes until the node acknowledges removal.
-    Recipient-list loading, invitation-driven edits, and lookup indexes remain unfinished.
+    Invitation-driven recipient edits and lookup indexes remain unfinished.
 
 
 PERMISSIONS AND VOUCHERS

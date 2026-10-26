@@ -132,5 +132,6 @@ void feed_destroy(Feed* feed) {
         feed_page_destroy(&feed->pages[i]);
     }
     free(feed->pages);
+    recipient_list_destroy(&feed->recipients);
     memset(feed, 0, sizeof(*feed));
 }

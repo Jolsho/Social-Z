@@ -23,6 +23,14 @@ typedef struct RecipientPage {
     Perm* permission_storage; // Owned backing array; each recipient points into it.
 } RecipientPage;
 
+typedef struct RecipientList {
+    RecipientPage* pages; // Owned pages in ascending page-number order; no cross-page merging.
+    size_t size;
+} RecipientList;
+
+// Lists start zeroed and own every page and its allocations.
+void recipient_list_destroy(RecipientList* list);
+
 // Parsed pages own two allocations. Start zeroed; destruction also resets the page.
 void recipient_page_destroy(RecipientPage* page);
 

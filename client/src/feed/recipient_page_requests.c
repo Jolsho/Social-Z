@@ -22,6 +22,14 @@ typedef struct RecipientPageLoad {
     HashT feed_id;
     uint64_t page_number;
     RecipientPage* destination; // Borrowed; retained bytes and parsed records belong to the client.
+
+    // Range loads reuse this reader and plaintext buffer; only staging receives intermediate pages.
+    uint64_t last_page;
+    RecipientList staging;
+    RecipientList* list_destination; // Non-NULL selects a range load instead of one page.
+    RecipientListCallback ready;
+    void* context;
+    int result;
 } RecipientPageLoad;
 
 void recipient_page_label(HashT* label, const HashT* feed_id, uint64_t page_number) {
@@ -51,8 +59,16 @@ CleanupResult recipient_page_cleanup(struct Client* cli, ContextID id) {
             }
         }
 
+        recipient_list_destroy(&load->staging);
+        RecipientListCallback ready = load->ready;
+        void* context = load->context;
+        int result = load->result;
         sodium_memzero(load, sizeof(*load));
         free(load);
+
+        if (ready) {
+            ready(cli, id, result, context);
+        }
     }
     return CLEANUP_DONE;
 }
@@ -66,11 +82,20 @@ static int recipient_page_plaintext(
         return CLIENT_OK;
     }
 
-    if (!plaintext->b) {
-        // Reserve once from the ciphertext size; additional chunks only reduce this upper bound.
-        size_t capacity = (size_t)(load->blob.total_size -
-            ENCRYPTED_BLOB_HEADER_SIZE - ENCRYPTED_CHUNK_OVERHEAD);
-        size_t requested = capacity;
+    // Reuse storage between pages; acquire again only if the next page needs more space.
+    size_t requested = (size_t)(load->blob.total_size -
+        ENCRYPTED_BLOB_HEADER_SIZE - ENCRYPTED_CHUNK_OVERHEAD);
+    if (requested > plaintext->cap) {
+        if (plaintext->b) {
+            sodium_memzero(plaintext->b, plaintext->cap);
+            if (load->plaintext_pooled) {
+                buffer_pool_push(&cli->pool, plaintext->b, plaintext->cap);
+            } else {
+                free(plaintext->b);
+            }
+        }
+        *plaintext = (Buffer){0};
+        size_t capacity = requested;
         plaintext->b = buffer_pool_pop(&cli->pool, &capacity);
         load->plaintext_pooled = plaintext->b != NULL;
         if (!plaintext->b) {
@@ -122,17 +147,79 @@ int recipient_page_get(
     return blob_send_get(cli, context, &cli->keys.pub, &label);
 }
 
+int recipient_list_get(
+    struct Client* cli, const FeedDirectoryEntry* feed, RecipientList* destination,
+    RecipientListCallback ready, void* context, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !feed || !destination || !id ||
+        feed->first_recipient_page > feed->current_recipient_page) {
+        return CLIENT_ERR;
+    }
+    uint64_t following = feed->current_recipient_page - feed->first_recipient_page;
+    if (following >= SIZE_MAX / sizeof(RecipientPage)) {
+        return CLIENT_ERR;
+    }
+
+    ContextID request = networker_new_context(&cli->net);
+    if (!valid_id(request)) {
+        return CLIENT_CONN_BUSY;
+    }
+    cli->net.states[request].handler_id = HANDLER_ID_RECIPIENT_PAGE;
+    RecipientPageLoad* load = calloc(1, sizeof(*load));
+    cli->net.states[request].context = load;
+    if (!load) {
+        networker_close_context(&cli->net, request);
+        return CLIENT_ERR;
+    }
+    load->staging.pages = calloc((size_t)following + 1, sizeof(RecipientPage));
+    if (!load->staging.pages) {
+        networker_close_context(&cli->net, request);
+        return CLIENT_ERR;
+    }
+
+    load->blob.key = cli->account.data_key;
+    load->blob.transfer.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
+    load->feed_id = feed->id;
+    load->page_number = feed->first_recipient_page;
+    load->last_page = feed->current_recipient_page;
+    load->list_destination = destination;
+    load->ready = ready;
+    load->context = context;
+    load->result = CLIENT_ERR;
+    *id = request;
+    networker_start_sending(&cli->net, request);
+    return CLIENT_OK;
+}
+
+int recipient_page_send_next(struct Client* cli, ContextID id) {
+    RecipientPageLoad* load = cli->net.states[id].context;
+    networker_stop_sending(&cli->net, id);
+    HashT label;
+    recipient_page_label(&label, &load->feed_id, load->page_number);
+    return blob_send_get(cli, id, &cli->keys.pub, &label);
+}
+
 int recipient_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
 ) {
     *consumed = size;
     RecipientPageLoad* load = cli->net.states[id].context;
-    int result = encrypted_blob_read(cli, id, &load->blob, bytes, size, recipient_page_plaintext);
+    int result = CLIENT_ERR;
+    if (cli->net.states[id].state != CON_RECEIVING) {
+        goto done;
+    }
+    result = encrypted_blob_read(cli, id, &load->blob, bytes, size, recipient_page_plaintext);
     if (result == CLIENT_OK) {
         return result;
     }
 
-    if (result == CLIENT_PARSE_DONE) {
+    bool empty_list = result == CLIENT_NOT_FOUND && load->list_destination &&
+        load->page_number == 0 && load->last_page == 0;
+    if (empty_list) {
+        free(load->staging.pages);
+        load->staging.pages = NULL;
+        result = CLIENT_PARSE_DONE;
+    } else if (result == CLIENT_PARSE_DONE) {
         // Check the requested index before the codec can replace the destination.
         uint64_t number = 0;
         Buffer* plaintext = &load->plaintext;
@@ -141,13 +228,38 @@ int recipient_page_handle_response(
                 number = (number << 8) | plaintext->b[i];
             }
         }
+        RecipientPage* page = load->list_destination
+            ? &load->staging.pages[load->staging.size] : load->destination;
         if (plaintext->size < RECIPIENT_PAGE_HEADER_SIZE || number != load->page_number ||
-            parse_recipient_page(load->destination, plaintext->b, plaintext->size,
+            parse_recipient_page(page, plaintext->b, plaintext->size,
                                  &load->feed_id, &cli->keys.pub) != 0) {
             result = CLIENT_ERR;
+        } else if (load->list_destination) {
+            load->staging.size++;
         }
     }
 
+    if (result == CLIENT_PARSE_DONE && load->list_destination) {
+        if (load->page_number == load->last_page) {
+            recipient_list_destroy(load->list_destination);
+            *load->list_destination = load->staging;
+            load->staging = (RecipientList){0};
+        } else {
+            // Schedule the next GET after this response ends and the host returns its send buffer.
+            load->page_number++; // Compare before incrementing so UINT64_MAX never wraps.
+            encrypted_blob_clear(cli, id, &load->blob);
+            load->blob.key = cli->account.data_key;
+            load->blob.transfer.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
+            sodium_memzero(load->plaintext.b, load->plaintext.size);
+            load->plaintext.size = 0;
+            cli->net.states[id].request_started = false;
+            networker_start_sending(&cli->net, id);
+            return CLIENT_PARSE_DONE;
+        }
+    }
+
+done:
+    load->result = result;
     networker_close_context(&cli->net, id);
     return result;
 }
