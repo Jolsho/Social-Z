@@ -257,6 +257,10 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
     The public, signed permission kind determines whether an encrypted body follows.
     Alice sends Bob a small signed invitation whose private feed information is encrypted for him.
+    Feed invitations use version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, encrypted_data:75, signature:64.
+    The private body is version:u16=1 and source_feed_id:32; the recipient chooses the destination when replying.
+    Hash and sign H("sz/feed-invitation" || public wire prefix || encrypted_data), excluding NUL and signature.
+    The supplied shared peer key encrypts the body, authenticating that domain and public prefix; opening verifies both identities and the signature first.
     Bob returns that invitation followed by his signed permission for the source/destination relationship.
     Feed invitations have no automatic expiry.
     Accept a reply only while its invitation remains pending and its contact and source feed still exist.

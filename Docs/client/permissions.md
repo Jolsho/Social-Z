@@ -47,7 +47,9 @@ Both helpers use bounded stack scratch, clear plaintext and crypto state, and re
 Failure leaves the caller's output unchanged.
 No keys or borrowed inputs are retained, and no complete client or network context is needed.
 Contact page codecs are in contacts/.
-Network loading, recipient pages, invitation exchange, and admission remain to be connected.
+Recipient pages and their loading live in feed/.
+Signed invitation helpers are described in [feed invitations](feed.md#feed-invitations).
+Invitation exchange, reply acceptance, and admission remain to be connected.
 
 ## Registering and revoking hashes
 

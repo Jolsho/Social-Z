@@ -83,6 +83,32 @@ Keep the destination and callback context alive and serialize list, directory, a
 Recipient records stay separate across pages, including continuations for the same peer.
 Invitation acceptance, page rollover, and publication integration remain separate work.
 
+## Feed invitations
+
+invitation.* defines a signed, private invitation to receive posts from one source feed.
+The sender and intended recipient are public; the source feed ID is encrypted with a supplied shared peer key.
+No destination feed is chosen yet, and invitations have no automatic expiry.
+The recipient chooses its destination when constructing the returning FEED permission.
+
+The fixed 215-byte wire record is version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, encrypted_data:75, signature:64.
+The encrypted body contains version:u16=1 and source_feed_id:32.
+A 24-byte secretstream header and 17-byte final tag bring that body to 75 bytes, without padding.
+All version/kind fields are big-endian.
+
+create_feed_invitation() creates a fresh nonce and stream header, encrypts the source ID, and signs the result.
+hash_feed_invitation() hashes "sz/feed-invitation" without NUL, the 76-byte public wire prefix, and encrypted_data, excluding the signature.
+That hash identifies the pending invitation and belongs in the reply's PermissionBody.invitation_hash.
+Encryption authenticates the same domain and public prefix as additional data.
+open_feed_invitation() checks both expected identities and the signature before decrypting the source feed ID.
+If using directional keys, creation uses the sender's transmit key and opening uses the matching receive key.
+marshal_feed_invitation() needs room for 215 output bytes; parse_feed_invitation() accepts exactly one full record.
+Parsing alone does not verify or decrypt the invitation.
+
+These helpers allocate nothing, retain no pointers, and preserve outputs on failure.
+They do not check current contact membership, pending/canceled state, or previous acceptance.
+Transport, durable pending invitations, permission creation/registration, and reply acceptance remain separate work.
+See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
+
 ## Creating a feed
 
 feed_create() starts with a zeroed, caller-owned FeedCreation.
