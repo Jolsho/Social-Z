@@ -32,6 +32,28 @@ If the directory GET explicitly returns BLOB_GET_NOT_FOUND, login succeeds with 
 Login does not upload an empty directory; creating the first feed saves it.
 Transport errors and invalid ciphertext do not count as an absent directory.
 
+## Recipient pages
+
+recipient_page.* defines the plaintext records for one feed's recipients.
+Each record holds a recipient public key and the full FEED permissions that person issued to us.
+RecipientPage owns an array of records and one flat permission array; record pointers refer into that array.
+recipient_page_destroy() frees both allocations and resets the page.
+
+The 48-byte header is version:u16=1, kind:u16=7, page_number:u64, recipient_count:u32, feed_id:32.
+Each record is public_key:32, permission_count:u32, then that many canonical 277-byte FEED permissions.
+Integers use big-endian encoding.
+Empty pages are valid; individual recipient records must contain at least one permission.
+Records retain their stored order and may continue for the same recipient on other pages.
+The codec imposes no fixed page-size limit and does not merge or split pages.
+
+recipient_page_size() measures a snapshot, and marshal_recipient_page() uses caller-provided storage.
+parse_recipient_page() copies the complete input and replaces its destination only after validation succeeds.
+It checks lengths, the expected feed ID, FEED kinds, each permission's giver against the record key, and its recipient against our account key.
+Signature verification and encrypted source/destination checks belong to invitation acceptance.
+These codecs do not establish that a permission is registered or that an invitation was accepted.
+Encrypted GET/PUT, page labels and range tracking, invitation acceptance, and publication integration remain separate work.
+See [recipient_page.h](../../client/src/feed/recipient_page.h) for layout and ownership contracts.
+
 ## Creating a feed
 
 feed_create() starts with a zeroed, caller-owned FeedCreation.

@@ -21,6 +21,11 @@ target_compile_definitions(sz_feed_storage_test PRIVATE
 sz_add_test(client feed_directory feed_directory.c ../src/feed/feed_directory.c)
 target_compile_definitions(sz_feed_directory_test PRIVATE malloc=feed_directory_test_malloc)
 
+sz_add_test(client recipient_page recipient_page.c ../src/feed/recipient_page.c
+    ../../common/src/codec/fs.c ../../common/src/hash/hash.c)
+target_link_libraries(sz_recipient_page_test PRIVATE blake3)
+target_compile_definitions(sz_recipient_page_test PRIVATE malloc=recipient_test_malloc)
+
 sz_add_test(client account account.c ../src/account/account.c ../../common/src/requests/requests.c ../src/crypto/crypto.c)
 target_link_libraries(sz_account_test PRIVATE sodium)
 sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../src/networking/networker.c

@@ -246,6 +246,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Only [0, 0] permits missing page 0 as an empty contact list; other missing pages fail login.
     Present the received permission when sending to that peer; retain the issued hash for local revocation.
     Each source feed owns recipient records shaped as key, permission_count, then full permissions.
+    Recipient-page plaintext is version:u16=1, kind:u16=7, page_number:u64, recipient_count:u32, feed_id:32, then records.
+    Parsing owns records and one flat permission array; it checks FEED kinds and giver/owner identities without verifying signatures or private routing.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
