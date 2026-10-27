@@ -300,7 +300,10 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
     Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
     Retain pending revocation hashes until the node acknowledges removal.
-    Invitation-driven recipient edits and lookup indexes remain unfinished.
+    feed_invitation_accept validates a returned reply against the current feed/contact, then queues recipient_permission_save.
+    Load the complete recipient range first, then pass fresh UTC seconds to acceptance; no outer acceptance state machine is needed.
+    Expiry governs acceptance at save queuing, not completion of an already accepted upload.
+    Invitation transport, reply-permission persistence/registration, page rollover, and lookup indexes remain unfinished.
 
 
 PERMISSIONS AND VOUCHERS

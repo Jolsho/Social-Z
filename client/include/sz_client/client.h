@@ -23,6 +23,7 @@ extern "C" {
 #define CLIENT_SMALL_BUFFER -3
 #define CLIENT_INVALID_ID   -4
 #define CLIENT_NOT_FOUND    -5 // Explicit terminal GET miss, distinct from request failure.
+#define CLIENT_DENIED       -6 // Expired invitation or a source/contact relationship no longer valid.
 
 
 /// THE ROOT OF ALL EVIL

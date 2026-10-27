@@ -6,6 +6,19 @@
 #pragma once
 
 #include "blob/blob_put.h"
+#include "feed/invitation.h"
+
+// Accept Alice's returned invitation and Bob's FEED permission after loading the recipient range.
+// Use fresh caller-supplied UTC seconds after the load; validation and queuing are synchronous.
+// Verify both signatures, private routing, expiry, and the current source/contact relationship.
+// CLIENT_DENIED means expiry or a removed/changed relationship; invalid crypto returns CLIENT_ERR.
+// Shares recipient_permission_save's lifetime, serialization, callback, and duplicate contracts below.
+// Also serialize contact relationship changes until completion. Expiry applies at queuing, not the ACK.
+// Inputs are copied before return. No pending-invitation state or extra operation context is created.
+int feed_invitation_accept(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* permission, uint64_t now,
+    BlobPutCallback ready, void* context, ContextID* id
+);
 
 // Save an already validated FEED permission in the source feed's current recipient page.
 // Caller must load the complete recipient range first, including confirming a missing [0, 0] page.

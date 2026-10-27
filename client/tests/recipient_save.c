@@ -42,14 +42,18 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     assert(!host.pending && buffer == &cli->net.send_buffers[id]);
     if (!host.request.kind) {
         assert(parse_request(&host.request, buffer->b, buffer->size) == 0);
-        assert(host.request.kind == REQUEST_BLOB_PUT && verify_blob_request_signature(&host.request));
         assert(memcmp(host.request.data.blob.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
         HashT label;
         recipient_page_label(&label, &feed_id, host.page_number);
         assert(hash_is_equal(&label, &host.request.data.blob.label));
-        host.ciphertext.cap = (uint32_t)host.request.data.blob.ciphertext_size;
-        host.ciphertext.b = malloc(host.ciphertext.cap);
-        assert(host.ciphertext.b);
+        if (host.request.kind == REQUEST_BLOB_PUT) {
+            assert(verify_blob_request_signature(&host.request));
+            host.ciphertext.cap = (uint32_t)host.request.data.blob.ciphertext_size;
+            host.ciphertext.b = malloc(host.ciphertext.cap);
+            assert(host.ciphertext.b);
+        } else {
+            assert(host.request.kind == REQUEST_BLOB_GET);
+        }
     } else {
         assert(buffer->size <= host.ciphertext.cap - host.ciphertext.size);
         memcpy(host.ciphertext.b + host.ciphertext.size, buffer->b, buffer->size);
@@ -62,6 +66,10 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 int request_end(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
+    if (host.request.kind == REQUEST_BLOB_GET) {
+        host.ended = true;
+        return CLIENT_OK;
+    }
     assert(host.ciphertext.size == host.ciphertext.cap);
     Hasher hasher = new_hasher();
     hash_update(&hasher, host.ciphertext.b, host.ciphertext.size);
@@ -141,12 +149,13 @@ static Perm validated_reply(
     Perm permission;
     assert(create_feed_invitation_reply(&permission, invitation, peer, &cli->keys.pub,
         &destination_feed, 100, &peer_rx, &peer_tx) == FEED_INVITATION_OK);
-    FeedInvitationBody expected = {.source_feed_id = feed_id};
+    FeedInvitationBody opened;
     const Contact* contact = contact_list_find_by_key(&cli->contacts, &peer->pub);
-    expected.contact_hash = contact->issued_contact_permission_hash;
     assert(open_feed_invitation_reply(&decoded, &permission, invitation, &cli->keys.pub,
-        &expected, 100, &alice_tx, &alice_rx) == FEED_INVITATION_OK);
+        &opened, 100, &alice_tx, &alice_rx) == FEED_INVITATION_OK);
     assert(hash_is_equal(&decoded, &destination_feed));
+    assert(hash_is_equal(&opened.source_feed_id, &feed_id));
+    assert(hash_is_equal(&opened.contact_hash, &contact->issued_contact_permission_hash));
     sodium_memzero(&alice_rx, sizeof(alice_rx));
     sodium_memzero(&alice_tx, sizeof(alice_tx));
     sodium_memzero(&peer_rx, sizeof(peer_rx));
@@ -371,6 +380,110 @@ static void unloaded_range(void) {
     destroy(cli);
 }
 
+static void accepted_replies(void) {
+    struct Client* cli = setup();
+    FeedInvitation invitation = invitation_for(cli, &bob);
+    Perm permission = validated_reply(cli, &bob, &invitation, 7);
+    ContextID id;
+    assert(feed_invitation_accept(cli, &invitation, &permission, 999, saved, &host, &id) == CLIENT_OK);
+    drive_upload(cli, id, false);
+    acknowledge(cli, id, false);
+    assert(!cli->feeds.items[0].recipients.size && host.result == CLIENT_ERR);
+
+    // A failed PUT can retry while unexpired; live records still wait for acknowledgement.
+    assert(feed_invitation_accept(cli, &invitation, &permission, 999, saved, &host, &id) == CLIENT_OK);
+    drive_upload(cli, id, false);
+    acknowledge(cli, id, true);
+    assert(cli->feeds.items[0].recipients.size == 1 && host.callbacks == 2);
+    assert(feed_invitation_accept(cli, &invitation, &permission, 999, saved, &host, &id) ==
+           CLIENT_PARSE_DONE);
+    assert(!id && host.requests == 2 && host.callbacks == 2);
+
+    Perm another = validated_reply(cli, &bob, &invitation, 8);
+    assert(feed_invitation_accept(cli, &invitation, &another, 999, saved, &host, &id) == CLIENT_OK);
+    memset(&another, 0, sizeof(another)); // The uploader owns its snapshot, not this input.
+    drive_upload(cli, id, false);
+    acknowledge(cli, id, true);
+    assert(cli->feeds.items[0].recipients.pages[0].recipients[0].permission_count == 2);
+    destroy(cli);
+}
+
+static void denied_replies(void) {
+    for (int reason = 0; reason < 7; reason++) {
+        struct Client* cli = setup();
+        FeedInvitation invitation = invitation_for(cli, &bob);
+        Perm permission = validated_reply(cli, &bob, &invitation, 7);
+        uint64_t now = 999;
+        if (reason == 0) {
+            now = 1000; // The exact deadline denies acceptance, including duplicate replies.
+        } else if (reason == 1) {
+            Contact* contact = contact_list_find_by_key(&cli->contacts, &bob.pub);
+            contact->issued_contact_permission_hash.b[0] ^= 1;
+        } else if (reason == 2) {
+            feed_collection_destroy(&cli->feeds);
+        } else if (reason == 3) {
+            contact_list_destroy(&cli->contacts);
+        } else if (reason == 4) {
+            permission.signature.b[0] ^= 1;
+        } else if (reason == 5) {
+            invitation.signature.b[0] ^= 1;
+        } else {
+            cli->feeds.directory.entries[0].current_recipient_page = 1;
+        }
+        ContextID id = 0;
+        int expected = reason < 4 ? CLIENT_DENIED : CLIENT_ERR;
+        assert(feed_invitation_accept(cli, &invitation, &permission, now, saved, &host, &id) == expected);
+        assert(!id && !host.requests && !host.callbacks);
+        destroy(cli);
+    }
+}
+
+typedef struct ReplyAfterLoad {
+    FeedInvitation invitation;
+    Perm permission;
+    uint64_t now;
+    ContextID upload;
+    int result;
+} ReplyAfterLoad;
+
+static void accept_after_load(struct Client* cli, ContextID id, int result, void* context) {
+    (void)id;
+    ReplyAfterLoad* reply = context;
+    assert(result == CLIENT_PARSE_DONE);
+    reply->result = feed_invitation_accept(
+        cli, &reply->invitation, &reply->permission, reply->now, saved, &host, &reply->upload
+    );
+}
+
+static void load_then_accept(void) {
+    for (int expired = 0; expired < 2; expired++) {
+        struct Client* cli = setup();
+        ReplyAfterLoad reply = {.invitation = invitation_for(cli, &bob), .now = 999};
+        reply.permission = validated_reply(cli, &bob, &reply.invitation, 7);
+        ContextID load;
+        assert(recipient_list_get(cli, &cli->feeds.directory.entries[0],
+            &cli->feeds.items[0].recipients, accept_after_load, &reply, &load) == CLIENT_OK);
+        client_poll(cli);
+        assert(host.ended && host.request.kind == REQUEST_BLOB_GET);
+
+        // Simulate the deadline passing while the GET is pending; use fresh time in its callback.
+        reply.now += expired;
+        uint8_t missing[BLOB_GET_RESPONSE_SIZE];
+        marshal_blob_get_response(missing, BLOB_GET_NOT_FOUND);
+        assert(test_parse_response(cli, load, missing, sizeof(missing)) == CLIENT_PARSE_DONE);
+        return_pending(cli);
+        if (expired) {
+            assert(reply.result == CLIENT_DENIED && !reply.upload && host.requests == 1);
+        } else {
+            assert(reply.result == CLIENT_OK && reply.upload && reply.upload != load);
+            drive_upload(cli, reply.upload, false);
+            acknowledge(cli, reply.upload, true);
+            assert(cli->feeds.items[0].recipients.size == 1 && host.callbacks == 1);
+        }
+        destroy(cli);
+    }
+}
+
 int main(void) {
     assert(new_keypair(&bob) == 0 && new_keypair(&carol) == 0);
     saved_permissions();
@@ -378,6 +491,9 @@ int main(void) {
     multiple_pages();
     large_page();
     unloaded_range();
+    accepted_replies();
+    denied_replies();
+    load_then_accept();
     sodium_memzero(&bob, sizeof(bob));
     sodium_memzero(&carol, sizeof(carol));
     return 0;

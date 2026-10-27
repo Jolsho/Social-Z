@@ -36,7 +36,7 @@ sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_exchange.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
-    ../src/feed/recipient_save.c
+    ../src/feed/recipient_save.c ../src/feed/invitation.c ../src/permissions/permission_body.c
     ../src/permissions/permission.c
     ../src/permissions/permission_requests.c
     ../../common/src/requests/hash_batch.c ../src/contacts/contacts.c ../src/contacts/contact_page_codec.c
@@ -166,6 +166,5 @@ target_link_libraries(sz_contact_exchange_test PRIVATE sodium blake3)
 sz_add_test(client recipient_page_requests recipient_page_requests.c ${client_sources})
 target_link_libraries(sz_recipient_page_requests_test PRIVATE sodium blake3)
 
-sz_add_test(client recipient_save recipient_save.c ${client_sources}
-    ../src/feed/invitation.c ../src/permissions/permission_body.c)
+sz_add_test(client recipient_save recipient_save.c ${client_sources})
 target_link_libraries(sz_recipient_save_test PRIVATE sodium blake3)

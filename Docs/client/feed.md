@@ -81,7 +81,7 @@ Only range [0, 0] treats missing page 0 as an empty list; all other referenced p
 Each response returns CLIENT_PARSE_DONE independently; the supplied callback reports final completion once.
 Keep the destination and callback context alive and serialize list, directory, and collection changes until that callback.
 Recipient records stay separate across pages, including continuations for the same peer.
-Invitation acceptance, page rollover, and publication integration remain separate work.
+Page rollover and publication integration remain separate work.
 
 recipient_permission_save() persists an already validated FEED permission into a loaded source feed.
 The caller must load its complete recipient range first, including confirming an empty [0, 0] range.
@@ -97,7 +97,7 @@ An empty list reserves its first page slot before upload, so installation needs 
 Queued saves return CLIENT_OK and report completion through BlobPutCallback; immediate errors queue no callback.
 Input permissions may be released after return; serialize collection, directory, and list changes until completion.
 Directory ranges do not change; the current variable-length page grows within the existing upload limit.
-Page rollover and automatic range loading by invitation acceptance remain separate work.
+Page rollover remains separate work; range loading stays an explicit caller step.
 See [recipient_save.h](../../client/src/feed/recipient_save.h) for the save contract.
 
 ## Feed invitations
@@ -130,10 +130,9 @@ Register the permission hash before sending the unchanged invitation followed by
 
 Alice passes that returned invitation directly to open_feed_invitation_reply(), using her own public key and original transmit key.
 The helper verifies Alice's signature and reopens it; a retained original or saved pending entry is unnecessary.
-Its expected private fields come from Alice's current source feed and contact record for the permission giver.
-A stale source or changed contact relationship is denied before acceptance.
 Bob's permission must also have the correct identities, valid signature, authenticated body, source, and invitation hash.
-Only then does the helper return Bob's selected destination.
+Only then does the helper return the invitation's authenticated private fields and Bob's selected destination.
+The caller can use that source feed ID to select the recipient range to load.
 A Bob-signed reply alone cannot authorize an invitation Alice never signed.
 
 Repeated replies and multiple distinct permissions for one invitation are allowed.
@@ -142,8 +141,22 @@ There is no individual invitation cancellation before expiry; removing its feed 
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
 Invitation expiry does not become an expiry on an already stored FEED permission.
 Helpers allocate nothing, retain no pointers, and preserve outputs on denial or error.
-Transport, reply-permission persistence/registration, and recipient-list updates remain separate work.
+Transport and reply-permission persistence/registration remain separate work.
 See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
+
+feed_invitation_accept() in recipient_save.* connects reply validation to recipient storage.
+Load the source feed's complete recipient range with recipient_list_get() first.
+Its completion callback can call feed_invitation_accept() with fresh UTC seconds.
+Acceptance derives Alice's transmit/receive keys, validates the returned invitation and permission,
+then checks that the source feed exists and the invitation's CONTACT hash still matches Bob's contact.
+CLIENT_DENIED reports expiry, a missing source/contact, or a changed contact relationship.
+CLIENT_ERR reports invalid input/crypto or inability to stage the save.
+Validation and queuing happen in one call; no outer acceptance context or pending registry is allocated.
+A duplicate returns CLIENT_PARSE_DONE immediately without a callback.
+Otherwise CLIENT_OK queues the existing page save; its callback reports acknowledgement or failure.
+A failed upload leaves live recipients unchanged; retry acceptance with fresh time if still unexpired.
+Expiry is checked when queuing the save; an accepted upload need not finish before the deadline.
+Keep collection/contact/recipient edits serialized through the save callback.
 
 ## Creating a feed
 

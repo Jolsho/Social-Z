@@ -192,10 +192,10 @@ done:
 
 FeedInvitationResult open_feed_invitation_reply(
     HashT* destination_feed_id, const Perm* permission, const FeedInvitation* invitation,
-    const Key* sender, const FeedInvitationBody* expected, uint64_t now,
+    const Key* sender, FeedInvitationBody* invitation_body, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 ) {
-    if (!destination_feed_id || !permission || !invitation || !sender || !expected ||
+    if (!destination_feed_id || !permission || !invitation || !sender || !invitation_body ||
         !invitation_key || !reply_key || permission->kind != PERMISSION_FEED ||
         memcmp(permission->recipient.b, sender->b, KEY_SIZE) != 0) {
         return FEED_INVITATION_ERROR;
@@ -210,12 +210,6 @@ FeedInvitationResult open_feed_invitation_reply(
     if (result != FEED_INVITATION_OK) {
         goto done;
     }
-    if (!hash_is_equal(&opened.source_feed_id, &expected->source_feed_id) ||
-        !hash_is_equal(&opened.contact_hash, &expected->contact_hash)) {
-        result = FEED_INVITATION_DENIED;
-        goto done;
-    }
-
     result = FEED_INVITATION_ERROR;
     HashT hash = hash_perm(permission);
     if (!valid_signature(&permission->giver, &permission->signature, &hash)) {
@@ -226,6 +220,7 @@ FeedInvitationResult open_feed_invitation_reply(
         hash_is_equal(&body.source_feed_id, &opened.source_feed_id) &&
         hash_is_equal(&body.invitation_hash, &invitation_hash)) {
         *destination_feed_id = body.destination_feed_id;
+        *invitation_body = opened;
         result = FEED_INVITATION_OK;
     }
 

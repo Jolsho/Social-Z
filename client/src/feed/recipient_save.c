@@ -8,8 +8,56 @@
 #include "feed/recipient_page_requests.h"
 #include "crypto/encrypted_blob.h"
 #include "sz_common/hash.h"
+#include "sz_common/crypto.h"
 #include "sz_client/limits.h"
+#include <sodium.h>
 #include <stdlib.h>
+
+int feed_invitation_accept(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* permission, uint64_t now,
+    BlobPutCallback ready, void* context, ContextID* id
+) {
+    if (!cli || !cli->logged_in || !invitation || !permission || !id) {
+        return CLIENT_ERR;
+    }
+    const Contact* contact = contact_list_find_by_key(&cli->contacts, &permission->giver);
+    if (!contact) {
+        return CLIENT_DENIED;
+    }
+
+    // Alice sent with tx; Bob's permission returns with rx. Neither key survives this call.
+    Key rx = {0}, tx = {0};
+    FeedInvitationBody body = {0};
+    HashT destination;
+    int result = CLIENT_ERR;
+    if (auth_session_keys(&rx, &tx, &cli->keys, &permission->giver, false) != 0) {
+        goto done;
+    }
+    FeedInvitationResult opened = open_feed_invitation_reply(
+        &destination, permission, invitation, &cli->keys.pub, &body, now, &tx, &rx
+    );
+    if (opened != FEED_INVITATION_OK) {
+        result = opened == FEED_INVITATION_DENIED ? CLIENT_DENIED : CLIENT_ERR;
+        goto done;
+    }
+
+    // A valid old signature cannot restore a deleted feed or a replaced contact relationship.
+    if (!feed_collection_find(&cli->feeds, &body.source_feed_id) ||
+        !hash_is_equal(&body.contact_hash, &contact->issued_contact_permission_hash)) {
+        result = CLIENT_DENIED;
+        goto done;
+    }
+    result = recipient_permission_save(
+        cli, &body.source_feed_id, permission, ready, context, id
+    );
+
+done:
+    sodium_memzero(&rx, sizeof(rx));
+    sodium_memzero(&tx, sizeof(tx));
+    sodium_memzero(&body, sizeof(body));
+    sodium_memzero(&destination, sizeof(destination));
+    return result;
+}
 
 typedef struct RecipientPermissionSave {
     RecipientPage page; // Owned draft; move into the live list only after acknowledgement.

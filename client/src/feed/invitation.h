@@ -68,18 +68,18 @@ FeedInvitationResult create_feed_invitation_reply(
 );
 
 // Alice reopens the returned invitation using her own public key and original transmit key.
-// No saved invitation is needed: her signature authenticates it. expected comes from her current
-// source feed/contact, selected for permission->giver; stale source/contact bindings are denied.
-// Then verify Bob's permission and its private source/hash binding before returning his destination.
+// No saved invitation is needed: her signature authenticates it. Return its authenticated private
+// fields and Bob's destination only after verifying his permission and its source/hash binding.
+// The caller must compare the returned fields with the current source feed/contact before saving.
 // reply_key receives Bob's permission. Repeated replies and distinct permissions are allowed here.
 FeedInvitationResult open_feed_invitation_reply(
     HashT* destination_feed_id, const Perm* permission, const FeedInvitation* invitation,
-    const Key* sender, const FeedInvitationBody* expected, uint64_t now,
+    const Key* sender, FeedInvitationBody* invitation_body, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 );
 
 // Helpers allocate nothing, retain no pointers, and leave outputs unchanged unless successful.
-// DENIED means expiry/stale binding; ERROR means invalid input, signature, or ciphertext.
+// DENIED means expiry; ERROR means invalid input, signature, or ciphertext.
 // No pending registry, acceptance receipts, individual cancellation, or storage operations.
 // Callers recheck expiry before acceptance writes. Already stored permissions do not inherit its expiry.
 // Inputs must not overlap outputs.
