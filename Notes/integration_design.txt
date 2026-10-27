@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-10-22.
+Updated 2026-10-27.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -159,8 +159,8 @@ AGREED: FEEDS AND PACKAGES
     Keep feed pages and other small working state in memory.
     The client owns local cache membership and LRU eviction; the host executes single-file deletions.
     Pin entries before local open, and keep evicting entries unavailable until deletion/reconciliation finishes.
-    The host wipes the entire client file store before each startup; no deterministic blobs are retained.
-    Its cache index starts empty, so no startup inventory or retained namespace is needed.
+    The current implementation wipes the entire client file store before startup and starts with an empty cache index.
+    Optional retained storage is deferred below; the current API does not provide those guarantees yet.
     The client cache index tracks available files, pins, pending commits, and deletions.
     filesystem_evict removes one least recently used, unpinned file; failed deletes stay charged.
     The host cache API is declared in client/include/sz_client/storage.h.
@@ -190,6 +190,25 @@ AGREED: FEEDS AND PACKAGES
     The shared blob locator scopes labels by owner; feed operations derive their labels internally.
     The account header has no feed indices; the feed directory owns per-feed page bounds.
     Navigation requests and broader client-state integration remain unfinished.
+
+
+PROPOSED: OPTIONAL OFFLINE SUPPORT (DEFERRED)
+    An offline-support option retains selected objects across startup and excludes them from normal cache eviction.
+    Retain encoded account state, contacts, feed metadata, and unfinished exchanges or unsynchronized changes.
+    Persist object contents, not Client pointers, buffer pools, callbacks, or active request IDs.
+    An offline contact exchange can finish locally, then synchronize contact records and register issued hashes when connected.
+    Keep incomplete exchanges distinct from completed contacts awaiting synchronization.
+    Metadata uses deterministic owner-scoped labels; those labels remain stable when ciphertext hashes change.
+    Ordinary retrieval can check memory, then local storage by label, then the node on a local miss.
+    Header and directory metadata identify further pages to load; metadata needs no full startup inventory.
+    Packages remain addressed by ciphertext hash and use normal cache eviction unless selected for offline retention.
+    Retain the protected-package list itself, with discovery through feed metadata.
+    Exact list placement and format remain open.
+    Restore protected-package bookkeeping before treating retained packages as cache misses or eviction candidates.
+    The host chooses the storage backend; acknowledged durable writes must survive restart and replace records atomically.
+    Offline restart also needs retained encrypted account state and local unlock.
+    Storage API details, synchronization recovery, and cleanup when disabling offline support remain open.
+    This is future work; do not change current storage or exchange behavior as part of the invitation work.
 
 
 ENCRYPTION AND TRANSFER CHUNKS
