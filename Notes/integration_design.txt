@@ -256,20 +256,23 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
     The public, signed permission kind determines whether an encrypted body follows.
-    Alice sends Bob a small signed invitation whose private feed information is encrypted for him.
-    Feed invitations use version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, encrypted_data:75, signature:64.
-    The private body is version:u16=1 and source_feed_id:32; the recipient chooses the destination when replying.
+    Alice sends Bob a signed invitation with a short public expires_at deadline in UTC seconds.
+    Wire: version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, expires_at:u64, encrypted_data:107, signature:64.
+    The private body is version:u16=1, source_feed_id:32, and the CONTACT hash Alice issued to Bob for this relationship.
     Hash and sign H("sz/feed-invitation" || public wire prefix || encrypted_data), excluding NUL and signature.
-    The supplied shared peer key encrypts the body, authenticating that domain and public prefix; opening verifies both identities and the signature first.
-    Bob returns that invitation followed by his signed permission for the source/destination relationship.
-    create_feed_invitation_reply verifies/opens the invitation and creates the FEED permission with Bob as giver and Alice as holder.
-    open_feed_invitation_reply checks the signature, identities, source, and invitation hash against Alice's original retained invitation before returning Bob's destination.
-    Feed invitations have no automatic expiry.
-    Accept a reply only while its invitation remains pending and its contact and source feed still exist.
-    Explicit cancellation, contact removal, or source-feed deletion invalidates an unanswered invitation.
-    Record one accepted result per invitation; duplicate copies of the same reply are idempotent.
-    A duplicate reply never adds another recipient entry or permission.
-    Record accepted permissions in the source feed's recipient list; pending invitations are not active routes.
+    Encryption authenticates that domain and public prefix too, including the public expiry.
+    Nodes may discard expired invitations without decrypting; clients check again when processing acceptance.
+    Callers supply UTC time; now >= expires_at is a normal denial, without a grace period or special timing recovery.
+    The issuing operation chooses the short lifetime; helpers have no hardcoded default.
+    Bob returns the unchanged invitation followed by his signed FEED permission for source, destination, and invitation hash.
+    Alice verifies her own signature on the returned invitation and decrypts it; no retained original or pending registry is required.
+    open_feed_invitation_reply also checks Bob's signature, identities, authenticated body, source, and invitation hash.
+    The source feed and contact must still exist, and the invitation's contact hash must match the current relationship.
+    Removing and re-adding a contact requires a fresh CONTACT hash, so old invitations cannot revive that relationship.
+    Multiple distinct permissions for one invitation are allowed; Alice handles duplicate permission records in recipient-list updates.
+    There is no one-result-per-invitation restriction, acceptance receipt registry, or individual cancellation before expiry.
+    Expiry governs new invitation acceptance; an already accepted FEED permission remains usable until revoked.
+    Record accepted permissions in the source feed's recipient list.
     Create an empty private feed first; invitations are separate from feed creation.
     Public discovery and public feed records are deferred to a separate node structure using readable, hashed, signed data.
     Every ordinary peer message first presents a CONTACT permission; feed delivery additionally presents its FEED permission.

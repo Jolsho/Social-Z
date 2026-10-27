@@ -85,41 +85,47 @@ Invitation acceptance, page rollover, and publication integration remain separat
 
 ## Feed invitations
 
-invitation.* defines a signed, private invitation to receive posts from one source feed.
-The sender and intended recipient are public; the source feed ID is encrypted with a supplied shared peer key.
-No destination feed is chosen yet, and invitations have no automatic expiry.
-The recipient chooses its destination when constructing the returning FEED permission.
+invitation.* defines signed, expiring invitations without a pending-invitation registry.
+The sender, intended recipient, and UTC expires_at timestamp are public and signed.
+Nodes can discard expired invitations without decrypting their private fields.
+The source feed ID and current contact relationship hash are encrypted with a supplied shared peer key.
+The contact hash is the CONTACT permission the invitation sender issued to this recipient.
 
-The fixed 215-byte wire record is version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, encrypted_data:75, signature:64.
-The encrypted body contains version:u16=1 and source_feed_id:32.
-A 24-byte secretstream header and 17-byte final tag bring that body to 75 bytes, without padding.
-All version/kind fields are big-endian.
+The fixed 255-byte wire record is version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8, expires_at:u64, encrypted_data:107, signature:64.
+Expiry is big-endian at byte offset 76; encrypted data begins at offset 84.
+The private body is version:u16=1, source_feed_id:32, contact_hash:32.
+A 24-byte secretstream header and 17-byte final tag bring the encrypted body to 107 bytes.
 
-create_feed_invitation() creates a fresh nonce and stream header, encrypts the source ID, and signs the result.
-hash_feed_invitation() hashes "sz/feed-invitation" without NUL, the 76-byte public wire prefix, and encrypted_data, excluding the signature.
-That hash identifies the pending invitation and belongs in the reply's PermissionBody.invitation_hash.
-Encryption authenticates the same domain and public prefix as additional data.
-open_feed_invitation() checks both expected identities and the signature before decrypting the source feed ID.
-If using directional keys, creation uses the sender's transmit key and opening uses the matching receive key.
-marshal_feed_invitation() needs room for 215 output bytes; parse_feed_invitation() accepts exactly one full record.
-Parsing alone does not verify or decrypt the invitation.
+create_feed_invitation() takes the private fields, an explicit expiry, and a shared key.
+It creates fresh nonce/stream headers, encrypts, and signs without saving anything.
+hash_feed_invitation() hashes "sz/feed-invitation" without NUL, the 84-byte public prefix, and encrypted data, excluding the signature.
+The same domain and prefix are authenticated as encryption additional data, including expiry.
+open_feed_invitation() checks expected identities, expiry, signature, and authenticated decryption.
+Callers supply current UTC seconds; now >= expires_at is FEED_INVITATION_DENIED, without a grace period.
+FEED_INVITATION_ERROR reports malformed input, invalid signatures, or ciphertext failures.
+No default lifetime is hardcoded in these helpers; the issuing operation chooses a short deadline.
+The marshal/parse helpers copy one complete record and do not verify or decrypt it.
 
-create_feed_invitation_reply() verifies and opens the invitation, then creates a signed FEED permission.
-The identities reverse: Bob gives Alice permission to deliver from her source feed into his chosen destination.
-Its encrypted body contains that source, destination, and hash_feed_invitation(original).
-With directional keys, Bob uses his receive key to open the invitation and his transmit key to encrypt the permission.
-The reply uses the original invitation followed by the existing 277-byte FEED permission; it adds no reply struct or wire codec.
-Retain the created permission for retries and register its hash with Bob's node before sending it.
+create_feed_invitation_reply() opens Alice's unexpired invitation and creates Bob's signed FEED permission.
+Bob chooses the destination; its encrypted body binds source, destination, and invitation hash.
+Use Bob's receive key for the invitation and transmit key for the permission.
+Register the permission hash before sending the unchanged invitation followed by the existing 277-byte permission.
 
-open_feed_invitation_reply() checks giver and holder against Alice's original locally retained invitation.
-It verifies the permission signature before decrypting, then matches both the expected source feed and invitation hash.
-Only a valid match returns Bob's selected destination.
-Pass the trusted pending invitation, not a peer-supplied returned copy; the exchange still has to check pending membership.
-These helpers do not enforce first acceptance, reject canceled invitations, or persist recipient-page changes.
+Alice passes that returned invitation directly to open_feed_invitation_reply(), using her own public key and original transmit key.
+The helper verifies Alice's signature and reopens it; a retained original or saved pending entry is unnecessary.
+Its expected private fields come from Alice's current source feed and contact record for the permission giver.
+A stale source or changed contact relationship is denied before acceptance.
+Bob's permission must also have the correct identities, valid signature, authenticated body, source, and invitation hash.
+Only then does the helper return Bob's selected destination.
+A Bob-signed reply alone cannot authorize an invitation Alice never signed.
 
-These helpers allocate nothing, retain no pointers, and preserve outputs on failure.
-They do not check current contact membership, pending/canceled state, or previous acceptance.
-Transport, durable pending invitations, permission registration, and recipient-list updates remain separate work.
+Repeated replies and multiple distinct permissions for one invitation are allowed.
+Alice handles duplicate permission records through recipient-list updates; invitations need no acceptance receipts or single-use tracking.
+There is no individual invitation cancellation before expiry; removing its feed or changing its contact relationship invalidates acceptance.
+Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
+Invitation expiry does not become an expiry on an already stored FEED permission.
+Helpers allocate nothing, retain no pointers, and preserve outputs on denial or error.
+Transport, reply-permission persistence/registration, and recipient-list updates remain separate work.
 See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
 
 ## Creating a feed
