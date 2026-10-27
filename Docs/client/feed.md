@@ -83,6 +83,23 @@ Keep the destination and callback context alive and serialize list, directory, a
 Recipient records stay separate across pages, including continuations for the same peer.
 Invitation acceptance, page rollover, and publication integration remain separate work.
 
+recipient_permission_save() persists an already validated FEED permission into a loaded source feed.
+The caller must load its complete recipient range first, including confirming an empty [0, 0] range.
+Invitation expiry/signatures, current contact binding, and private routing are checked before calling this storage function.
+It searches every loaded page for the same canonical permission hash.
+A duplicate returns CLIENT_PARSE_DONE with id=0 and no callback or upload; distinct permissions remain allowed.
+New permissions go into the current page, extending an existing recipient there or adding a new record.
+An earlier page stays unchanged even if that peer already has permissions on it.
+
+Saving builds an owned draft page and uses recipient_page_put() for the encrypted snapshot and signed upload.
+Only STORED moves the draft into the live list; rejection or cancellation frees it and preserves live records.
+An empty list reserves its first page slot before upload, so installation needs no allocation.
+Queued saves return CLIENT_OK and report completion through BlobPutCallback; immediate errors queue no callback.
+Input permissions may be released after return; serialize collection, directory, and list changes until completion.
+Directory ranges do not change; the current variable-length page grows within the existing upload limit.
+Page rollover and automatic range loading by invitation acceptance remain separate work.
+See [recipient_save.h](../../client/src/feed/recipient_save.h) for the save contract.
+
 ## Feed invitations
 
 invitation.* defines signed, expiring invitations without a pending-invitation registry.

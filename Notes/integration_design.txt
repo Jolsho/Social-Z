@@ -252,6 +252,9 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Recipient-page GET validates before replacing its destination; PUT snapshots without changing live pages or directory bounds.
     recipient_list_get stages the inclusive range on one polled context, replacing Feed.recipients only after every page validates.
     Only [0, 0] accepts missing page 0 as an empty list; failures preserve the old list and report once through the completion callback.
+    recipient_permission_save stages one changed current page and installs it only after its PUT is acknowledged.
+    Call after reply validation and complete recipient loading; identical permission hashes are no-ops across all loaded pages.
+    Distinct permissions append to the current page, preserving other peers and earlier pages; rollover remains unfinished.
     Fill pages sequentially and continue on new pages, including another record for a recipient whose permissions span pages.
     Do not require a recipient's full permission list to fit on one page; no page splitting or balancing is required initially.
     Permission bodies bind source and destination feeds and stay encrypted between the two users.
