@@ -332,6 +332,25 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Invitation transport, full reply persistence, page rollover, and lookup indexes remain unfinished.
 
 
+AGREED: NODE INBOX
+    Each registered user has a persistent node-managed inbox, represented as a tree-backed key/value store keyed by message hashes.
+    Scope the inbox by its recipient account so users cannot read or remove another user's entries.
+    The node checks basic permission authorization and sender authenticity before inserting a message.
+    Strip admission and transport wrapping before storing the client-facing message.
+    Preserve the signed invitation or reply payload, including permissions being delivered as content.
+    After login, the client can request its inbox and parse and handle the stored message kinds.
+    Each stored record is kind:u16 big-endian followed by its type-specific payload, without a generic length or padding.
+    Shared parse_inbox_message dispatches invitation=1 and reply=2, returning consumed bytes, zero for incomplete input, or -1 for invalid input.
+    Invitations carry the existing 255-byte record; replies add the existing 277-byte FEED permission.
+    Voucher kind=3 is reserved for the same inbox; its canonical payload and parser remain to be defined.
+    Stop on invalid or unknown kinds instead of guessing a cursor advance; do not acknowledge unhandled records.
+    The shared codec copies records without allocation or crypto checks; invitation decryption and private feed routing stay client-side.
+    PROPOSED: use canonical retained message hashes for duplicate insertion, independently of transport wrapping.
+    PROPOSED: retain compact node-only expiry and admission-permission references for cleanup and revocation.
+    OPEN: define bounded inbox reads, owner authentication, and explicit removal by message hash after processing or dismissal.
+    Reading or notifying alone should not silently discard unprocessed messages; acknowledgement details remain to be settled.
+
+
 PERMISSIONS AND VOUCHERS
     Permission format: giver:32, recipient:32, kind:u16, nonce:8, optional encrypted body, signature:64.
     CONTACT has no encrypted body and occupies 138 bytes.

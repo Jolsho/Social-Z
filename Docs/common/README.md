@@ -30,6 +30,18 @@ marshal_perm() requires space for the selected kind and returns the bytes writte
 unmarshal_perm() consumes one permission prefix and returns its length, leaving trailing message fields for the caller.
 unmarshal_perm() leaves its output unchanged on failure.
 
+[Inbox records](../../common/include/sz_common/inbox.h) use kind:u16 big-endian followed by a type-specific payload.
+There is no generic length field or padding.
+Invitation kind 1 carries the existing signed 255-byte invitation; reply kind 2 adds its 277-byte FEED permission.
+Their total record sizes are 257 and 534 bytes, respectively.
+parse_inbox_message() returns one record's consumed length, zero for incomplete input, or -1 for invalid/unsupported kinds.
+Callers advance their cursor only on success and retain incomplete bytes for another call.
+Parsing copies retained fields and leaves output unchanged on incomplete/invalid input.
+Neither codec allocates or verifies cryptography; admission and handling remain separate.
+Voucher kind 3 is reserved for this inbox, pending its canonical wire format and parser.
+The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
+Private invitation bodies, encryption, and client-state checks remain in the client.
+
 ### crypto
 
 Key generation, signatures, and key encoding helpers.

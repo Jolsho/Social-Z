@@ -12,70 +12,15 @@
 
 static const uint8_t invitation_domain[] = "sz/feed-invitation";
 enum {
-    INVITATION_PREFIX_SIZE = 4 + 2 * KEY_SIZE + NONCE_SIZE + 8,
     INVITATION_PLAINTEXT_SIZE = 2 + 2 * HASH_SIZE,
-    INVITATION_AD_SIZE = sizeof(invitation_domain) - 1 + INVITATION_PREFIX_SIZE,
+    INVITATION_AD_SIZE = sizeof(invitation_domain) - 1 + FEED_INVITATION_PREFIX_SIZE,
 };
 _Static_assert(FEED_INVITATION_DATA_SIZE ==
     CRYPT_HEADER_SIZE + INVITATION_PLAINTEXT_SIZE + CRYPT_RECORD_OVERHEAD, "Invitation body size");
 
-static void marshal_invitation_prefix(uint8_t* out, const FeedInvitation* invitation) {
-    const uint8_t header[4] = {0, 1, 0, 8}; // Big-endian version 1, kind 8.
-    memcpy(out, header, sizeof(header));
-    memcpy(out + 4, invitation->sender.b, KEY_SIZE);
-    memcpy(out + 36, invitation->recipient.b, KEY_SIZE);
-    memcpy(out + 68, invitation->nonce.b, NONCE_SIZE);
-
-    // Public expiry is included in both the signature hash and encryption's additional data.
-    for (size_t i = 0; i < 8; i++) {
-        out[83 - i] = (uint8_t)(invitation->expires_at >> (8 * i));
-    }
-}
-
-int marshal_feed_invitation(uint8_t out[FEED_INVITATION_SIZE], const FeedInvitation* invitation) {
-    if (!out || !invitation) {
-        return -1;
-    }
-
-    marshal_invitation_prefix(out, invitation);
-    memcpy(out + INVITATION_PREFIX_SIZE, invitation->data, FEED_INVITATION_DATA_SIZE);
-    memcpy(out + INVITATION_PREFIX_SIZE + FEED_INVITATION_DATA_SIZE,
-           invitation->signature.b, SIGNATURE_SIZE);
-    return 0;
-}
-
-int parse_feed_invitation(FeedInvitation* out, const uint8_t* bytes, size_t size) {
-    if (!out || !bytes || size != FEED_INVITATION_SIZE ||
-        bytes[0] != 0 || bytes[1] != 1 || bytes[2] != 0 || bytes[3] != 8) {
-        return -1;
-    }
-
-    FeedInvitation invitation = {0};
-    memcpy(invitation.sender.b, bytes + 4, KEY_SIZE);
-    memcpy(invitation.recipient.b, bytes + 36, KEY_SIZE);
-    memcpy(invitation.nonce.b, bytes + 68, NONCE_SIZE);
-    for (size_t i = 76; i < 84; i++) {
-        invitation.expires_at = (invitation.expires_at << 8) | bytes[i];
-    }
-    memcpy(invitation.data, bytes + INVITATION_PREFIX_SIZE, FEED_INVITATION_DATA_SIZE);
-    memcpy(invitation.signature.b, bytes + INVITATION_PREFIX_SIZE + FEED_INVITATION_DATA_SIZE,
-           SIGNATURE_SIZE);
-    *out = invitation;
-    return 0;
-}
-
 static void build_invitation_associated_data(uint8_t* out, const FeedInvitation* invitation) {
     memcpy(out, invitation_domain, sizeof(invitation_domain) - 1);
-    marshal_invitation_prefix(out + sizeof(invitation_domain) - 1, invitation);
-}
-
-HashT hash_feed_invitation(const FeedInvitation* invitation) {
-    uint8_t ad[INVITATION_AD_SIZE];
-    build_invitation_associated_data(ad, invitation);
-    Hasher hasher = new_hasher();
-    hash_update(&hasher, ad, sizeof(ad));
-    hash_update(&hasher, invitation->data, FEED_INVITATION_DATA_SIZE);
-    return hash_finalize(&hasher);
+    marshal_feed_invitation_prefix(out + sizeof(invitation_domain) - 1, invitation);
 }
 
 FeedInvitationResult create_feed_invitation(

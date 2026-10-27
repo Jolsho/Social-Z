@@ -5,11 +5,7 @@
 
 #pragma once
 
-#include "sz_common/codec.h"
-
-// Version:u16 + two hashes, encrypted with a 24-byte header and 17-byte final tag.
-#define FEED_INVITATION_DATA_SIZE 107
-#define FEED_INVITATION_SIZE (4 + 2 * KEY_SIZE + NONCE_SIZE + 8 + FEED_INVITATION_DATA_SIZE + SIGNATURE_SIZE)
+#include "sz_common/invitation.h"
 
 typedef enum FeedInvitationResult {
     FEED_INVITATION_ERROR = -1,
@@ -21,26 +17,6 @@ typedef struct FeedInvitationBody {
     HashT source_feed_id;
     HashT contact_hash; // CONTACT permission the invitation sender issued to this recipient.
 } FeedInvitationBody;
-
-typedef struct FeedInvitation {
-    Key sender;
-    Key recipient;
-    Nonce nonce;
-    uint64_t expires_at; // UTC seconds; public, signed, and authenticated with the encrypted body.
-    uint8_t data[FEED_INVITATION_DATA_SIZE];
-    Signature signature;
-} FeedInvitation;
-
-// Wire: version:u16=1, kind:u16=8, sender:32, recipient:32, nonce:8,
-// expires_at:u64 big-endian, data:107, signature:64. Total:255 bytes.
-// Marshal needs FEED_INVITATION_SIZE bytes; parsing requires exactly that many bytes.
-// Codecs copy without verification/decryption, returning 0 or -1. A node can read expiry without a key.
-int marshal_feed_invitation(uint8_t out[FEED_INVITATION_SIZE], const FeedInvitation* invitation);
-int parse_feed_invitation(FeedInvitation* out, const uint8_t* bytes, size_t size);
-
-// Hash "sz/feed-invitation" (no NUL), the canonical public prefix, and data, excluding signature.
-// The sender signs this identity; FEED permission replies retain it in PermissionBody.invitation_hash.
-HashT hash_feed_invitation(const FeedInvitation* invitation);
 
 // Caller chooses expiry and supplies the current contact binding and shared peer key.
 // Generates a fresh outer nonce and encryption header, encrypts the body, and signs the record.

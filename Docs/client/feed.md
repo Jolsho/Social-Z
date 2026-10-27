@@ -103,6 +103,8 @@ See [recipient_save.h](../../client/src/feed/recipient_save.h) for the save cont
 ## Feed invitations
 
 invitation.* defines signed, expiring invitations without a pending-invitation registry.
+Public invitation fields, wire encoding, and signature hashing live in common's invitation codec.
+The client retains private body encryption, decryption, and operation validation.
 The sender, intended recipient, and UTC expires_at timestamp are public and signed.
 Nodes can discard expired invitations without decrypting their private fields.
 The source feed ID and current contact relationship hash are encrypted with a supplied shared peer key.
@@ -175,6 +177,8 @@ A Bob-signed reply alone cannot authorize an invitation Alice never signed.
 
 Repeated replies and multiple distinct permissions for one invitation are allowed.
 Alice handles duplicate permission records through recipient-list updates; invitations need no acceptance receipts or single-use tracking.
+Shared inbox records prefix invitations and replies with an InboxKind enum; their parser returns the consumed record length.
+Voucher delivery will use the same inbox once its canonical payload is defined.
 There is no individual invitation cancellation before expiry; removing its feed or changing its contact relationship invalidates acceptance.
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
 Invitation expiry does not become an expiry on an already stored FEED permission.
