@@ -128,6 +128,26 @@ Bob chooses the destination; its encrypted body binds source, destination, and i
 Use Bob's receive key for the invitation and transmit key for the permission.
 Register the permission hash before sending the unchanged invitation followed by the existing 277-byte permission.
 
+feed_permission_register() saves our issued FEED hash in the peer's contact, then registers it with the node.
+Pass a zeroed, caller-owned FeedPermissionRegistration and the permission already created for a validated invitation.
+The registration state keeps only the hash, active request, save stage, and completion callback.
+The caller retains the full permission and invitation for the eventual reply.
+The operation verifies the permission's kind, our signing identity/signature, and the existing recipient contact.
+Invitation validation, current contact binding, and destination selection happen before this storage operation.
+
+First, contact_save() stages the additional hash and uploads that contact's page.
+Only its STORED reply installs the contact draft and queues permissions_update().
+The final callback reports CLIENT_PARSE_DONE only after the node acknowledges registration.
+Use registration.request to cancel whichever step is currently active; it becomes zero before the final callback.
+A rejected or cancelled contact save preserves the old contact and never registers the hash.
+A failed or uncertain registration keeps the saved hash for retry or revocation.
+Retry with the unchanged permission; finding its hash in the contact skips the page PUT.
+Distinct permissions retain distinct hashes, even for the same peer and invitation.
+Serialize contact-page writes and relationship/membership changes through completion.
+Recheck invitation expiry before sending the reply; registration itself does not send it.
+The full reply is not persisted by this operation; after restart an unused saved hash remains revocable.
+See [permission_register.h](../../client/src/feed/permission_register.h) for ownership and completion rules.
+
 Alice passes that returned invitation directly to open_feed_invitation_reply(), using her own public key and original transmit key.
 The helper verifies Alice's signature and reopens it; a retained original or saved pending entry is unnecessary.
 Bob's permission must also have the correct identities, valid signature, authenticated body, source, and invitation hash.
@@ -141,7 +161,7 @@ There is no individual invitation cancellation before expiry; removing its feed 
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
 Invitation expiry does not become an expiry on an already stored FEED permission.
 Helpers allocate nothing, retain no pointers, and preserve outputs on denial or error.
-Transport and reply-permission persistence/registration remain separate work.
+Invitation transport remains separate work; permission registration uses the flow below.
 See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
 
 feed_invitation_accept() in recipient_save.* connects reply validation to recipient storage.
