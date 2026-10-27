@@ -123,6 +123,14 @@ FEED_INVITATION_ERROR reports malformed input, invalid signatures, or ciphertext
 No default lifetime is hardcoded in these helpers; the issuing operation chooses a short deadline.
 The marshal/parse helpers copy one complete record and do not verify or decrypt it.
 
+feed_invitation_prepare() is Alice's client-side entry point for a chosen source feed and contact.
+It requires both to exist, derives her transmit key, and binds the body to her currently issued CONTACT hash for that peer.
+The caller supplies current UTC seconds and a future expiry; an elapsed deadline or missing feed/contact returns CLIENT_DENIED.
+Invalid input or crypto returns CLIENT_ERR; failed preparation leaves output unchanged.
+The result is caller-owned and may be marshaled for delivery without saving pending-invitation state or registering an invitation hash.
+Preparation submits no requests and creates no operation context.
+Alice's invitation and Bob's reply preparation live together in [invitation_prepare.h](../../client/src/feed/invitation_prepare.h).
+
 create_feed_invitation_reply() opens Alice's unexpired invitation and creates Bob's signed FEED permission.
 Bob chooses the destination; its encrypted body binds source, destination, and invitation hash.
 Use Bob's receive key for the invitation and transmit key for the permission.

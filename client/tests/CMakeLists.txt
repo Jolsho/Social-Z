@@ -36,7 +36,8 @@ sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_exchange.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
-    ../src/feed/recipient_save.c ../src/feed/invitation.c ../src/feed/permission_register.c
+    ../src/feed/recipient_save.c ../src/feed/invitation.c ../src/feed/invitation_prepare.c
+    ../src/feed/permission_register.c
     ../src/permissions/permission_body.c
     ../src/permissions/permission.c
     ../src/permissions/permission_requests.c

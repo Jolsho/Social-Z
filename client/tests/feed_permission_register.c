@@ -6,7 +6,7 @@
 #include "response_test.h"
 #include "client.h"
 #include "feed/permission_register.h"
-#include "feed/invitation.h"
+#include "feed/invitation_prepare.h"
 #include "contacts/contact_page_requests.h"
 #include "contacts/contact_page_codec.h"
 #include "permissions/permission.h"
@@ -153,6 +153,9 @@ static struct Client* setup(void) {
     memcpy(contact->name, "Alice", 6);
     contact->name_size = 5;
     assert(create_contact_permission(&contact->received_permission, &alice, &cli->keys.pub) == 0);
+    Perm issued;
+    assert(create_contact_permission(&issued, &cli->keys, &alice.pub) == 0);
+    contact->issued_contact_permission_hash = hash_perm(&issued);
     contact->issued_feed_permission_hashes = calloc(2, sizeof(HashT));
     assert(contact->issued_feed_permission_hashes);
     contact->issued_feed_permission_count = 2;
@@ -179,15 +182,16 @@ static void destroy(struct Client* cli) {
 }
 
 static FeedInvitation invitation_for(struct Client* cli) {
-    Key rx, tx;
-    assert(auth_session_keys(&rx, &tx, &alice, &cli->keys.pub, false) == 0);
-    FeedInvitationBody body = {.source_feed_id = {{7}}};
-    body.contact_hash = hash_perm(&cli->contacts.contacts[0].received_permission);
+    // Only preparation is exercised here; the sender borrows this small metadata fixture.
+    Contact contact = {.public_key = cli->keys.pub,
+        .issued_contact_permission_hash = hash_perm(&cli->contacts.contacts[0].received_permission)};
+    Feed feed = {.id = {{7}}};
+    FeedDirectoryEntry entry = {.id = feed.id};
+    struct Client sender = {.keys = alice, .logged_in = true,
+        .contacts = {.contacts = &contact, .size = 1},
+        .feeds = {.items = &feed, .directory = {.entries = &entry, .size = 1}}};
     FeedInvitation invitation;
-    assert(create_feed_invitation(&invitation, &alice, &cli->keys.pub,
-        &body, 1000, &tx) == FEED_INVITATION_OK);
-    sodium_memzero(&rx, sizeof(rx));
-    sodium_memzero(&tx, sizeof(tx));
+    assert(feed_invitation_prepare(&sender, &invitation, &feed.id, &cli->keys.pub, 100, 1000) == CLIENT_OK);
     return invitation;
 }
 
@@ -459,6 +463,79 @@ static void selected_destination(void) {
     destroy(cli);
 }
 
+static void prepared_invitations(void) {
+    struct Client* cli = setup();
+    Contact* contact = cli->contacts.contacts;
+    Key rx, tx;
+    assert(auth_session_keys(&rx, &tx, &alice, &cli->keys.pub, true) == 0);
+    FeedInvitation invitations[2];
+    for (size_t i = 0; i < 2; i++) {
+        HashT source = {{(uint8_t)(8 + i)}};
+        assert(feed_invitation_prepare(cli, &invitations[i], &source, &alice.pub, 999, 1000) == CLIENT_OK);
+        assert(invitations[i].expires_at == 1000);
+        FeedInvitationBody opened;
+        assert(open_feed_invitation(&opened, &invitations[i], &cli->keys.pub,
+            &alice.pub, 999, &rx) == FEED_INVITATION_OK);
+        assert(hash_is_equal(&opened.source_feed_id, &source));
+        assert(hash_is_equal(&opened.contact_hash, &contact->issued_contact_permission_hash));
+    }
+    HashT first = hash_feed_invitation(&invitations[0]);
+    HashT second = hash_feed_invitation(&invitations[1]);
+    assert(!hash_is_equal(&first, &second));
+
+    // A newly issued CONTACT permission supplies the binding for the next invitation.
+    Perm renewed;
+    assert(create_contact_permission(&renewed, &cli->keys, &alice.pub) == 0);
+    contact->issued_contact_permission_hash = hash_perm(&renewed);
+    HashT source = {{8}};
+    FeedInvitation invitation;
+    assert(feed_invitation_prepare(cli, &invitation, &source, &alice.pub, 999, 1000) == CLIENT_OK);
+    FeedInvitationBody opened;
+    assert(open_feed_invitation(&opened, &invitation, &cli->keys.pub,
+        &alice.pub, 999, &rx) == FEED_INVITATION_OK);
+    assert(hash_is_equal(&opened.contact_hash, &contact->issued_contact_permission_hash));
+    assert(contact->issued_feed_permission_count == 2 && !cli->pending_contacts.size);
+    assert(!uploads && !registrations && !callbacks);
+    sodium_memzero(&rx, sizeof(rx));
+    sodium_memzero(&tx, sizeof(tx));
+    destroy(cli);
+}
+
+static void rejected_preparations(void) {
+    for (int reason = 0; reason < 7; reason++) {
+        struct Client* cli = setup();
+        HashT source = {{8}};
+        Key recipient = alice.pub;
+        uint64_t now = 999, deadline = 1000;
+        int expected = CLIENT_DENIED;
+        if (reason == 0) {
+            now = deadline;
+        } else if (reason == 1) {
+            deadline = now - 1;
+        } else if (reason == 2) {
+            source.b[0] = 10;
+        } else if (reason == 3) {
+            contact_list_destroy(&cli->contacts);
+        } else if (reason == 4) {
+            cli->logged_in = false;
+            expected = CLIENT_ERR;
+        } else if (reason == 5) {
+            recipient = (Key){0}; // A known contact with an unusable peer key cannot derive encryption keys.
+            cli->contacts.contacts[0].public_key = recipient;
+            expected = CLIENT_ERR;
+        } else {
+            recipient.b[0] ^= 1;
+        }
+        FeedInvitation output;
+        memset(&output, 0xa5, sizeof(output));
+        FeedInvitation before = output;
+        assert(feed_invitation_prepare(cli, &output, &source, &recipient, now, deadline) == expected);
+        assert(memcmp(&output, &before, sizeof(output)) == 0);
+        assert(!uploads && !registrations && !callbacks && !cli->pending_contacts.size);
+        destroy(cli);
+    }
+}
+
 int main(void) {
     assert(new_keypair(&alice) == 0);
     saved_before_registration();
@@ -467,5 +544,7 @@ int main(void) {
     no_registration_slot();
     rejected_invitations();
     selected_destination();
+    prepared_invitations();
+    rejected_preparations();
     return 0;
 }
