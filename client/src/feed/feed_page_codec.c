@@ -48,21 +48,9 @@ int marshal_feed_page(
     write_uint(out + 12, page->size, 4);
     memcpy(out + 16, feed_id->b, HASH_SIZE);
 
-    for (size_t i = 0; i < page->size; i++) {
-        size_t offset = i * POST_SIZE;
-        const uint8_t* post = page->posts + offset;
-        uint8_t* encoded = out + FEED_PAGE_HEADER_SIZE + offset;
-
-        memcpy(encoded, post, POST_SIZE);
-
-        // Preserve the timestamp's 64 bits while changing its byte order for storage.
-        uint64_t timestamp;
-        memcpy(&timestamp, post + POST_CREATED_AT_OFFSET, sizeof(timestamp));
-        write_uint(encoded + POST_CREATED_AT_OFFSET, timestamp, sizeof(timestamp));
-
-        uint32_t blobs;
-        memcpy(&blobs, post + POST_BLOB_COUNT_OFFSET, sizeof(blobs));
-        write_uint(encoded + POST_BLOB_COUNT_OFFSET, blobs, sizeof(blobs));
+    // Feed entries contain only byte arrays; package metadata is loaded separately.
+    if (page->size) {
+        memcpy(out + FEED_PAGE_HEADER_SIZE, page->posts, page->size * POST_SIZE);
     }
 
     *size = total;
@@ -88,7 +76,7 @@ int parse_feed_page(
     const uint8_t* payload = bytes + FEED_PAGE_HEADER_SIZE;
     size_t count;
 
-    // Validate every post before allocating or replacing the caller's page.
+    // Check record boundaries and count before replacing the caller's page.
     if (feed_page_count_posts(payload, payload_size, &count) != FEED_PAGE_OK ||
         count != read_uint(bytes + 12, 4)) {
         return FEED_PAGE_ERR;
@@ -102,17 +90,8 @@ int parse_feed_page(
         return FEED_PAGE_ERR;
     }
 
-    for (size_t i = 0; i < count; i++) {
-        size_t offset = i * POST_SIZE;
-        const uint8_t* post = payload + offset;
-
-        memcpy(page.posts + offset, post, POST_SIZE);
-
-        uint64_t timestamp = read_uint(post + POST_CREATED_AT_OFFSET, 8);
-        memcpy(page.posts + offset + POST_CREATED_AT_OFFSET, &timestamp, sizeof(timestamp));
-
-        uint32_t blobs = (uint32_t)read_uint(post + POST_BLOB_COUNT_OFFSET, sizeof(blobs));
-        memcpy(page.posts + offset + POST_BLOB_COUNT_OFFSET, &blobs, sizeof(blobs));
+    if (payload_size) {
+        memcpy(page.posts, payload, payload_size);
     }
 
     page.size = count;

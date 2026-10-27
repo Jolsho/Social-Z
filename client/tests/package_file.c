@@ -242,10 +242,11 @@ static void destroy(struct Client* cli) {
 }
 
 static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, HashT* hash) {
-    assert(plaintext_size >= 14);
-    uint8_t prefix[14] = {0, 1, 0, 0, 0, 1}; // Version 1, one blob, then its u64 size.
+    assert(plaintext_size >= PACKAGE_HEADER_SIZE + 8);
+    uint8_t prefix[PACKAGE_HEADER_SIZE + 8] = {0, 1, 0, 0, 0, 1};
+    prefix[13] = 42; // Creation time is 42 UTC seconds; the one-blob size follows.
     uint64_t payload = plaintext_size - sizeof(prefix);
-    for (size_t i = sizeof(prefix); i > 6; payload >>= 8) {
+    for (size_t i = sizeof(prefix); i > PACKAGE_HEADER_SIZE; payload >>= 8) {
         prefix[--i] = (uint8_t)payload;
     }
     *size = encrypted_blob_size(plaintext_size);
@@ -348,8 +349,10 @@ static void download(bool fragmented) {
     assert(cli->fs.sessions[output].readable && host.commits == 1);
     assert(host.cached.size == length);
     assert(downloaded.file == output && downloaded.blob_count == 1);
-    assert(downloaded.blobs[0].offset == 14 && downloaded.blobs[0].size == length - 14);
-    for (size_t i = 14; i < length; i++) {
+    assert(downloaded.blobs[0].offset == PACKAGE_HEADER_SIZE + 8 &&
+           downloaded.blobs[0].size == length - (PACKAGE_HEADER_SIZE + 8));
+    assert(downloaded.created_at == 42);
+    for (size_t i = PACKAGE_HEADER_SIZE + 8; i < length; i++) {
         assert(host.cached.bytes[i] == (uint8_t)i);
     }
     assert(!ht_lookup(&cli->blob_store.table, &hash)); // No complete ciphertext enters the old RAM store.
@@ -565,13 +568,14 @@ static uint8_t* package_bytes(size_t* size) {
     // Seventy entries force several metadata reads through the smallest pool buffer.
     Package package = {0};
     assert(package_init(&package, 70, 2004) == 0);
+    package.created_at = -123;
     package.blobs[0] = (PackageBlob){.bytes = package.bytes, .size = 2000};
     package.blobs[69] = (PackageBlob){.bytes = package.bytes + 2000, .size = 4};
     for (size_t i = 0; i < package.size; i++) {
         package.bytes[i] = (uint8_t)i;
     }
 
-    *size = 6 + package.blob_count * 8 + package.size;
+    *size = PACKAGE_HEADER_SIZE + package.blob_count * 8 + package.size;
     uint8_t* bytes = malloc(*size + 1); // Extra byte for the trailing-data failure case.
     assert(bytes);
     PackageMarshaler marshaler = {0};
@@ -635,7 +639,7 @@ static void package_access(bool cached, int cancel_stage) {
     assert(operation && cli->net.states[id].handler_id == HANDLER_ID_PACKAGE_FILE);
     if (cancel_stage) {
         // Keep the same operation through cache/open or download/commit, then cancel a metadata read.
-        uint64_t target = cancel_stage == 1 ? 0 : 6;
+        uint64_t target = cancel_stage == 1 ? 0 : PACKAGE_HEADER_SIZE;
         for (size_t turns = 0;
              host.pending != FILE_READ || host.read_offset != target; turns++) {
             assert(turns < 30 && !completions);
@@ -666,11 +670,11 @@ static void package_access(bool cached, int cancel_stage) {
     drain(cli);
     assert(completions == 1 && result == STORAGE_OK);
     assert(host.requests == (cached ? 0 : 1));
-    assert(package.file == output && package.blob_count == 70);
-    assert(package.blobs[0].offset == 566 && package.blobs[0].size == 2000);
+    assert(package.file == output && package.blob_count == 70 && package.created_at == -123);
+    assert(package.blobs[0].offset == 574 && package.blobs[0].size == 2000);
     assert(package.blobs[1].size == 0);
-    assert(package.blobs[69].offset == 2566 && package.blobs[69].size == 4);
-    assert(host.read_bytes == 566);
+    assert(package.blobs[69].offset == 2574 && package.blobs[69].size == 4);
+    assert(host.read_bytes == 574);
     // A miss reuses download scratch; a cache hit uses the smallest pooled buffer.
     assert(host.reads == (cached ? 4 : 2));
     assert(cli->net.states[id].state == CON_DEAD);
@@ -724,7 +728,7 @@ static void package_failures(void) {
         } else if (scenario == HUGE_COUNT) {
             memset(bytes + 2, 0xff, 4);
         } else if (scenario == HUGE_SIZE || scenario == REJECT_CLOSE) {
-            memset(bytes + 6, 0xff, 8);
+            memset(bytes + PACKAGE_HEADER_SIZE, 0xff, 8);
         } else if (scenario == SHORT_PAYLOAD) {
             size--;
         } else if (scenario == TRAILING_DATA) {
@@ -758,7 +762,7 @@ static void package_failures(void) {
             } else if (scenario == SHORT_TABLE || scenario == CANCEL_TABLE) {
                 complete(cli);
                 client_poll(cli);
-                assert(host.pending == FILE_READ && host.read_offset == 6);
+                assert(host.pending == FILE_READ && host.read_offset == PACKAGE_HEADER_SIZE);
                 if (scenario == SHORT_TABLE) {
                     host.short_read = true;
                 } else {

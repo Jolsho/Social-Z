@@ -8,7 +8,10 @@ Feed pages and other small working state remain in memory.
 ## Format
 
 All framing integers are big-endian.
-The header contains version:u16, currently 1, and blob_count:u32.
+The 14-byte header contains version:u16, currently 1, blob_count:u32, and created_at:i64.
+Creation time is signed UTC seconds and belongs to the package, together with the blob count.
+Set Package.created_at when constructing the package; loading exposes it through PackageFile.created_at.
+Feed entries retain only the originator, package hash, and package key.
 The count must be nonzero.
 A table of blob_count lengths:u64 follows the header.
 All blob payloads follow that table, in the same order.
@@ -27,7 +30,7 @@ package_file.h defines the completed file and blob descriptors.
 package_get_file() checks the local plaintext cache before requesting ciphertext.
 On a miss, it decrypts bounded chunks and verifies authentication and the whole ciphertext hash.
 Only verified plaintext is committed to the cache.
-The package operation then reads the six-byte header and successive batches of blob lengths.
+The package operation then reads the 14-byte header and successive batches of blob lengths.
 The lengths must account for the exact plaintext file size.
 Metadata remains provisional until these checks succeed.
 One PackageLoad is attached directly to the network context through download and metadata reading.

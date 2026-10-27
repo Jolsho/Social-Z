@@ -72,9 +72,7 @@ static void test_setup_and_allocation_failures(void)
         FeedPage page = {0};
         assert(feed_page_init(&page, i + 7) == FEED_PAGE_OK);
         uint8_t post[POST_SIZE] = {0};
-        uint32_t blobs = 1;
         memset(post + POST_PACKAGE_KEY_OFFSET, 0xaa, KEY_SIZE);
-        memcpy(post + POST_BLOB_COUNT_OFFSET, &blobs, sizeof(blobs));
         assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
         assert(feed_store_page(&cli->feeds.items[i], &page) == FEED_PAGE_OK);
     }

@@ -108,7 +108,7 @@ static void package_chunks(void) {
     Package package = {
         .blobs = blobs, .blob_count = 2, .bytes = data, .size = sizeof(data),
     };
-    uint8_t expected[6 + 2 * 8 + sizeof(data)];
+    uint8_t expected[PACKAGE_HEADER_SIZE + 2 * 8 + sizeof(data)];
     PackageMarshaler complete = {0};
     size_t expected_size;
     assert(marshal_package(

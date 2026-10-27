@@ -41,14 +41,6 @@ int feed_page_count_posts(const uint8_t* bytes, size_t size, size_t* count) {
         return FEED_PAGE_ERR;
     }
 
-    for (size_t offset = 0; offset < size; offset += POST_SIZE) {
-        uint32_t blobs;
-        memcpy(&blobs, bytes + offset + POST_BLOB_COUNT_OFFSET, sizeof(blobs));
-        if (blobs == 0) {
-            return FEED_PAGE_ERR;
-        }
-    }
-
     *count = size / POST_SIZE;
     return FEED_PAGE_OK;
 }
@@ -72,8 +64,12 @@ int feed_page_append_posts(FeedPage* page, const uint8_t* bytes, size_t size) {
     uint8_t* posts = page->posts;
     if (total > cap) {
         cap *= 2;
-        if (cap < total) cap = total;
-        if (cap > FEED_PAGE_MAX_POSTS) cap = FEED_PAGE_MAX_POSTS;
+        if (cap < total) {
+            cap = total;
+        }
+        if (cap > FEED_PAGE_MAX_POSTS) {
+            cap = FEED_PAGE_MAX_POSTS;
+        }
         posts = malloc(cap * POST_SIZE);
         if (!posts) {
             return FEED_PAGE_ERR;

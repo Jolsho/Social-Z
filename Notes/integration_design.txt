@@ -137,14 +137,16 @@ AGREED: FEEDS AND PACKAGES
     In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
     Repair dangling references later on explicit unavailability, not temporary transport failures.
     Each page contains packed fixed-size post metadata.
-    A post stores originator, creation time, package hash, package key, and blob count.
+    A feed entry stores only originator, package hash, and package key, using 96 bytes.
+    Creation time and blob count belong to the package header and become available when it is loaded.
+    The package ciphertext hash also serves as the post ID; no separate post identifier is needed.
     Append while the page has room; on fullness, increment the page number and start a new page.
     Do not pad the new page with empty slots.
     A plaintext feed page is at most 64 KiB, including its header.
     Reject page-index overflow and leave a full page unchanged on failed append.
     One post package contains the post-data blob first, followed by its enclosed blobs.
     The first blob's text and attachment-reference format remains open.
-    Package plaintext is version:u16, count:u32, all sizes:u64, then all payloads in order.
+    Package plaintext is version:u16, count:u32, created_at:i64 UTC seconds, all sizes:u64, then all payloads in order.
     Framing integers are big-endian; there are no individual blob hashes in the size table.
     PackageFile holds blob sizes and offsets into a pinned plaintext file.
     Read payload slices on demand; eviction releases the complete cached package.
@@ -388,7 +390,8 @@ PERMISSIONS AND VOUCHERS
     Use the existing signature approach; no new scalar-based voucher construction is needed.
     Its node-readable part binds issuer, recipient, post/package identity, size, and permission.
     Keep feed-specific routing private; the receiving client checks it against the decrypted permission.
-    Its encrypted subsection contains the package key, encrypted with the recipient's shared key.
+    Its encrypted subsection contains only the package key, encrypted with the recipient's shared key.
+    Vouchers do not duplicate creation time or blob count from the package header.
     Use a fresh nonce for each encrypted key subsection.
     The sender signature binds both portions; the node never needs the package key.
     Recipient feed metadata retains the recovered key under the recipient's data_key.
@@ -434,7 +437,7 @@ AGREED: INCOMING FEED DELIVERY
     Charge bytes cumulatively per grant; reconnection does not reset its budget.
     Completion is client acknowledgement after verification and commit to the local plaintext cache.
     The node then removes the pending voucher.
-    Delivery identity is sender public key, destination feed_id, and post_id, bound to one package hash.
+    Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
     Duplicate notifications reuse the saved feed entry and pending transfer.
     OPEN: specify grant/acknowledgement messages and recovery between feed save and exchange.
     Failed package exchange must permit retry without appending another feed entry.

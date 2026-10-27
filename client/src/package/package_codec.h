@@ -11,10 +11,11 @@
 #define PACKAGE_ERR -1
 #define PACKAGE_MORE 0
 #define PACKAGE_DONE 2
+#define PACKAGE_HEADER_SIZE 14
 
-// V1 plaintext: version:u16, count:u32, all sizes:u64, then payloads in order.
+// V1 plaintext: version:u16, count:u32, created_at:i64, all sizes:u64, then payloads in order.
 // Integers are big-endian; count is nonzero and empty blobs are allowed.
-// Header input is exactly six bytes.
+// Header input is exactly PACKAGE_HEADER_SIZE bytes; creation time is signed UTC seconds.
 // Start with zeroed metadata; header allocates descriptors but no payload buffer.
 int parse_package_file_header(
     PackageFile* package, const uint8_t* bytes, uint64_t file_size

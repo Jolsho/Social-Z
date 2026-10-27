@@ -13,6 +13,7 @@ typedef struct PackageFileBlob {
 } PackageFileBlob;
 
 typedef struct PackageFile {
+    int64_t created_at; // Available after the authenticated package header is loaded.
     StorageID file; // Open plaintext cache reader; keeps the complete package pinned.
     PackageFileBlob* blobs;
     uint32_t blob_count;

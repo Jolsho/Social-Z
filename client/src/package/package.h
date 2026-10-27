@@ -15,6 +15,7 @@ typedef struct PackageBlob {
 } PackageBlob;
 
 typedef struct Package {
+    int64_t created_at; // UTC seconds; serialized in the encrypted package header.
     // Array positions identify blobs; blob zero contains the post data.
     PackageBlob* blobs;
     uint32_t blob_count;

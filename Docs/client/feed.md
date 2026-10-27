@@ -236,17 +236,16 @@ All integers use big-endian byte order.
 | Feed identity | 32 |
 
 Fixed-size metadata entries follow directly after the header.
-Each entry occupies 108 bytes.
+Each entry occupies 96 bytes.
 
 | Post field | Bytes |
 | --- | --- |
 | Originator public key | 32 |
-| Signed creation time | 8 |
 | Encrypted package hash | 32 |
 | Package decryption key | 32 |
-| Blob count inside the package | 4 |
 
-Blob count must be nonzero and uses the full u32 range.
+Creation time and blob count come from the encrypted package header when it is loaded.
+Feed references can therefore be saved before downloading the package, without placeholder metadata.
 The package hash identifies one opaque encrypted package.
 Its internal content layout is a separate design step.
 A recipient obtains its key from the voucher and retains it in their encrypted feed metadata.
@@ -255,7 +254,7 @@ The package keeps its original package key and need not be rebuilt for private s
 
 There are no empty slots or fixed post-count policy.
 The plaintext page is limited to 64 KiB, including its 48-byte header.
-That fits 606 complete entries, with a little unused room.
+That fits 682 complete entries, with a little unused room.
 The development layout changed directly; its version remains 1 because the project is not deployed.
 
 ## Page labels
@@ -280,7 +279,7 @@ Storage, plaintext encoding, requests, and publication live together in client/s
 feed_page.* owns page storage; feed_page_codec.* handles its byte format.
 feed_page_requests.* retrieves and uploads pages; post_publish.* coordinates publication.
 Parsing copies the borrowed bytes into owned storage.
-It converts stored timestamps and blob counts to their native representation used by PostView.
+PostView contains only byte arrays, so entries need no integer conversion during marshaling or parsing.
 Replaced and destroyed packed data is wiped before freeing it, including the package keys.
 Malformed input or allocation failure leaves the old page unchanged.
 An explicit GET miss returns CLIENT_NOT_FOUND and also preserves any loaded page.

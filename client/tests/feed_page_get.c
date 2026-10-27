@@ -69,8 +69,6 @@ static Buffer encrypted_feed(
     FeedPage page = {0};
     assert(feed_page_init(&page, page_number) == FEED_PAGE_OK);
     uint8_t post[POST_SIZE] = {0xaa};
-    uint32_t count = 1;
-    memcpy(post + POST_BLOB_COUNT_OFFSET, &count, sizeof(count));
     assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
     size_t size;
     assert(marshal_feed_page(plaintext, FEED_PAGE_MAX_SIZE, &size, &page, feed_id) == FEED_PAGE_OK);

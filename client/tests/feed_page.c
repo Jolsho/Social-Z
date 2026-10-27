@@ -39,21 +39,19 @@ static void watch(const FeedPage* page) {
     watched_size = page->cap * POST_SIZE;
 }
 
-static void write_post(uint8_t* bytes, uint32_t blobs, int64_t timestamp) {
-    memset(bytes, 0xaa, KEY_SIZE);
-    memcpy(bytes + POST_CREATED_AT_OFFSET, &timestamp, sizeof(timestamp));
+static void write_post(uint8_t* bytes, uint8_t origin) {
+    memset(bytes, origin, KEY_SIZE);
     memset(bytes + POST_PACKAGE_HASH_OFFSET, 0xcc, HASH_SIZE);
     memset(bytes + POST_PACKAGE_KEY_OFFSET, 0xdd, KEY_SIZE);
-    memcpy(bytes + POST_BLOB_COUNT_OFFSET, &blobs, sizeof(blobs));
 }
 
 static void metadata_and_wire(void) {
     FeedPage page = {0}, parsed = {0};
-    assert(POST_SIZE == 108);
+    assert(POST_SIZE == 96);
     assert(feed_page_init(&page, UINT64_C(0x1112131415161718)) == FEED_PAGE_OK);
     uint8_t posts[2 * POST_SIZE];
-    write_post(posts, 2, INT64_C(0x0102030405060708));
-    write_post(posts + POST_SIZE, UINT32_MAX, INT64_MIN);
+    write_post(posts, 0xaa);
+    write_post(posts + POST_SIZE, 0xbb);
     assert(feed_page_append_posts(&page, posts, sizeof(posts)) == FEED_PAGE_OK);
 
     uint8_t bytes[FEED_PAGE_MAX_SIZE];
@@ -68,15 +66,7 @@ static void metadata_and_wire(void) {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     };
     assert(memcmp(bytes, header, sizeof(header)) == 0);
-    uint8_t expected[2 * POST_SIZE];
-    memcpy(expected, posts, sizeof(posts));
-    const uint8_t times[][8] = {{1, 2, 3, 4, 5, 6, 7, 8}, {0x80, 0, 0, 0, 0, 0, 0, 0}};
-    const uint8_t counts[][4] = {{0, 0, 0, 2}, {0xff, 0xff, 0xff, 0xff}};
-    for (size_t i = 0; i < 2; i++) {
-        memcpy(expected + i * POST_SIZE + POST_CREATED_AT_OFFSET, times[i], 8);
-        memcpy(expected + i * POST_SIZE + POST_BLOB_COUNT_OFFSET, counts[i], 4);
-    }
-    assert(memcmp(bytes + FEED_PAGE_HEADER_SIZE, expected, sizeof(expected)) == 0);
+    assert(memcmp(bytes + FEED_PAGE_HEADER_SIZE, posts, sizeof(posts)) == 0);
     assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
     memset(bytes, 0, size);
     assert(parsed.page_number == page.page_number && parsed.size == 2);
@@ -84,14 +74,12 @@ static void metadata_and_wire(void) {
 
     uint8_t* view;
     assert(feed_page_get_post(&parsed, 1, &view) == FEED_PAGE_OK);
-    assert(post_get_created_at(view) == INT64_MIN);
-    assert(post_get_blob_count(view) == UINT32_MAX);
     Key origin, key;
     HashT hash;
     post_get_originator(view, &origin);
     post_get_package_hash(view, &hash);
     post_get_package_key(view, &key);
-    assert(memcmp(origin.b, posts, KEY_SIZE) == 0);
+    assert(memcmp(origin.b, posts + POST_SIZE, KEY_SIZE) == 0);
     assert(memcmp(hash.b, posts + POST_PACKAGE_HASH_OFFSET, HASH_SIZE) == 0);
     assert(memcmp(key.b, posts + POST_PACKAGE_KEY_OFFSET, KEY_SIZE) == 0);
 
@@ -123,7 +111,7 @@ static void malformed_and_allocation_failure(void) {
     FeedPage page = {0};
     assert(feed_page_init(&page, 7) == FEED_PAGE_OK);
     uint8_t post[POST_SIZE];
-    write_post(post, 1, 23);
+    write_post(post, 23);
     assert(feed_page_append_posts(&page, post, sizeof(post)) == FEED_PAGE_OK);
     uint8_t bytes[FEED_PAGE_HEADER_SIZE + sizeof(post) + 1];
     size_t size;
@@ -145,9 +133,6 @@ static void malformed_and_allocation_failure(void) {
     FeedPage empty = {0};
     assert(parse_feed_page(&empty, bytes, FEED_PAGE_HEADER_SIZE, &feed_id) == FEED_PAGE_ERR);
     bytes[1] = 1;
-    memset(bytes + FEED_PAGE_HEADER_SIZE + POST_BLOB_COUNT_OFFSET, 0, 4);
-    rejected(&page, bytes, size);
-    bytes[FEED_PAGE_HEADER_SIZE + POST_BLOB_COUNT_OFFSET + 3] = 1;
 
     allocation_count = 0;
     fail_at = 1;
@@ -167,7 +152,7 @@ static void malformed_and_allocation_failure(void) {
     assert(page.size == 1);
 
     uint8_t batch[100 * POST_SIZE];
-    for (size_t i = 0; i < 100; i++) write_post(batch + i * POST_SIZE, 1, (int64_t)i);
+    for (size_t i = 0; i < 100; i++) write_post(batch + i * POST_SIZE, (uint8_t)i);
     FeedPage before = page;
     allocation_count = 0;
     fail_at = 1; // Growth now needs just one allocation.
@@ -193,17 +178,17 @@ static void page_capacity(void) {
 
     enum { COUNT = (FEED_PAGE_MAX_SIZE - FEED_PAGE_HEADER_SIZE) / POST_SIZE };
     uint8_t posts[COUNT * POST_SIZE];
-    for (size_t i = 0; i < COUNT; i++) write_post(posts + i * POST_SIZE, (uint32_t)i + 1, (int64_t)i);
+    for (size_t i = 0; i < COUNT; i++) write_post(posts + i * POST_SIZE, (uint8_t)i);
     watch(&page); // Growth also wipes the old metadata allocation before releasing it.
     assert(feed_page_append_posts(&page, posts, sizeof(posts)) == FEED_PAGE_OK);
     assert(watched_data == NULL);
-    assert(page.size == COUNT && COUNT == 606);
+    assert(page.size == COUNT && COUNT == 682);
     assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     assert(size == FEED_PAGE_HEADER_SIZE + sizeof(posts));
     assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
     assert(memcmp(parsed.posts, posts, sizeof(posts)) == 0);
     uint8_t next[POST_SIZE];
-    write_post(next, 8, 42);
+    write_post(next, 42);
     FeedPage before = page;
     assert(feed_page_append_posts(&page, next, sizeof(next)) == FEED_PAGE_FULL);
     assert(page.page_number == UINT64_MAX && page.size == COUNT);

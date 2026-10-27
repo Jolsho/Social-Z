@@ -12,8 +12,9 @@ This lets the client refer to entries without a separate allocation for each one
 ## Posts
 
 A post entry is metadata for one encrypted package.
-It holds the originator, creation time, package hash, package key, and blob count.
-Each entry occupies 108 bytes.
+It holds the originator, package hash, and package key.
+Creation time and blob count come from the package header after loading it.
+Each entry occupies 96 bytes.
 The [feed-page codec](feed.md) packs these entries within a page byte limit.
 The feed's encryption under the user's data_key protects the retained package keys.
 
@@ -81,7 +82,7 @@ Callers need to account for that when returning network buffers to the pool.
 ## References
 
 - [client/src/feed/post.h:17](../../client/src/feed/post.h#L17) defines the post field offsets.
-- [client/src/feed/post.h:55](../../client/src/feed/post.h#L55) rejects zero blob counts.
+- [client/src/package/package_codec.h](../../client/src/package/package_codec.h) defines the package header with creation time and blob count.
 - [client/src/feed/feed_page.h](../../client/src/feed/feed_page.h) defines the page and direct post access.
 - [client/src/feed/feed_page.c](../../client/src/feed/feed_page.c) appends entries and owns their storage.
 - [client/src/feed/post_publish.c](../../client/src/feed/post_publish.c) uploads a package and its changed feed page.

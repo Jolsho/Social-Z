@@ -6,6 +6,7 @@
 #include "response_test.h"
 #include "client.h"
 #include "package/package_prepare.h"
+#include "package/package_codec.h"
 #include "blob/blob_put.h"
 #include "networking/context.h"
 #include "crypto/encrypted_blob.h"
@@ -221,10 +222,10 @@ static StorageID source_file(struct Client* cli, size_t payload, Completion* com
     complete(cli);
     client_poll(cli);
 
-    // One-blob package: version:u16, count:u32, size:u64, then payload bytes.
-    uint8_t header[14] = {0, 1, 0, 0, 0, 1};
+    // One-blob package: version, count, creation time, one size, then payload bytes.
+    uint8_t header[PACKAGE_HEADER_SIZE + 8] = {0, 1, 0, 0, 0, 1};
     uint64_t size = payload;
-    for (size_t i = sizeof(header); i > 6; size >>= 8) {
+    for (size_t i = sizeof(header); i > PACKAGE_HEADER_SIZE; size >>= 8) {
         header[--i] = (uint8_t)size;
     }
     Buffer buffer = {.b = header, .cap = sizeof(header), .size = sizeof(header)};
@@ -591,8 +592,8 @@ static void cancel_retained_upload_buffer(void) {
 int main(void) {
     round_trip(0);
     round_trip(100);
-    round_trip(CRYPT_RECORD_MAX - 14);
-    round_trip(CRYPT_RECORD_MAX - 13);
+    round_trip(CRYPT_RECORD_MAX - (PACKAGE_HEADER_SIZE + 8));
+    round_trip(CRYPT_RECORD_MAX - (PACKAGE_HEADER_SIZE + 8) + 1);
     round_trip(3 * CRYPT_RECORD_MAX + 17);
     failures_and_cancellation();
     invalid_source();

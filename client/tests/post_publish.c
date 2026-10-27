@@ -332,8 +332,6 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
     memcpy(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE);
     memcpy(post + POST_PACKAGE_HASH_OFFSET, cli->fs.sessions[host.file].name.b, HASH_SIZE);
     memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
-    uint32_t count = 1;
-    memcpy(post + POST_BLOB_COUNT_OFFSET, &count, sizeof(count));
     FeedPage page = {0};
     assert(feed_page_init(&page, 8) == FEED_PAGE_OK);
     assert(feed_page_append_posts(&page, post, POST_SIZE) == FEED_PAGE_OK);

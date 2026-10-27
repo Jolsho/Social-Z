@@ -67,8 +67,6 @@ int main(void) {
     assert(!feed_find_page(&feed, 7));
     assert(feed_page_init(&staging, 7) == FEED_PAGE_OK);
     uint8_t post[POST_SIZE] = {0};
-    uint32_t count = 1;
-    memcpy(post + POST_BLOB_COUNT_OFFSET, &count, sizeof(count));
     assert(feed_page_append_posts(&staging, post, sizeof(post)) == FEED_PAGE_OK);
     FeedPage original = staging;
 

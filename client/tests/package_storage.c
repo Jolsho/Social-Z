@@ -75,16 +75,16 @@ static void empty_and_failed_setup(void) {
 }
 
 static void file_metadata_allocation(void) {
-    const uint8_t header[] = {0, 1, 0, 0, 0, 3};
+    const uint8_t header[PACKAGE_HEADER_SIZE] = {0, 1, 0, 0, 0, 3};
     PackageFile package = {0};
     allocation_count = 0;
     fail_at = 1;
-    assert(parse_package_file_header(&package, header, 37) == PACKAGE_ERR);
+    assert(parse_package_file_header(&package, header, 45) == PACKAGE_ERR);
     assert(package.blobs == NULL && package.blob_count == 0);
 
     allocation_count = 0;
     fail_at = 0;
-    assert(parse_package_file_header(&package, header, 37) == PACKAGE_MORE);
+    assert(parse_package_file_header(&package, header, 45) == PACKAGE_MORE);
     // Metadata needs one descriptor allocation, independent of payload size.
     assert(allocation_count == 1 && package.blob_count == 3);
     for (uint32_t i = 0; i < package.blob_count; i++) {

@@ -131,10 +131,8 @@ static struct Client* setup(size_t count, ContextID* id) {
         uint8_t* posts = calloc(count, POST_SIZE);
         assert(posts);
         for (size_t i = 0; i < count; i++) {
-            int64_t timestamp = 12345 + i;
-            uint32_t blobs = 2;
-            memcpy(posts + i * POST_SIZE + POST_CREATED_AT_OFFSET, &timestamp, sizeof(timestamp));
-            memcpy(posts + i * POST_SIZE + POST_BLOB_COUNT_OFFSET, &blobs, sizeof(blobs));
+            posts[i * POST_SIZE] = (uint8_t)i;
+            posts[i * POST_SIZE + POST_PACKAGE_HASH_OFFSET] = (uint8_t)(i >> 8);
         }
         assert(feed_page_append_posts(&page, posts, count * POST_SIZE) == FEED_PAGE_OK);
         free(posts);

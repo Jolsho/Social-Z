@@ -8,7 +8,6 @@
 #include <string.h>
 
 enum {
-    PACKAGE_HEADER_BYTES = 6,    // version:u16 + blob_count:u32
     PACKAGE_BLOB_SIZE_BYTES = 8  // one big-endian u64 length
 };
 
@@ -27,8 +26,8 @@ int parse_package_file_header(
 ) {
     uint16_t version = (uint16_t)read_uint(bytes, 2);
     uint32_t count = (uint32_t)read_uint(bytes + 2, 4);
-    if (version != 1 || !count || file_size < PACKAGE_HEADER_BYTES ||
-        count > (file_size - PACKAGE_HEADER_BYTES) / PACKAGE_BLOB_SIZE_BYTES ||
+    if (version != 1 || !count || file_size < PACKAGE_HEADER_SIZE ||
+        count > (file_size - PACKAGE_HEADER_SIZE) / PACKAGE_BLOB_SIZE_BYTES ||
         (uint64_t)count * sizeof(PackageFileBlob) > SIZE_MAX) {
         return PACKAGE_ERR;
     }
@@ -38,6 +37,8 @@ int parse_package_file_header(
         return PACKAGE_ERR;
     }
     package->blob_count = count;
+    uint64_t timestamp = read_uint(bytes + 6, 8);
+    memcpy(&package->created_at, &timestamp, sizeof(timestamp));
     return PACKAGE_MORE;
 }
 
@@ -47,7 +48,7 @@ int parse_package_file_sizes(
 ) {
     uint64_t offset = first
         ? package->blobs[first - 1].offset + package->blobs[first - 1].size
-        : PACKAGE_HEADER_BYTES + (uint64_t)package->blob_count * PACKAGE_BLOB_SIZE_BYTES;
+        : PACKAGE_HEADER_SIZE + (uint64_t)package->blob_count * PACKAGE_BLOB_SIZE_BYTES;
 
     for (uint32_t i = first; i < first + count; i++) {
         uint64_t size = read_uint(bytes, PACKAGE_BLOB_SIZE_BYTES);
@@ -85,10 +86,10 @@ int marshal_package(
     }
 
     size_t count = package->blob_count;
-    if (count > (SIZE_MAX - PACKAGE_HEADER_BYTES) / PACKAGE_BLOB_SIZE_BYTES) {
+    if (count > (SIZE_MAX - PACKAGE_HEADER_SIZE) / PACKAGE_BLOB_SIZE_BYTES) {
         return PACKAGE_ERR;
     }
-    size_t framing_size = PACKAGE_HEADER_BYTES + count * PACKAGE_BLOB_SIZE_BYTES;
+    size_t framing_size = PACKAGE_HEADER_SIZE + count * PACKAGE_BLOB_SIZE_BYTES;
     if (package->size > SIZE_MAX - framing_size) {
         return PACKAGE_ERR;
     }
@@ -110,12 +111,16 @@ int marshal_package(
 
     // offset is the wire position across calls; used counts bytes in this output chunk.
     size_t used = 0;
-    if (marshaler->offset < PACKAGE_HEADER_BYTES) {
-        uint8_t header[PACKAGE_HEADER_BYTES];
+    if (marshaler->offset < PACKAGE_HEADER_SIZE) {
+        uint8_t header[PACKAGE_HEADER_SIZE];
         write_uint(header, 1, 2);
         write_uint(header + 2, package->blob_count, 4);
+        // Preserve signed timestamps as 64 wire bits, including dates before the Unix epoch.
+        uint64_t timestamp;
+        memcpy(&timestamp, &package->created_at, sizeof(timestamp));
+        write_uint(header + 6, timestamp, 8);
 
-        size_t take = PACKAGE_HEADER_BYTES - marshaler->offset;
+        size_t take = PACKAGE_HEADER_SIZE - marshaler->offset;
         if (take > capacity) {
             take = capacity;
         }
@@ -126,10 +131,10 @@ int marshal_package(
         used += take;
     }
 
-    while (marshaler->offset >= PACKAGE_HEADER_BYTES &&
+    while (marshaler->offset >= PACKAGE_HEADER_SIZE &&
            marshaler->offset < framing_size && used < capacity) {
         // Divide to find the size-table entry; remainder resumes a partly written u64.
-        size_t position = marshaler->offset - PACKAGE_HEADER_BYTES;
+        size_t position = marshaler->offset - PACKAGE_HEADER_SIZE;
         size_t field_offset = position % PACKAGE_BLOB_SIZE_BYTES;
         uint8_t length[PACKAGE_BLOB_SIZE_BYTES];
         write_uint(

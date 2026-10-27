@@ -18,9 +18,9 @@ struct Client* init_client(uint64_t file_cache_budget) {
     }
     cs->wrld.bvh.root = cs->wrld.bvh.free_list = BVH_NULL;
     cs->wrld.focused = ENTITY_ID_INVALID;
-    // Framed 64 KiB chunks need 21 extra bytes; round up to keep pool entries aligned.
+    // A full 64 KiB blob needs its 28-byte envelope and 21-byte chunk framing; round up for alignment.
     if (filesystem_init(&cs->fs, cs, file_cache_budget) != HT_SUCCESS ||
-        buffer_pool_init(&cs->pool, 256, 1024, 4096, 256, 65536 + 32, 64) != 0 ||
+        buffer_pool_init(&cs->pool, 256, 1024, 4096, 256, 65536 + 64, 64) != 0 ||
         store_setup(&cs->blob_store, SZ_CIPHERTEXT_CACHE_BUDGET) != STORE_OK ||
         init_networker(&cs->net) != CLIENT_OK) {
         destroy_client(cs);

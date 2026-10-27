@@ -133,12 +133,12 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
                     buffer_pool_push(&cli->pool, spare->b, spare->cap);
                     *spare = (Buffer){0};
                 }
-                if (session->size < 6 ||
-                    buffer_ensure_min_cap(&cli->pool, scratch, 8) != CLIENT_OK) {
+                if (session->size < PACKAGE_HEADER_SIZE ||
+                    buffer_ensure_min_cap(&cli->pool, scratch, PACKAGE_HEADER_SIZE) != CLIENT_OK) {
                     networker_cancel_request(&cli->net, load->network);
                     return;
                 }
-                scratch->size = 6; // version:u16, blob_count:u32
+                scratch->size = PACKAGE_HEADER_SIZE; // Version, blob count, and creation time.
                 filesystem_read(&cli->fs, id, 0, scratch);
             } else {
                 blob_send_get(cli, load->network, &load->owner, &load->hash);
@@ -178,7 +178,7 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
         case FILE_READ: {
             Buffer* scratch = &load->buffers[0];
             uint64_t remaining = load->staging.blob_count - load->parsed;
-            size_t expected = load->phase == PACKAGE_HEADER ? 6
+            size_t expected = load->phase == PACKAGE_HEADER ? PACKAGE_HEADER_SIZE
                 : (remaining < scratch->cap / 8 ? remaining : scratch->cap / 8) * 8;
             int parsed = PACKAGE_ERR;
             if (scratch->size == expected) {
@@ -202,7 +202,7 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
                 scratch->size =
                     (remaining < scratch->cap / 8 ? remaining : scratch->cap / 8) * 8;
                 // Read complete size fields only; payload stays in the file.
-                filesystem_read(&cli->fs, id, 6 + (uint64_t)load->parsed * 8, scratch);
+                filesystem_read(&cli->fs, id, PACKAGE_HEADER_SIZE + (uint64_t)load->parsed * 8, scratch);
             }
             return;
         }
