@@ -7,6 +7,19 @@
 
 #include "sz_common/codec.h"
 #include "sz_client/client.h"
+#include "feed/invitation.h"
+
+// Prepare Bob's reply for an existing local destination feed and current contact Alice.
+// Derive peer keys, verify/decrypt her invitation, and match its CONTACT hash to our received permission.
+// now is fresh caller-supplied UTC seconds. No allocation, I/O, or retained input pointers.
+// CLIENT_DENIED means expiry, a stale contact binding, or a missing contact/destination feed.
+// CLIENT_ERR means invalid input/crypto. A failure leaves out unchanged; keep it outside live client data.
+// Then pass the resulting permission to feed_permission_register(); retain it for retries and delivery.
+// Offer the unchanged invitation and permission only after registration succeeds and expiry is rechecked.
+int feed_invitation_reply_prepare(
+    struct Client* cli, Perm* out, const FeedInvitation* invitation,
+    const HashT* destination_feed_id, uint64_t now
+);
 
 struct FeedPermissionRegistration;
 typedef void (*FeedPermissionCallback)(

@@ -147,10 +147,12 @@ static Perm validated_reply(
     assert(auth_session_keys(&peer_rx, &peer_tx, peer, &cli->keys.pub, true) == 0);
     HashT destination_feed = {{destination}}, decoded;
     Perm permission;
-    assert(create_feed_invitation_reply(&permission, invitation, peer, &cli->keys.pub,
-        &destination_feed, 100, &peer_rx, &peer_tx) == FEED_INVITATION_OK);
-    FeedInvitationBody opened;
     const Contact* contact = contact_list_find_by_key(&cli->contacts, &peer->pub);
+    assert(create_feed_invitation_reply(
+        &permission, invitation, peer, &cli->keys.pub, &contact->issued_contact_permission_hash,
+        &destination_feed, 100, &peer_rx, &peer_tx
+    ) == FEED_INVITATION_OK);
+    FeedInvitationBody opened;
     assert(open_feed_invitation_reply(&decoded, &permission, invitation, &cli->keys.pub,
         &opened, 100, &alice_tx, &alice_rx) == FEED_INVITATION_OK);
     assert(hash_is_equal(&decoded, &destination_feed));

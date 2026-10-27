@@ -158,6 +158,12 @@ static struct Client* setup(void) {
     contact->issued_feed_permission_count = 2;
     contact->issued_feed_permission_hashes[0].b[0] = 11;
     contact->issued_feed_permission_hashes[1].b[0] = 12;
+
+    FeedDirectory directory = {.entries = calloc(2, sizeof(FeedDirectoryEntry)), .size = 2};
+    assert(directory.entries);
+    directory.entries[0].id = (HashT){{8}};
+    directory.entries[1].id = (HashT){{9}};
+    assert(feed_collection_load(&cli->feeds, &directory) == 0);
     return cli;
 }
 
@@ -172,23 +178,37 @@ static void destroy(struct Client* cli) {
     destroy_client(cli);
 }
 
-static Perm invitation_reply(struct Client* cli) {
-    Key alice_rx, alice_tx, bob_rx, bob_tx;
-    assert(auth_session_keys(&alice_rx, &alice_tx, &alice, &cli->keys.pub, false) == 0);
-    assert(auth_session_keys(&bob_rx, &bob_tx, &cli->keys, &alice.pub, true) == 0);
+static FeedInvitation invitation_for(struct Client* cli) {
+    Key rx, tx;
+    assert(auth_session_keys(&rx, &tx, &alice, &cli->keys.pub, false) == 0);
     FeedInvitationBody body = {.source_feed_id = {{7}}};
     body.contact_hash = hash_perm(&cli->contacts.contacts[0].received_permission);
     FeedInvitation invitation;
     assert(create_feed_invitation(&invitation, &alice, &cli->keys.pub,
-        &body, 1000, &alice_tx) == FEED_INVITATION_OK);
+        &body, 1000, &tx) == FEED_INVITATION_OK);
+    sodium_memzero(&rx, sizeof(rx));
+    sodium_memzero(&tx, sizeof(tx));
+    return invitation;
+}
+
+static Perm invitation_reply(struct Client* cli) {
+    FeedInvitation invitation = invitation_for(cli);
     HashT destination = {{8}};
     Perm permission;
-    assert(create_feed_invitation_reply(&permission, &invitation, &cli->keys, &alice.pub,
-        &destination, 100, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
-    sodium_memzero(&alice_rx, sizeof(alice_rx));
-    sodium_memzero(&alice_tx, sizeof(alice_tx));
-    sodium_memzero(&bob_rx, sizeof(bob_rx));
-    sodium_memzero(&bob_tx, sizeof(bob_tx));
+    assert(feed_invitation_reply_prepare(cli, &permission, &invitation, &destination, 100) == CLIENT_OK);
+
+    Key rx, tx;
+    assert(auth_session_keys(&rx, &tx, &alice, &cli->keys.pub, false) == 0);
+    FeedInvitationBody opened;
+    HashT decoded;
+    assert(open_feed_invitation_reply(&decoded, &permission, &invitation, &alice.pub,
+        &opened, 100, &tx, &rx) == FEED_INVITATION_OK);
+    assert(hash_is_equal(&decoded, &destination));
+    assert(opened.source_feed_id.b[0] == 7);
+    HashT contact_hash = hash_perm(&cli->contacts.contacts[0].received_permission);
+    assert(hash_is_equal(&opened.contact_hash, &contact_hash));
+    sodium_memzero(&rx, sizeof(rx));
+    sodium_memzero(&tx, sizeof(tx));
     return permission;
 }
 
@@ -372,11 +392,80 @@ static void no_registration_slot(void) {
     destroy(cli);
 }
 
+static void rejected_invitations(void) {
+    for (int reason = 0; reason < 8; reason++) {
+        struct Client* cli = setup();
+        FeedInvitation invitation = invitation_for(cli);
+        HashT destination = {{8}};
+        uint64_t now = 999;
+        int expected = CLIENT_DENIED;
+        if (reason == 0) {
+            contact_list_destroy(&cli->contacts);
+        } else if (reason == 1) {
+            feed_collection_destroy(&cli->feeds);
+        } else if (reason == 2) {
+            // Alice has the same identity but gave us a fresh CONTACT permission after re-adding.
+            assert(create_contact_permission(&cli->contacts.contacts[0].received_permission,
+                &alice, &cli->keys.pub) == 0);
+        } else if (reason == 3) {
+            now = 1000;
+        } else if (reason == 4) {
+            invitation.signature.b[0] ^= 1;
+            expected = CLIENT_ERR;
+        } else if (reason == 5) {
+            invitation.recipient.b[0] ^= 1;
+            expected = CLIENT_ERR;
+        } else if (reason == 6) {
+            invitation.data[0] ^= 1;
+            HashT hash = hash_feed_invitation(&invitation);
+            assert(sign_hash(&alice.priv, &invitation.signature, &hash) == 0);
+            expected = CLIENT_ERR;
+        } else {
+            cli->logged_in = false;
+            expected = CLIENT_ERR;
+        }
+
+        Perm output;
+        memset(&output, 0xa5, sizeof(output));
+        Perm before = output;
+        assert(feed_invitation_reply_prepare(cli, &output, &invitation, &destination, now) == expected);
+        assert(memcmp(&output, &before, sizeof(output)) == 0);
+        assert(!uploads && !registrations && !callbacks);
+        destroy(cli);
+    }
+}
+
+static void selected_destination(void) {
+    struct Client* cli = setup();
+    FeedInvitation invitation = invitation_for(cli);
+    Perm permissions[2];
+    Key rx, tx;
+    assert(auth_session_keys(&rx, &tx, &alice, &cli->keys.pub, false) == 0);
+    for (size_t i = 0; i < 2; i++) {
+        HashT destination = {{(uint8_t)(8 + i)}}, decoded;
+        assert(feed_invitation_reply_prepare(cli, &permissions[i], &invitation,
+            &destination, 999) == CLIENT_OK);
+        FeedInvitationBody opened;
+        assert(open_feed_invitation_reply(&decoded, &permissions[i], &invitation,
+            &alice.pub, &opened, 999, &tx, &rx) == FEED_INVITATION_OK);
+        assert(hash_is_equal(&decoded, &destination));
+        assert(opened.source_feed_id.b[0] == 7);
+    }
+    HashT first = hash_perm(&permissions[0]), second = hash_perm(&permissions[1]);
+    assert(!hash_is_equal(&first, &second)); // One invitation can target two chosen local feeds.
+    assert(!uploads && !registrations && !callbacks);
+    sodium_memzero(&rx, sizeof(rx));
+    sodium_memzero(&tx, sizeof(tx));
+    destroy(cli);
+}
+
 int main(void) {
     assert(new_keypair(&alice) == 0);
     saved_before_registration();
     failed_attempts();
     invalid_permissions();
     no_registration_slot();
+    rejected_invitations();
+    selected_destination();
     return 0;
 }

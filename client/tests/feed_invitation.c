@@ -193,7 +193,7 @@ static void invitation_reply(void) {
     HashT destination = {{0x99}};
     Perm permission;
     assert(create_feed_invitation_reply(&permission, &invitation, &bob, &alice.pub,
-        &destination, now, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
+        &expected_body.contact_hash, &destination, now, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
 
     uint8_t wire[FEED_INVITATION_SIZE + FEED_PERMISSION_SIZE];
     assert(marshal_feed_invitation(wire, &invitation) == 0);
@@ -216,7 +216,7 @@ static void invitation_reply(void) {
     Perm another;
     destination.b[0] = 0x88;
     assert(create_feed_invitation_reply(&another, &returned, &bob, &alice.pub,
-        &destination, now, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
+        &expected_body.contact_hash, &destination, now, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
     assert(open_feed_invitation_reply(&decoded, &another, &returned, &alice.pub,
         &opened, now, &alice_tx, &alice_rx) == FEED_INVITATION_OK);
     assert(hash_is_equal(&decoded, &destination)); // Distinct permissions for one invitation are allowed.
@@ -296,10 +296,10 @@ static void expiry_boundaries(void) {
     before = permission;
     HashT destination = {{9}};
     assert(create_feed_invitation_reply(&permission, &invitation, &bob, &alice.pub,
-        &destination, 200, &bob_rx, &bob_tx) == FEED_INVITATION_DENIED);
+        &expected_body.contact_hash, &destination, 200, &bob_rx, &bob_tx) == FEED_INVITATION_DENIED);
     assert(memcmp(&permission, &before, sizeof(permission)) == 0);
     assert(create_feed_invitation_reply(&permission, &invitation, &bob, &alice.pub,
-        &destination, 199, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
+        &expected_body.contact_hash, &destination, 199, &bob_rx, &bob_tx) == FEED_INVITATION_OK);
     HashT output = {{0xa5}}, unchanged = output;
     FeedInvitationBody opened = {0}, body_before = opened;
     for (uint64_t time = 200; time <= 201; time++) {
@@ -326,9 +326,16 @@ static void rejected_reply_creation(void) {
         }
         assert(create_feed_invitation_reply(&output, &changed,
             failure == 1 ? &alice : &bob, failure == 2 ? &bob.pub : &alice.pub,
-            &destination, now, failure == 3 ? &wrong_key : &bob_rx, &bob_tx) == FEED_INVITATION_ERROR);
+            &expected_body.contact_hash, &destination, now,
+            failure == 3 ? &wrong_key : &bob_rx, &bob_tx) == FEED_INVITATION_ERROR);
         assert(memcmp(&output, &before, sizeof(output)) == 0);
     }
+
+    HashT stale = expected_body.contact_hash;
+    stale.b[0] ^= 1;
+    assert(create_feed_invitation_reply(&output, &invitation, &bob, &alice.pub,
+        &stale, &destination, now, &bob_rx, &bob_tx) == FEED_INVITATION_DENIED);
+    assert(memcmp(&output, &before, sizeof(output)) == 0);
 }
 
 int main(void) {

@@ -59,11 +59,13 @@ FeedInvitationResult open_feed_invitation(
 
 // Bob opens Alice's unexpired invitation, then gives Alice a signed FEED permission.
 // invitation_key receives the invitation; reply_key encrypts the permission in the other direction.
+// contact_hash is the hash of Alice's current CONTACT permission to Bob; deny a stale relationship.
 // Bob selects destination_feed_id; the body binds source, destination, and invitation hash.
 // Register the permission hash before sending the unchanged invitation followed by this permission.
 FeedInvitationResult create_feed_invitation_reply(
     Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
-    const Key* expected_sender, const HashT* destination_feed_id, uint64_t now,
+    const Key* expected_sender, const HashT* contact_hash,
+    const HashT* destination_feed_id, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 );
 
@@ -79,7 +81,7 @@ FeedInvitationResult open_feed_invitation_reply(
 );
 
 // Helpers allocate nothing, retain no pointers, and leave outputs unchanged unless successful.
-// DENIED means expiry; ERROR means invalid input, signature, or ciphertext.
+// DENIED means expiry or a stale contact binding; ERROR means invalid input, signature, or ciphertext.
 // No pending registry, acceptance receipts, individual cancellation, or storage operations.
 // Callers recheck expiry before acceptance writes. Already stored permissions do not inherit its expiry.
 // Inputs must not overlap outputs.

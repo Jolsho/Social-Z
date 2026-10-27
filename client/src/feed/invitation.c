@@ -152,10 +152,11 @@ FeedInvitationResult open_feed_invitation(
 
 FeedInvitationResult create_feed_invitation_reply(
     Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
-    const Key* expected_sender, const HashT* destination_feed_id, uint64_t now,
+    const Key* expected_sender, const HashT* contact_hash,
+    const HashT* destination_feed_id, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 ) {
-    if (!out || !invitation || !receiver || !expected_sender || !destination_feed_id ||
+    if (!out || !invitation || !receiver || !expected_sender || !contact_hash || !destination_feed_id ||
         !invitation_key || !reply_key) {
         return FEED_INVITATION_ERROR;
     }
@@ -167,6 +168,11 @@ FeedInvitationResult create_feed_invitation_reply(
         &opened, invitation, expected_sender, &receiver->pub, now, invitation_key
     );
     if (result != FEED_INVITATION_OK) {
+        goto done;
+    }
+
+    if (!hash_is_equal(&opened.contact_hash, contact_hash)) {
+        result = FEED_INVITATION_DENIED;
         goto done;
     }
 

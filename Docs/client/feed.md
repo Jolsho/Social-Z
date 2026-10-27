@@ -128,6 +128,16 @@ Bob chooses the destination; its encrypted body binds source, destination, and i
 Use Bob's receive key for the invitation and transmit key for the permission.
 Register the permission hash before sending the unchanged invitation followed by the existing 277-byte permission.
 
+feed_invitation_reply_prepare() is Bob's client-side entry point after choosing a destination feed.
+It requires Alice to be a current contact and the chosen destination feed to exist locally.
+It derives Bob's receive/transmit keys and opens Alice's invitation once.
+The invitation's private CONTACT hash must match the full CONTACT permission Alice currently gave Bob.
+A fresh relationship, missing contact/feed, or expired invitation returns CLIENT_DENIED.
+Invalid input, signatures, or ciphertext return CLIENT_ERR; failed preparation leaves output unchanged.
+Preparation allocates no operation state, queues no request, and retains no inputs.
+Pass the prepared permission to feed_permission_register() below.
+For a registration retry, reuse that exact permission instead of preparing another nonce/hash.
+
 feed_permission_register() saves our issued FEED hash in the peer's contact, then registers it with the node.
 Pass a zeroed, caller-owned FeedPermissionRegistration and the permission already created for a validated invitation.
 The registration state keeps only the hash, active request, save stage, and completion callback.
@@ -161,7 +171,7 @@ There is no individual invitation cancellation before expiry; removing its feed 
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
 Invitation expiry does not become an expiry on an already stored FEED permission.
 Helpers allocate nothing, retain no pointers, and preserve outputs on denial or error.
-Invitation transport remains separate work; permission registration uses the flow below.
+Invitation transport remains separate work; reply preparation and registration use the flow above.
 See [invitation.h](../../client/src/feed/invitation.h) for the private client interface.
 
 feed_invitation_accept() in recipient_save.* connects reply validation to recipient storage.

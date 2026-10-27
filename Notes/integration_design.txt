@@ -303,6 +303,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     feed_invitation_accept validates a returned reply against the current feed/contact, then queues recipient_permission_save.
     Load the complete recipient range first, then pass fresh UTC seconds to acceptance; no outer acceptance state machine is needed.
     Expiry governs acceptance at save queuing, not completion of an already accepted upload.
+    feed_invitation_reply_prepare checks the current received CONTACT binding and local destination feed before creating Bob's reply.
+    Preparation is synchronous; register the resulting permission and reuse its exact bytes when retrying registration.
     feed_permission_register saves our issued FEED hash in the peer contact before registering it with the node.
     Retry with the same permission skips an already acknowledged contact save; failures retain saved hashes for revocation.
     The caller retains the full reply and rechecks expiry before offering it after registration acknowledgement.
