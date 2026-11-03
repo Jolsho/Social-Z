@@ -8,6 +8,7 @@
 #include "feed/recipient_save.h"
 #include "feed/recipient_page_requests.h"
 #include "feed/invitation.h"
+#include "permissions/permission.h"
 #include "crypto/encrypted_blob_reader.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
@@ -113,6 +114,15 @@ static struct Client* setup(void) {
         cli->contacts.contacts[0].public_key = carol.pub;
         cli->contacts.contacts[1].public_key = bob.pub;
     }
+    for (size_t i = 0; i < cli->contacts.size; i++) {
+        Contact* contact = &cli->contacts.contacts[i];
+        const KeyPair* peer = memcmp(contact->public_key.b, bob.pub.b, KEY_SIZE) == 0 ? &bob : &carol;
+        assert(create_contact_permission(&contact->received_permission, peer, &cli->keys.pub) == 0);
+        Perm issued;
+        assert(create_contact_permission(&issued, &cli->keys, &peer->pub) == 0);
+        contact->issued_contact_permission_hash = hash_perm(&issued);
+    }
+
     FeedDirectory directory = {.entries = calloc(1, sizeof(FeedDirectoryEntry)), .size = 1};
     assert(directory.entries);
     directory.entries[0].id = feed_id;
@@ -148,9 +158,10 @@ static Perm validated_reply(
     HashT destination_feed = {{destination}}, decoded;
     Perm permission;
     const Contact* contact = contact_list_find_by_key(&cli->contacts, &peer->pub);
+    HashT peer_contact_hash = hash_perm(&contact->received_permission);
     assert(create_feed_invitation_reply(
         &permission, invitation, peer, &cli->keys.pub, &contact->issued_contact_permission_hash,
-        &destination_feed, 100, &peer_rx, &peer_tx
+        &peer_contact_hash, &destination_feed, 100, &peer_rx, &peer_tx
     ) == FEED_INVITATION_OK);
     FeedInvitationBody opened;
     assert(open_feed_invitation_reply(&decoded, &permission, invitation, &cli->keys.pub,
@@ -411,7 +422,7 @@ static void accepted_replies(void) {
 }
 
 static void denied_replies(void) {
-    for (int reason = 0; reason < 7; reason++) {
+    for (int reason = 0; reason < 8; reason++) {
         struct Client* cli = setup();
         FeedInvitation invitation = invitation_for(cli, &bob);
         Perm permission = validated_reply(cli, &bob, &invitation, 7);
@@ -429,11 +440,15 @@ static void denied_replies(void) {
             permission.signature.b[0] ^= 1;
         } else if (reason == 5) {
             invitation.signature.b[0] ^= 1;
-        } else {
+        } else if (reason == 6) {
             cli->feeds.directory.entries[0].current_recipient_page = 1;
+        } else {
+            // Bob's old FEED reply stays signed, but its parent is no longer our current permission.
+            Contact* contact = contact_list_find_by_key(&cli->contacts, &bob.pub);
+            assert(create_contact_permission(&contact->received_permission, &bob, &cli->keys.pub) == 0);
         }
         ContextID id = 0;
-        int expected = reason < 4 ? CLIENT_DENIED : CLIENT_ERR;
+        int expected = reason < 4 || reason == 7 ? CLIENT_DENIED : CLIENT_ERR;
         assert(feed_invitation_accept(cli, &invitation, &permission, now, saved, &host, &id) == expected);
         assert(!id && !host.requests && !host.callbacks);
         destroy(cli);

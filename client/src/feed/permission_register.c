@@ -48,6 +48,9 @@ int feed_permission_register(
     if (!contact || !valid_signature(&cli->keys.pub, &permission->signature, &hash)) {
         return CLIENT_ERR;
     }
+    if (!hash_is_equal(&permission->contact_hash, &contact->issued_contact_permission_hash)) {
+        return CLIENT_DENIED;
+    }
 
     registration->hash = hash;
     registration->ready = ready;

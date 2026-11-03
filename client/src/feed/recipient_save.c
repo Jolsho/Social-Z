@@ -41,9 +41,11 @@ int feed_invitation_accept(
         goto done;
     }
 
-    // A valid old signature cannot restore a deleted feed or a replaced contact relationship.
+    // Each direction has its own CONTACT permission. Both must still describe this relationship.
+    HashT received_contact_hash = hash_perm(&contact->received_permission);
     if (!feed_collection_find(&cli->feeds, &body.source_feed_id) ||
-        !hash_is_equal(&body.contact_hash, &contact->issued_contact_permission_hash)) {
+        !hash_is_equal(&body.contact_hash, &contact->issued_contact_permission_hash) ||
+        !hash_is_equal(&permission->contact_hash, &received_contact_hash)) {
         result = CLIENT_DENIED;
         goto done;
     }

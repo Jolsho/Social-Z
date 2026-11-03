@@ -9,7 +9,8 @@
 #include <string.h>
 
 _Static_assert(
-    KEY_SIZE == 32 && NONCE_SIZE == 8 && PERM_DATA_SIZE == 139 && SIGNATURE_SIZE == 64,
+    KEY_SIZE == 32 && HASH_SIZE == 32 && NONCE_SIZE == 8 &&
+    PERM_DATA_SIZE == 139 && SIGNATURE_SIZE == 64,
     "Permission wire offsets"
 );
 
@@ -25,10 +26,16 @@ size_t marshal_perm(uint8_t* out, const Perm* p) {
 
     // The nonce and encrypted body are opaque byte arrays, not native integers.
     memcpy(out + 66, p->nonce.b, NONCE_SIZE);
-    size_t body_size = p->kind == PERMISSION_FEED ? PERM_DATA_SIZE : 0;
-    memcpy(out + 74, p->data, body_size);
-    memcpy(out + 74 + body_size, p->signature.b, SIGNATURE_SIZE);
-    return CONTACT_PERMISSION_SIZE + body_size;
+    size_t cursor = 74;
+    if (p->kind == PERMISSION_FEED) {
+        memcpy(out + cursor, p->contact_hash.b, HASH_SIZE);
+        cursor += HASH_SIZE;
+        memcpy(out + cursor, p->data, PERM_DATA_SIZE);
+        cursor += PERM_DATA_SIZE;
+    }
+
+    memcpy(out + cursor, p->signature.b, SIGNATURE_SIZE);
+    return cursor + SIGNATURE_SIZE;
 }
 
 size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p) {
@@ -40,8 +47,7 @@ size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p) {
         return 0;
     }
 
-    size_t body_size = kind == PERMISSION_FEED ? PERM_DATA_SIZE : 0;
-    size_t consumed = CONTACT_PERMISSION_SIZE + body_size;
+    size_t consumed = kind == PERMISSION_FEED ? FEED_PERMISSION_SIZE : CONTACT_PERMISSION_SIZE;
     if (size < consumed) {
         return 0;
     }
@@ -51,8 +57,14 @@ size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p) {
     memcpy(parsed.recipient.b, bytes + 32, KEY_SIZE);
     parsed.kind = (PermissionKind)kind;
     memcpy(parsed.nonce.b, bytes + 66, NONCE_SIZE);
-    memcpy(parsed.data, bytes + 74, body_size);
-    memcpy(parsed.signature.b, bytes + 74 + body_size, SIGNATURE_SIZE);
+    size_t cursor = 74;
+    if (kind == PERMISSION_FEED) {
+        memcpy(parsed.contact_hash.b, bytes + cursor, HASH_SIZE);
+        cursor += HASH_SIZE;
+        memcpy(parsed.data, bytes + cursor, PERM_DATA_SIZE);
+        cursor += PERM_DATA_SIZE;
+    }
+    memcpy(parsed.signature.b, bytes + cursor, SIGNATURE_SIZE);
     *p = parsed;
     return consumed;
 }
@@ -65,6 +77,7 @@ HashT hash_perm(const Perm* p) {
     hash_update(&h, kind, sizeof(kind));
     hash_update(&h, p->nonce.b, NONCE_SIZE);
     if (p->kind == PERMISSION_FEED) {
+        hash_update(&h, p->contact_hash.b, HASH_SIZE);
         hash_update(&h, p->data, PERM_DATA_SIZE);
     }
     return hash_finalize(&h);

@@ -56,7 +56,7 @@ int feed_invitation_reply_prepare(
         HashT contact_hash = hash_perm(&contact->received_permission);
         FeedInvitationResult prepared = create_feed_invitation_reply(
             out, invitation, &cli->keys, &contact->public_key, &contact_hash,
-            destination_feed_id, now, &rx, &tx
+            &contact->issued_contact_permission_hash, destination_feed_id, now, &rx, &tx
         );
         if (prepared == FEED_INVITATION_OK) {
             result = CLIENT_OK;

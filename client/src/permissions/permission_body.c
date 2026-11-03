@@ -11,7 +11,7 @@ static const uint8_t body_domain[] = "sz/permission-body";
 enum {
     BODY_FIELDS_SIZE = 2 + 3 * HASH_SIZE,
     BODY_PLAINTEXT_SIZE = PERM_DATA_SIZE - CRYPT_HEADER_SIZE - CRYPT_RECORD_OVERHEAD,
-    BODY_AD_SIZE = sizeof(body_domain) - 1 + 2 * KEY_SIZE + 2 + NONCE_SIZE,
+    BODY_AD_SIZE = sizeof(body_domain) - 1 + FEED_PERMISSION_PREFIX_SIZE,
 };
 _Static_assert(BODY_FIELDS_SIZE == BODY_PLAINTEXT_SIZE, "Permission body capacity");
 
@@ -27,6 +27,7 @@ static void permission_body_associated_data(
     out[64] = (uint8_t)((uint16_t)permission->kind >> 8);
     out[65] = (uint8_t)permission->kind;
     memcpy(out + 66, permission->nonce.b, NONCE_SIZE);
+    memcpy(out + 74, permission->contact_hash.b, HASH_SIZE);
 }
 
 int encrypt_permission_body(Perm* permission, const PermissionBody* body, const Key* key) {

@@ -27,7 +27,7 @@ typedef struct InboxMessage {
 } InboxMessage;
 
 // Wire: kind:u16 big-endian, then its payload. No generic length or native struct padding.
-// INVITATION carries the 255-byte invitation; REPLY adds the canonical 277-byte FEED permission.
+// INVITATION carries the 255-byte invitation; REPLY adds the canonical 309-byte FEED permission.
 // Records can be concatenated. VOUCHER is reserved, and currently rejected along with unknown kinds.
 // Codecs copy fields without allocation, signature verification, decryption, or inbox authorization.
 

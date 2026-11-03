@@ -1,6 +1,6 @@
 # Permissions
 
-The shared Perm record carries identities, a public signed kind, an outer nonce, encrypted data, and a signature.
+The shared Perm record carries identities, a public signed kind, an outer nonce, a FEED parent contact hash, encrypted data, and a signature.
 Its wire codec and signature hash live in common.
 The private feed fields belong to the client in client/src/permissions/permission_body.*.
 These helpers are not part of the host API.
@@ -26,13 +26,19 @@ The 139-byte Perm.data contains a 24-byte secretstream header and a 115-byte fin
 The record encrypts exactly the 98-byte layout, without padding.
 Encryption reuses the existing buffer crypto helper, with a fresh stream header each time.
 The outer eight-byte nonce identifies the permission; it is not the stream header.
-The additional data is "sz/permission-body" without its terminator, followed by the permission's canonical 74-byte public prefix.
-That prefix contains giver, recipient, big-endian kind, and outer nonce.
+The additional data is "sz/permission-body" without its terminator, followed by the permission's canonical 106-byte FEED public prefix.
+That prefix contains giver, recipient, big-endian kind, outer nonce, and parent contact hash.
 Changing those fields prevents body decryption as well as invalidating the outer signature.
 
 ## Calling the helpers
 
 The caller derives a shared peer key and fills the permission's public fields and fresh outer nonce.
+The FEED parent is the hash of the CONTACT permission that this giver issued to this holder.
+Changing the relationship requires a fresh CONTACT permission; old FEED permissions retain their old parent.
+Reply preparation uses the locally issued CONTACT hash as the parent.
+Registration denies a parent that differs from the current issued CONTACT hash.
+Reply acceptance also compares the parent with the current received CONTACT permission.
+The invitation's private contact binding runs in the other direction and is checked separately.
 encrypt_permission_body() encodes and encrypts into Perm.data without changing the other fields.
 The caller then signs hash_perm() with the giver's signing key.
 Re-encrypting a body requires signing the permission again.

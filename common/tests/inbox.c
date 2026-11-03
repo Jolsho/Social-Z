@@ -19,15 +19,16 @@ static InboxMessage example(InboxKind kind) {
     message.permission.giver = message.invitation.recipient;
     message.permission.recipient = message.invitation.sender;
     message.permission.nonce.b[0] = 55;
+    message.permission.contact_hash.b[0] = 88;
     message.permission.data[0] = 66;
     message.permission.signature.b[0] = 77;
     return message;
 }
 
 static void exact_format(void) {
-    _Static_assert(INBOX_INVITATION_SIZE == 257 && INBOX_REPLY_SIZE == 534, "Inbox wire sizes");
+    _Static_assert(INBOX_INVITATION_SIZE == 257 && INBOX_REPLY_SIZE == 566, "Inbox wire sizes");
     InboxMessage message = example(INBOX_FEED_REPLY);
-    uint8_t wire[INBOX_REPLY_SIZE], expected[534] = {0, 2};
+    uint8_t wire[INBOX_REPLY_SIZE], expected[566] = {0, 2};
     expected[3] = 1; // Existing invitation begins after the two-byte inbox kind: version 1, kind 8.
     expected[5] = 8;
     expected[6] = 11;
@@ -44,8 +45,9 @@ static void exact_format(void) {
     expected[289] = 11;
     expected[322] = 2;
     expected[323] = 55;
-    expected[331] = 66;
-    expected[470] = 77;
+    expected[331] = 88; // Public parent contact hash precedes the encrypted body.
+    expected[363] = 66;
+    expected[502] = 77;
     assert(marshal_inbox_message(wire, &message) == sizeof(wire));
     assert(memcmp(wire, expected, sizeof(wire)) == 0);
 

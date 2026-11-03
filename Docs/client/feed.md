@@ -41,7 +41,7 @@ RecipientPage owns an array of records and one flat permission array; record poi
 recipient_page_destroy() frees both allocations and resets the page.
 
 The 48-byte header is version:u16=1, kind:u16=7, page_number:u64, recipient_count:u32, feed_id:32.
-Each record is public_key:32, permission_count:u32, then that many canonical 277-byte FEED permissions.
+Each record is public_key:32, permission_count:u32, then that many canonical 309-byte FEED permissions.
 Integers use big-endian encoding.
 Empty pages are valid; individual recipient records must contain at least one permission.
 Records retain their stored order and may continue for the same recipient on other pages.
@@ -135,13 +135,15 @@ Alice's invitation and Bob's reply preparation live together in [invitation_prep
 
 create_feed_invitation_reply() opens Alice's unexpired invitation and creates Bob's signed FEED permission.
 Bob chooses the destination; its encrypted body binds source, destination, and invitation hash.
+The public parent is the CONTACT hash Bob issued to Alice, signed and authenticated with that body.
 Use Bob's receive key for the invitation and transmit key for the permission.
-Register the permission hash before sending the unchanged invitation followed by the existing 277-byte permission.
+Register the permission hash before sending the unchanged invitation followed by the existing 309-byte permission.
 
 feed_invitation_reply_prepare() is Bob's client-side entry point after choosing a destination feed.
 It requires Alice to be a current contact and the chosen destination feed to exist locally.
 It derives Bob's receive/transmit keys and opens Alice's invitation once.
 The invitation's private CONTACT hash must match the full CONTACT permission Alice currently gave Bob.
+The returned FEED permission uses Bob's currently issued CONTACT hash as its parent.
 A fresh relationship, missing contact/feed, or expired invitation returns CLIENT_DENIED.
 Invalid input, signatures, or ciphertext return CLIENT_ERR; failed preparation leaves output unchanged.
 Preparation allocates no operation state, queues no request, and retains no inputs.

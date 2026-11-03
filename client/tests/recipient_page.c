@@ -43,7 +43,7 @@ static void page_round_trip(void) {
         .feed_id = feed_id, .page_number = UINT64_C(0x0102030405060708),
         .recipients = recipients, .size = 2,
     };
-    uint8_t bytes[1024], expected[951] = {0, 1, 0, 7};
+    uint8_t bytes[1200], expected[1047] = {0, 1, 0, 7};
     size_t size;
     assert(marshal_recipient_page(bytes, sizeof(bytes), &size, &source) == 0);
 
@@ -55,10 +55,10 @@ static void page_round_trip(void) {
     expected[48] = 3;
     expected[83] = 2;
     assert(marshal_perm(expected + 84, &permissions[0]) == FEED_PERMISSION_SIZE);
-    assert(marshal_perm(expected + 361, &permissions[1]) == FEED_PERMISSION_SIZE);
-    expected[638] = 2;
-    expected[673] = 1;
-    assert(marshal_perm(expected + 674, &permissions[2]) == FEED_PERMISSION_SIZE);
+    assert(marshal_perm(expected + 393, &permissions[1]) == FEED_PERMISSION_SIZE);
+    expected[702] = 2;
+    expected[737] = 1;
+    assert(marshal_perm(expected + 738, &permissions[2]) == FEED_PERMISSION_SIZE);
     assert(size == sizeof(expected) && recipient_page_size(&source) == size);
     assert(memcmp(bytes, expected, size) == 0);
 
@@ -129,7 +129,7 @@ static void malformed_pages(void) {
     rejected_page(&parsed, NULL, size);
 
     // Header version/kind/count/feed, entry count, then giver/owner/kind in both permissions.
-    const size_t corrupt[] = {1, 3, 15, 16, 83, 84, 116, 149, 397, 429, 462};
+    const size_t corrupt[] = {1, 3, 15, 16, 83, 84, 116, 149, 429, 461, 494};
     for (size_t i = 0; i < sizeof(corrupt) / sizeof(corrupt[0]); i++) {
         bytes[corrupt[i]] ^= 1;
         rejected_page(&parsed, bytes, size);

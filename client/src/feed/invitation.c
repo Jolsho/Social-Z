@@ -97,18 +97,21 @@ FeedInvitationResult open_feed_invitation(
 
 FeedInvitationResult create_feed_invitation_reply(
     Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
-    const Key* expected_sender, const HashT* contact_hash,
+    const Key* expected_sender, const HashT* received_contact_hash, const HashT* issued_contact_hash,
     const HashT* destination_feed_id, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 ) {
-    if (!out || !invitation || !receiver || !expected_sender || !contact_hash || !destination_feed_id ||
-        !invitation_key || !reply_key) {
+    if (!out || !invitation || !receiver || !expected_sender || !received_contact_hash ||
+        !issued_contact_hash || !destination_feed_id || !invitation_key || !reply_key) {
         return FEED_INVITATION_ERROR;
     }
 
     FeedInvitationBody opened = {0};
     PermissionBody body = {.destination_feed_id = *destination_feed_id};
-    Perm permission = {.giver = receiver->pub, .recipient = *expected_sender, .kind = PERMISSION_FEED};
+    Perm permission = {
+        .giver = receiver->pub, .recipient = *expected_sender, .kind = PERMISSION_FEED,
+        .contact_hash = *issued_contact_hash,
+    };
     FeedInvitationResult result = open_feed_invitation(
         &opened, invitation, expected_sender, &receiver->pub, now, invitation_key
     );
@@ -116,7 +119,7 @@ FeedInvitationResult create_feed_invitation_reply(
         goto done;
     }
 
-    if (!hash_is_equal(&opened.contact_hash, contact_hash)) {
+    if (!hash_is_equal(&opened.contact_hash, received_contact_hash)) {
         result = FEED_INVITATION_DENIED;
         goto done;
     }

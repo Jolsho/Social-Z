@@ -35,12 +35,13 @@ FeedInvitationResult open_feed_invitation(
 
 // Bob opens Alice's unexpired invitation, then gives Alice a signed FEED permission.
 // invitation_key receives the invitation; reply_key encrypts the permission in the other direction.
-// contact_hash is the hash of Alice's current CONTACT permission to Bob; deny a stale relationship.
+// received_contact_hash is Alice's CONTACT permission to Bob; deny a stale invitation binding.
+// issued_contact_hash is Bob's CONTACT permission to Alice; it becomes the FEED permission's parent.
 // Bob selects destination_feed_id; the body binds source, destination, and invitation hash.
 // Register the permission hash before sending the unchanged invitation followed by this permission.
 FeedInvitationResult create_feed_invitation_reply(
     Perm* out, const FeedInvitation* invitation, const KeyPair* receiver,
-    const Key* expected_sender, const HashT* contact_hash,
+    const Key* expected_sender, const HashT* received_contact_hash, const HashT* issued_contact_hash,
     const HashT* destination_feed_id, uint64_t now,
     const Key* invitation_key, const Key* reply_key
 );

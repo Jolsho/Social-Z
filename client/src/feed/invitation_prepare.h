@@ -21,6 +21,7 @@ int feed_invitation_prepare(
 
 // Prepare Bob's reply for an existing local destination feed and current contact Alice.
 // Derive peer keys, verify/decrypt her invitation, and match its CONTACT hash to our received permission.
+// Bind the returned FEED permission to the CONTACT hash we issued to Alice.
 // now is fresh caller-supplied UTC seconds. No allocation, I/O, or retained input pointers.
 // CLIENT_DENIED means expiry, a stale contact binding, or a missing contact/destination feed.
 // CLIENT_ERR means invalid input/crypto. A failure leaves out unchanged; keep it outside live client data.

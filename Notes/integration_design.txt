@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-10-27.
+Updated 2026-11-03.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -299,7 +299,8 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Record accepted permissions in the source feed's recipient list.
     Create an empty private feed first; invitations are separate from feed creation.
     Public discovery and public feed records are deferred to a separate node structure using readable, hashed, signed data.
-    Every ordinary peer message first presents a CONTACT permission; feed delivery additionally presents its FEED permission.
+    Every ordinary peer message requires an active CONTACT permission.
+    Feed delivery presents its FEED permission, whose signed parent identifies that CONTACT hash.
     Contact permissions are directional; mutual contacts exchange reciprocal permissions.
     Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
     Alice shows a signed identity QR; Bob scans it and shows his identity plus a contact permission addressed to Alice.
@@ -338,37 +339,62 @@ AGREED: NODE INBOX
     Each registered user has a persistent node-managed inbox, represented as a tree-backed key/value store keyed by message hashes.
     Scope the inbox by its recipient account so users cannot read or remove another user's entries.
     The node checks basic permission authorization and sender authenticity before inserting a message.
-    Strip admission and transport wrapping before storing the client-facing message.
+    Group inbox entries under the exact CONTACT permission hash, not only the peer public key.
+    Store each full authorizing permission once; messages reference it by hash.
+    FEED permissions name their parent CONTACT hash publicly and cover it with their signature.
+    Contact-level messages use CONTACT permissions directly; vouchers use FEED permissions beneath them.
+    A permission carried inside an invitation reply is content, separate from the permission admitting that reply.
+    Use ordinary account-scoped database records rather than separate databases or a generic graph framework.
+    Authorization keys contain contact hash and permission hash; message keys also contain message hash.
+    Hash ordering provides stable traversal and duplicate lookup, not arrival ordering.
+    Registration determines whether a permission is active; inbox presence alone never authorizes anything.
+    Revoking a CONTACT hash invalidates its whole branch immediately, even before stored children are removed.
+    Re-adding a contact issues a fresh nonce and hash; old children remain bound to the old hash.
     Preserve the signed invitation or reply payload, including permissions being delivered as content.
     After login, the client can request its inbox and parse and handle the stored message kinds.
     Each stored record is kind:u16 big-endian followed by its type-specific payload, without a generic length or padding.
     Shared parse_inbox_message dispatches invitation=1 and reply=2, returning consumed bytes, zero for incomplete input, or -1 for invalid input.
-    Invitations carry the existing 255-byte record; replies add the existing 277-byte FEED permission.
+    Invitations carry the existing 255-byte record; replies add the existing 309-byte FEED permission.
     Voucher kind=3 is reserved for the same inbox; its canonical payload and parser remain to be defined.
     Stop on invalid or unknown kinds instead of guessing a cursor advance; do not acknowledge unhandled records.
     The shared codec copies records without allocation or crypto checks; invitation decryption and private feed routing stay client-side.
     PROPOSED: use canonical retained message hashes for duplicate insertion, independently of transport wrapping.
-    PROPOSED: retain compact node-only expiry and admission-permission references for cleanup and revocation.
+    Retain expiry and authorization references for cleanup and revocation checks.
+    Default inbox budgets are 1 MiB per contact relationship and 16 MiB per account, configurable by the node.
+    Limit each contact relationship to 4,096 messages as well as its byte budget.
+    Charge shared permission records as well as messages; account for storage overhead in node integration.
+    Validate and deduplicate before reserving new space.
+    Insert required permissions, the message, and usage changes atomically, or reject all as INBOX_FULL.
+    Duplicates consume no extra space; reject new entries when full rather than evicting unexpired messages.
+    Expiry, completed handling, explicit dismissal, and revoked-branch cleanup reclaim storage.
+    Bound reads so neither node nor client must assemble the entire inbox in memory.
+    Each returned group supplies its authorizing permission once so a read batch can be validated independently.
+    A node-wide storage budget also limits the total across accounts.
+    OPEN: define the grouped batch codec and canonical voucher payload after the parent binding.
     OPEN: define bounded inbox reads, owner authentication, and explicit removal by message hash after processing or dismissal.
     Reading or notifying alone should not silently discard unprocessed messages; acknowledgement details remain to be settled.
 
 
 PERMISSIONS AND VOUCHERS
-    Permission format: giver:32, recipient:32, kind:u16, nonce:8, optional encrypted body, signature:64.
+    Permission format: giver:32, recipient:32, kind:u16, nonce:8, optional FEED fields, signature:64.
     CONTACT has no encrypted body and occupies 138 bytes.
-    FEED has a 139-byte encrypted body and occupies 277 bytes.
+    FEED adds parent contact_hash:32 and a 139-byte encrypted body, occupying 309 bytes.
     The shared codec consumes one permission prefix and returns its kind-dependent length.
     Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
-    Include both identity keys, kind, nonce, and the entire encrypted body in the signed permission hash.
+    Include both identity keys, kind, nonce, the FEED parent hash, and the entire encrypted body in the signed permission hash.
     Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
-    A FEED grant cannot substitute for the CONTACT permission required at peer-message admission.
+    FEED admission checks its registered hash and its signed parent hash under the same giver's account.
+    Check the holder against the authenticated sender; the giver signature binds that holder to the parent.
+    Full CONTACT bytes need not accompany FEED-authorized messages.
+    The client binds each FEED permission to the CONTACT hash it issued to that holder.
+    The node registry remains hash-only; shared inbox permission copies serve pending messages separately.
     The FEED plaintext body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
     CONTACT has no private fields; its identities, kind, and nonce remain signed.
     Feed IDs and invitation binding never become public outer fields.
     The client body helpers in permissions/permission_body.* use a supplied shared peer key and the existing buffer crypto helper.
     Encrypt the 98-byte FEED body as one final record, without padding.
     Existing encryption adds a 24-byte stream header and 17-byte record overhead, totaling 139 bytes.
-    Authenticate the public identities, kind, and outer nonce with the body; verify the giver's outer signature separately.
+    Authenticate the public identities, kind, outer nonce, and parent contact hash with the body; verify the giver's outer signature separately.
     Body helpers neither derive peer keys nor sign permissions; operations fill outer fields, encrypt, then sign hash_perm().
     No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
     Register and revoke permission hashes in signed owner-scoped batches.

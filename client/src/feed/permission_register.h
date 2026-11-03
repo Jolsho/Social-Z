@@ -22,6 +22,7 @@ typedef struct FeedPermissionRegistration {
 } FeedPermissionRegistration;
 
 // Register our signed FEED permission for an existing contact, after validating its invitation/routing.
+// CLIENT_DENIED means its parent differs from the CONTACT hash we currently issued to this peer.
 // Start with zeroed caller-owned state; keep it stable through the callback. Input is not retained.
 // Persist the issued hash in that contact before registering it. Live contacts change only after STORED.
 // ready reports CLIENT_PARSE_DONE only after registration is acknowledged; only then offer the permission.

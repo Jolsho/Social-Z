@@ -63,7 +63,8 @@ typedef struct Card {
 
 #define PERM_DATA_SIZE 139
 #define CONTACT_PERMISSION_SIZE (2 * KEY_SIZE + 2 + NONCE_SIZE + SIGNATURE_SIZE)
-#define FEED_PERMISSION_SIZE (CONTACT_PERMISSION_SIZE + PERM_DATA_SIZE)
+#define FEED_PERMISSION_PREFIX_SIZE (2 * KEY_SIZE + 2 + NONCE_SIZE + HASH_SIZE)
+#define FEED_PERMISSION_SIZE (CONTACT_PERMISSION_SIZE + HASH_SIZE + PERM_DATA_SIZE)
 #define PERMISSION_MAX_SIZE FEED_PERMISSION_SIZE
 
 typedef enum PermissionKind {
@@ -76,12 +77,14 @@ typedef struct Perm {
     Key         recipient;
     PermissionKind kind;
     Nonce       nonce;
+    HashT       contact_hash; // FEED only: the CONTACT permission this giver issued to this holder.
     uint8_t     data[PERM_DATA_SIZE]; // Encrypted body; the node does not interpret it.
     Signature   signature;
 } __attribute__((aligned(8))) Perm;
 
-// Wire: giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional body, signature:64.
-// CONTACT has no body (138 bytes); FEED has 139 encrypted bytes (277 bytes total).
+// Wire: giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional FEED fields, signature:64.
+// CONTACT has no extra fields (138 bytes); FEED adds contact_hash:32 and data:139 (309 bytes total).
+// The public parent hash is signed; source/destination feed IDs remain encrypted in data.
 // Marshal requires capacity for the selected kind; parse consumes one prefix record.
 // Return bytes written/consumed or zero on failure; failed calls leave outputs unchanged.
 // Inputs and outputs must not overlap.

@@ -20,11 +20,13 @@ Includes keys, hashes, cards, permissions, and vouchers.
 [Owner updates](owner.md) add bounded records, signature inputs, and deterministic locators.
 
 Permissions use explicit wire fields, independent of native struct padding.
-CONTACT occupies 138 bytes and has no encrypted body; FEED occupies 277 bytes with a 139-byte body.
-Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional encrypted body:139, and signature:64.
+CONTACT occupies 138 bytes and has no encrypted body; FEED occupies 309 bytes with a public 32-byte parent contact hash and a 139-byte body.
+Its fields are giver:32, recipient:32, kind:u16 big-endian, nonce:8, optional FEED contact_hash:32 and encrypted body:139, and signature:64.
 PermissionKind distinguishes CONTACT=1 from FEED=2; unknown kinds and truncated records are rejected.
 hash_perm() hashes those encoded fields through the encrypted body, excluding the signature itself.
-Changing kind therefore changes the registered hash and invalidates the signature.
+Changing kind or parent therefore changes the registered hash and invalidates the signature.
+The FEED parent identifies the CONTACT permission this giver issued to this holder.
+Nodes can check that owner-scoped CONTACT hash without reading the encrypted feed IDs.
 The shared codec treats the body as opaque; its [client-only encoding and encryption](../client/permissions.md) remain separate from common.
 marshal_perm() requires space for the selected kind and returns the bytes written, or zero on failure.
 unmarshal_perm() consumes one permission prefix and returns its length, leaving trailing message fields for the caller.
@@ -32,8 +34,8 @@ unmarshal_perm() leaves its output unchanged on failure.
 
 [Inbox records](../../common/include/sz_common/inbox.h) use kind:u16 big-endian followed by a type-specific payload.
 There is no generic length field or padding.
-Invitation kind 1 carries the existing signed 255-byte invitation; reply kind 2 adds its 277-byte FEED permission.
-Their total record sizes are 257 and 534 bytes, respectively.
+Invitation kind 1 carries the existing signed 255-byte invitation; reply kind 2 adds its 309-byte FEED permission.
+Their total record sizes are 257 and 566 bytes, respectively.
 parse_inbox_message() returns one record's consumed length, zero for incomplete input, or -1 for invalid/unsupported kinds.
 Callers advance their cursor only on success and retain incomplete bytes for another call.
 Parsing copies retained fields and leaves output unchanged on incomplete/invalid input.

@@ -211,6 +211,8 @@ static Perm invitation_reply(struct Client* cli) {
     assert(opened.source_feed_id.b[0] == 7);
     HashT contact_hash = hash_perm(&cli->contacts.contacts[0].received_permission);
     assert(hash_is_equal(&opened.contact_hash, &contact_hash));
+    assert(hash_is_equal(&permission.contact_hash,
+        &cli->contacts.contacts[0].issued_contact_permission_hash));
     sodium_memzero(&rx, sizeof(rx));
     sodium_memzero(&tx, sizeof(tx));
     return permission;
@@ -501,6 +503,34 @@ static void prepared_invitations(void) {
     destroy(cli);
 }
 
+static void replaced_contact_permission(void) {
+    struct Client* cli = setup();
+    Perm old = invitation_reply(cli);
+    Contact* contact = cli->contacts.contacts;
+    HashT old_hash = hash_perm(&old);
+    contact->issued_feed_permission_hashes[0] = old_hash;
+
+    Perm renewed;
+    assert(create_contact_permission(&renewed, &cli->keys, &alice.pub) == 0);
+    contact->issued_contact_permission_hash = hash_perm(&renewed);
+    assert(!hash_is_equal(&old.contact_hash, &contact->issued_contact_permission_hash));
+    assert(valid_signature(&cli->keys.pub, &old.signature, &old_hash));
+
+    // Even the retry path must deny an old child after its CONTACT permission is replaced.
+    FeedPermissionRegistration registration = {0};
+    assert(feed_permission_register(cli, &registration, &old, registered, &callbacks) == CLIENT_DENIED);
+    assert(!registration.request && !uploads && !registrations && !callbacks);
+
+    Perm fresh = invitation_reply(cli);
+    assert(hash_is_equal(&fresh.contact_hash, &contact->issued_contact_permission_hash));
+    HashT fresh_hash = hash_perm(&fresh);
+    assert(!hash_is_equal(&fresh_hash, &old_hash));
+    assert(feed_permission_register(cli, &registration, &fresh, registered, &callbacks) == CLIENT_OK);
+    assert(client_cancel_request(cli, registration.request) == CLIENT_OK);
+    assert(callbacks == 1 && completion == CLIENT_ERR);
+    destroy(cli);
+}
+
 static void rejected_preparations(void) {
     for (int reason = 0; reason < 7; reason++) {
         struct Client* cli = setup();
@@ -545,6 +575,7 @@ int main(void) {
     rejected_invitations();
     selected_destination();
     prepared_invitations();
+    replaced_contact_permission();
     rejected_preparations();
     return 0;
 }

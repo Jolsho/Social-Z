@@ -18,8 +18,8 @@ static size_t associated_data(uint8_t* ad, const Perm* permission) {
     uint8_t wire[FEED_PERMISSION_SIZE];
     assert(marshal_perm(wire, permission) == sizeof(wire));
     memcpy(ad, domain, sizeof(domain) - 1);
-    memcpy(ad + sizeof(domain) - 1, wire, 74);
-    return sizeof(domain) - 1 + 74;
+    memcpy(ad + sizeof(domain) - 1, wire, FEED_PERMISSION_PREFIX_SIZE);
+    return sizeof(domain) - 1 + FEED_PERMISSION_PREFIX_SIZE;
 }
 
 static void reject_body(const Perm* permission, const Key* key) {
@@ -42,7 +42,7 @@ static void round_trip(PermissionKind kind) {
     assert(memcmp(giver_tx.b, recipient_rx.b, KEY_SIZE) == 0);
 
     Perm permission = {
-        .giver = giver.pub, .recipient = recipient.pub, .kind = kind, .nonce = {{3}},
+        .giver = giver.pub, .recipient = recipient.pub, .kind = kind, .nonce = {{3}}, .contact_hash = {{4}},
     };
     PermissionBody body = {0};
     uint8_t expected[PLAINTEXT_SIZE] = {0};
@@ -59,11 +59,11 @@ static void round_trip(PermissionKind kind) {
     assert(marshal_perm(before, &permission) == sizeof(before));
     assert(encrypt_permission_body(&permission, &body, &giver_tx) == 0);
     assert(marshal_perm(wire, &permission) == sizeof(wire));
-    assert(memcmp(wire, before, 74) == 0);
-    assert(memcmp(wire + 213, before + 213, SIGNATURE_SIZE) == 0);
+    assert(memcmp(wire, before, FEED_PERMISSION_PREFIX_SIZE) == 0);
+    assert(memcmp(wire + 245, before + 245, SIGNATURE_SIZE) == 0);
 
     // Inspect the exact plaintext using the existing generic decryptor.
-    uint8_t raw[PERM_DATA_SIZE], ad[sizeof(domain) - 1 + 74];
+    uint8_t raw[PERM_DATA_SIZE], ad[sizeof(domain) - 1 + FEED_PERMISSION_PREFIX_SIZE];
     memcpy(raw, permission.data, sizeof(raw));
     size_t ad_size = associated_data(ad, &permission);
     CryptCtx crypto = {0};
@@ -110,13 +110,14 @@ static void tampered_permissions(void) {
         changed.data[i] ^= 1;
         reject_body(&changed, &key);
     }
-    for (int field = 0; field < 4; field++) {
+    for (int field = 0; field < 5; field++) {
         Perm changed = permission;
         switch (field) {
             case 0: changed.giver.b[0] ^= 1; break;
             case 1: changed.recipient.b[0] ^= 1; break;
             case 2: changed.kind = PERMISSION_CONTACT; break;
             case 3: changed.nonce.b[0] ^= 1; break;
+            case 4: changed.contact_hash.b[0] ^= 1; break;
         }
         reject_body(&changed, &key);
     }
@@ -135,7 +136,7 @@ static void malformed_plaintext(void) {
             case 2: plaintext[0] = 1; break;
             case 3: break; // Correct bytes, but a non-final encrypted record.
         }
-        uint8_t ad[sizeof(domain) - 1 + 74];
+        uint8_t ad[sizeof(domain) - 1 + FEED_PERMISSION_PREFIX_SIZE];
         size_t ad_size = associated_data(ad, &permission);
         CryptCtx crypto = {0};
         assert(crypt_init_encrypt(&crypto, permission.data, &key) == 0);

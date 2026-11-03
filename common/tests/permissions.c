@@ -10,7 +10,7 @@
 
 static void exact_format(void) {
     Perm permission = {.kind = PERMISSION_FEED};
-    uint8_t expected[277] = {0};
+    uint8_t expected[309] = {0};
     expected[65] = 2; // Public kind is a big-endian u16, not the native enum representation.
     for (size_t i = 0; i < KEY_SIZE; i++) {
         permission.giver.b[i] = expected[i] = (uint8_t)i;
@@ -19,11 +19,14 @@ static void exact_format(void) {
     for (size_t i = 0; i < NONCE_SIZE; i++) {
         permission.nonce.b[i] = expected[66 + i] = (uint8_t)(0x80 + i);
     }
+    for (size_t i = 0; i < HASH_SIZE; i++) {
+        permission.contact_hash.b[i] = expected[74 + i] = (uint8_t)(0xc0 + i);
+    }
     for (size_t i = 0; i < PERM_DATA_SIZE; i++) {
-        permission.data[i] = expected[74 + i] = (uint8_t)i;
+        permission.data[i] = expected[106 + i] = (uint8_t)i;
     }
     for (size_t i = 0; i < SIGNATURE_SIZE; i++) {
-        permission.signature.b[i] = expected[213 + i] = (uint8_t)(0xa0 + i);
+        permission.signature.b[i] = expected[245 + i] = (uint8_t)(0xa0 + i);
     }
 
     uint8_t wire[FEED_PERMISSION_SIZE];
@@ -51,6 +54,7 @@ static void exact_format(void) {
     padded.recipient = permission.recipient;
     padded.kind = permission.kind;
     padded.nonce = permission.nonce;
+    padded.contact_hash = permission.contact_hash;
     memcpy(padded.data, permission.data, PERM_DATA_SIZE);
     padded.signature = permission.signature;
     assert(marshal_perm(wire, &padded) == sizeof(wire));
@@ -65,6 +69,8 @@ static void exact_format(void) {
     assert(memcmp(contact + 74, permission.signature.b, SIGNATURE_SIZE) == 0);
     assert(unmarshal_perm(contact, sizeof(contact), &decoded) == sizeof(contact));
     assert(decoded.kind == PERMISSION_CONTACT);
+    const HashT empty = {0};
+    assert(hash_is_equal(&decoded.contact_hash, &empty));
     for (size_t i = 0; i < PERM_DATA_SIZE; i++) {
         assert(decoded.data[i] == 0);
     }
@@ -74,7 +80,9 @@ static void exact_format(void) {
     expected_hash = hash_finalize(&hasher);
     actual_hash = hash_perm(&permission);
     assert(hash_is_equal(&actual_hash, &expected_hash));
-    permission.data[0] ^= 1; // Unused CONTACT storage is neither encoded nor signed.
+    // Unused CONTACT fields are neither encoded nor signed.
+    permission.data[0] ^= 1;
+    permission.contact_hash.b[0] ^= 1;
     actual_hash = hash_perm(&permission);
     assert(hash_is_equal(&actual_hash, &expected_hash));
 }
@@ -123,7 +131,7 @@ static void signed_fields(PermissionKind kind) {
     assert(sign_hash(&identity.priv, &permission.signature, &original) == 0);
     assert(valid_signature(&identity.pub, &permission.signature, &original));
 
-    for (int field = 0; field < (kind == PERMISSION_FEED ? 5 : 4); field++) {
+    for (int field = 0; field < (kind == PERMISSION_FEED ? 6 : 4); field++) {
         Perm changed = permission;
         switch (field) {
             case 0: changed.giver.b[0] ^= 1; break;
@@ -132,7 +140,8 @@ static void signed_fields(PermissionKind kind) {
                 changed.kind = kind == PERMISSION_CONTACT ? PERMISSION_FEED : PERMISSION_CONTACT;
                 break;
             case 3: changed.nonce.b[0] ^= 1; break;
-            case 4: changed.data[PERM_DATA_SIZE - 1] ^= 1; break;
+            case 4: changed.contact_hash.b[0] ^= 1; break;
+            case 5: changed.data[PERM_DATA_SIZE - 1] ^= 1; break;
         }
         HashT hash = hash_perm(&changed);
         assert(!hash_is_equal(&hash, &original));
