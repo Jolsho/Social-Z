@@ -43,7 +43,8 @@ hash_voucher() hashes "sz/voucher" without its terminator, then the complete rec
 This covers the identities, package hash and size, expiry, permission binding, and encrypted key.
 marshal_voucher_prefix() exposes the same public bytes for client encryption's associated data.
 marshal_voucher() needs VOUCHER_SIZE bytes; unmarshal_voucher() consumes one bounded prefix and copies its fields.
-The codec does not decrypt or verify authorization; client key wrapping and delivery remain to be connected.
+The codec does not decrypt or verify authorization.
+Client [voucher helpers](../client/feed.md#vouchers) wrap and open the package key; delivery remains to be connected.
 
 [Inbox records](../../common/include/sz_common/inbox.h) use kind:u16 big-endian followed by a type-specific payload.
 There is no generic length field or padding.

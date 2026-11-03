@@ -180,7 +180,7 @@ A Bob-signed reply alone cannot authorize an invitation Alice never signed.
 Repeated replies and multiple distinct permissions for one invitation are allowed.
 Alice handles duplicate permission records through recipient-list updates; invitations need no acceptance receipts or single-use tracking.
 Shared inbox records prefix invitations and replies with an InboxKind enum; their parser returns the consumed record length.
-Voucher delivery will use the same inbox once its canonical payload is defined.
+Voucher records use the same inbox under kind 3; transport and handling remain to be connected.
 There is no individual invitation cancellation before expiry; removing its feed or changing its contact relationship invalidates acceptance.
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.
 Invitation expiry does not become an expiry on an already stored FEED permission.
@@ -201,6 +201,26 @@ Otherwise CLIENT_OK queues the existing page save; its callback reports acknowle
 A failed upload leaves live recipients unchanged; retry acceptance with fresh time if still unexpired.
 Expiry is checked when queuing the save; an accepted upload need not finish before the deadline.
 Keep collection/contact/recipient edits serialized through the save callback.
+
+## Vouchers
+
+The private client helpers are [voucher.h](../../client/src/feed/voucher.h) and voucher.c.
+Fill a Voucher with recipient, package ciphertext hash and size, expiry, and the selected FEED permission hash.
+seal_voucher() fills the sender, wraps the existing package key, then signs the completed voucher.
+Supply the sender's key pair, package key, and peer transmit key.
+The caller validates the selected permission and chooses expiry before sealing.
+Each call uses a fresh stream header; the package bytes and their key stay unchanged.
+The encrypted subsection contains only the 32-byte package key.
+Its additional data is "sz/voucher" without its terminator, followed by the canonical public voucher prefix.
+Changing public fields requires wrapping and signing again.
+
+open_voucher() takes expected sender and recipient keys, fresh UTC seconds, and the matching receive key.
+It checks identities, signature, and expiry before returning the authenticated package key.
+VOUCHER_DENIED means now >= expires_at; VOUCHER_ERROR means invalid input, signature, or ciphertext.
+Both functions reject zero package size and leave outputs unchanged on failure.
+They allocate nothing, retain no pointers, and clear temporary key material.
+Permission registration, current contact-parent validity, and private feed routing remain caller checks.
+Publication, inbox handling, and saving the recovered key in feed metadata remain to be connected.
 
 ## Creating a feed
 

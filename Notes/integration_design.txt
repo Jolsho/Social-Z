@@ -446,7 +446,11 @@ PERMISSIONS AND VOUCHERS
     Notify affected peers of cancellation and retry undelivered notices.
     Local enforcement does not wait for remote acknowledgement.
     Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
-    Canonical permission and voucher encoding is implemented; client voucher key wrapping remains unfinished.
+    Canonical permission and voucher encoding and client key wrapping are implemented.
+    seal_voucher wraps the existing package key with a fresh stream header and signs the completed voucher.
+    open_voucher checks expected identities, signature, expiry, and key authentication before returning the key.
+    Both helpers use caller-owned storage without allocation; permission/routing checks belong to their caller.
+    Publication and inbox handling remain to be connected to these helpers.
     Legacy FS readers use the canonical voucher but still await owner-scoped registry and parent checks.
     Node compilation, including FS permission readers, is verified in the Linux ARM64 Docker build.
     Development/linux documents the compiler environment; native macOS node builds remain unsupported.
