@@ -179,3 +179,6 @@ target_link_libraries(sz_recipient_save_test PRIVATE sodium blake3)
 
 sz_add_test(client feed_permission_register feed_permission_register.c ${client_sources})
 target_link_libraries(sz_feed_permission_register_test PRIVATE sodium blake3)
+
+sz_add_test(client contact_remove contact_remove.c ../src/contacts/contact_remove.c ${client_sources})
+target_link_libraries(sz_contact_remove_test PRIVATE sodium blake3)

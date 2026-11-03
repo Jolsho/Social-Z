@@ -16,7 +16,8 @@ typedef enum VoucherResult {
 // Fill recipient, package hash/size, expiry, and FEED permission hash before sealing.
 // Sets sender, wraps the existing package key with a fresh stream header, then signs the voucher.
 // shared_key is the sender's transmit key for this recipient; no key exchange happens here.
-// The caller validates the selected permission and chooses expiry before calling.
+// Supply public fields from already validated state and choose expiry before calling.
+// Permission validation belongs at recipient-list admission/updates, not in this per-voucher helper.
 VoucherResult seal_voucher(
     Voucher* voucher, const KeyPair* sender, const Key* package_key, const Key* shared_key
 );

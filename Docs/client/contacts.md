@@ -88,6 +88,29 @@ Immediate errors queue no callback; later completion uses the callback supplied 
 Serialize saves and other edits to the same page until completion; concurrent replacement ordering is not implemented.
 Serialize all list membership changes while a new contact save is pending.
 
+## Removing a contact
+
+[contact_remove()](../../client/src/contacts/contact_remove.h) takes a peer key and zeroed caller-owned ContactRemoval.
+It revokes our issued CONTACT hash first, then our issued FEED hashes in batches that fit the networking pool.
+The contact and its revocation hashes stay available until removal finishes.
+
+The operation reloads each feed's complete recipient-page range, one feed at a time.
+It linearly removes that peer from every page, compacts the existing typed arrays, and saves only changed pages.
+Only an acknowledged cleaned range replaces the corresponding live recipient list.
+An emptied page keeps its number and directory range; a missing new [0, 0] list remains empty.
+Finally it saves the contact page without the peer and removes the live contact after STORED.
+Other contacts on that page remain intact; an empty contact page is still saved under its existing label.
+
+Keep ContactRemoval stable through its callback and use removal.request to cancel the current request.
+Serialize publication, collection/directory changes, and contact/recipient edits until the callback.
+The callback sees request=0 and reports CLIENT_PARSE_DONE only after all required acknowledgements.
+Failures and cancellation keep the live contact; earlier acknowledged revocations and page writes remain in effect.
+Call contact_remove() again to retry; it repeats idempotent revocations and reloads the stored recipient pages.
+The operation releases its staging on either outcome and needs no separate destroy call.
+Immediate errors queue no callback; an absent contact reports CLIENT_NOT_FOUND.
+All byte snapshots use the existing page upload paths and their pool-first allocation rules.
+The node permission/blob handlers still need integration before this works against a live node.
+
 ## QR permission exchange
 
 contact_exchange_begin() takes the expected peer public key and caller-owned ContactExchange state.

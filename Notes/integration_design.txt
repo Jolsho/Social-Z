@@ -319,6 +319,13 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Without that active contact permission, the peer cannot use feed grants to bypass contact admission.
     Removing a contact invalidates all feed permissions associated with that contact relationship.
     Remove that peer and its permissions from every local feed-recipient list; stop deliveries under invalidated grants.
+    Do this cleanup during contact removal: load each feed's recipient pages, scan them, and save only changed pages.
+    Compact each changed page once; keep the existing page ranges even when a page becomes empty.
+    Complete the contact removal after the required revocations and page saves succeed.
+    Keep publication and contact/recipient edits serialized until removal completes or fails.
+    No pending-removal batch or per-publication contact lookup is planned.
+    Client contact_remove implements this sequence with existing revocation requests and page GET/PUTs.
+    Failed attempts keep the contact; retries reload stored ranges and preserve earlier acknowledged changes.
     Re-adding the contact requires fresh grants and feed invitations; old feed permissions must never become valid again.
     Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
     Retain pending revocation hashes until the node acknowledges removal.
@@ -525,6 +532,12 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Revisit with node integration; keep the current request protocol unchanged for now.
     Explicit retries retain exact ciphertext and restart the failed upload from byte zero.
     Voucher publication remains unfinished.
+    Publication consumes trusted permissions validated during invitation acceptance and saved in private recipient pages.
+    Do not reverify their signatures or decrypt their routing bodies for every voucher.
+    Contact/permission maintenance must invalidate stale recipient entries; serialize those edits with publication iteration.
+    Derive peer keys once per recipient while preparing that recipient's vouchers, then reuse them.
+    Fill public voucher fields in the recipient loop and call seal_voucher directly; no extra preparation wrapper is needed.
+    Retries reuse the exact sealed voucher bytes rather than encrypting and signing them again.
     Prepare the package locally to obtain its hash before saving its reference.
     Stage bounded uploads and verify exact hashes and lengths before committing their content.
     Track pending voucher delivery alongside publication so failures can be retried.
