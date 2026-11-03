@@ -93,22 +93,38 @@ size_t marshal_perm(uint8_t* out, const Perm* p);
 size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p);
 
 
-#define VOUCH_DATA_SIZE 256
+// One 32-byte package key, encrypted with a 24-byte stream header and 17-byte final tag.
+#define VOUCHER_KEY_SIZE 73
+#define VOUCHER_PREFIX_SIZE (4 + 2 * KEY_SIZE + 2 * HASH_SIZE + 16)
+#define VOUCHER_SIZE (VOUCHER_PREFIX_SIZE + VOUCHER_KEY_SIZE + SIGNATURE_SIZE)
+
 typedef struct Voucher {
-    Key         to;
-    Key         from;
+    Key sender;
+    Key recipient;
+    HashT package_hash; // Ciphertext hash; also the post identity.
+    uint64_t package_size; // Ciphertext bytes.
+    uint64_t expires_at; // UTC seconds; deny at now >= expires_at.
+    HashT permission_hash; // FEED permission authorizing delivery to this recipient.
+    uint8_t encrypted_key[VOUCHER_KEY_SIZE];
+    Signature signature;
+} Voucher;
 
-    HashT       file_hash;
-    size_t      file_size;
-    time_t      expiration;
+// Wire: version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
+// package_size:u64, expires_at:u64, permission_hash:32, encrypted_key:73, signature:64.
+// Integers are big-endian. The 285-byte record contains no native padding or feed IDs.
+// Codecs copy without allocation, signature verification, decryption, or admission checks.
+// Marshal needs VOUCHER_SIZE bytes. Parse consumes one prefix, leaving trailing fields untouched.
+// Return bytes written/consumed, or zero on failure; failure leaves output unchanged.
+// Inputs and outputs must not overlap.
+size_t marshal_voucher(uint8_t* out, const Voucher* voucher);
+size_t unmarshal_voucher(const uint8_t* bytes, size_t size, Voucher* voucher);
 
-    unsigned char   data[VOUCH_DATA_SIZE];
-    Signature       signature;
+// Hash "sz/voucher" (no NUL), then every canonical field except the signature.
+HashT hash_voucher(const Voucher* voucher);
 
-} __attribute__((aligned(8))) Voucher;
-HashT hash_voucher(Voucher* v);
-size_t marshal_voucher(uint8_t* pb, Voucher* v);
-size_t unmarshal_voucher(uint8_t* pb, Voucher* v);
+// Encode the public prefix for wire output and encryption's associated data.
+// The caller supplies VOUCHER_PREFIX_SIZE bytes and valid, non-overlapping inputs.
+void marshal_voucher_prefix(uint8_t* out, const Voucher* voucher);
 
 #ifdef __cplusplus
 }

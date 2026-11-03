@@ -92,7 +92,7 @@ void FS::handle_outbound() {
         if (lseek(s.file->fd, s.byte_count,  SEEK_SET) < 0) {
             handle_err({
                 .code = E_INTERNAL,
-                .key = s.voucher.to,
+                .key = s.voucher.recipient,
                 .msg = "Failed to seek in file to outbound session."
             }, (Actors)s.actor);
 
@@ -131,7 +131,7 @@ void FS::handle_outbound() {
             handle_err({
                 .r = n,
                 .code = E_INTERNAL,
-                .key = s.voucher.to,
+                .key = s.voucher.recipient,
                 .msg = "Failed to read chunk from file to outbound session."
             }, (Actors)s.actor);
 

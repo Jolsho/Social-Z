@@ -26,6 +26,10 @@ sz_add_test(common permissions permissions.c ../src/codec/fs.c
     ../src/crypto/crypto.c ../src/hash/hash.c)
 target_link_libraries(sz_permissions_test PRIVATE sodium blake3)
 
+sz_add_test(common vouchers vouchers.c ../src/codec/fs.c
+    ../src/crypto/crypto.c ../src/hash/hash.c)
+target_link_libraries(sz_vouchers_test PRIVATE sodium blake3)
+
 sz_add_test(common inbox inbox.c ../src/codec/inbox.c ../src/codec/invitation.c
     ../src/codec/fs.c ../src/hash/hash.c)
 target_link_libraries(sz_inbox_test PRIVATE blake3)

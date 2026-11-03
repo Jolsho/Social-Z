@@ -83,21 +83,61 @@ HashT hash_perm(const Perm* p) {
     return hash_finalize(&h);
 }
 
-size_t marshal_voucher(uint8_t* pb, Voucher* v) {
-    memcpy(pb, v, sizeof(Voucher));
-    return sizeof(Voucher);
-}
-size_t unmarshal_voucher(uint8_t* pb, Voucher* v) {
-    memcpy(v, pb, sizeof(Voucher));
-    return sizeof(Voucher);
-}
-HashT hash_voucher(Voucher* v) {
-    Hasher h = new_hasher();
-    hash_update(&h, v->to.b, KEY_SIZE);
-    hash_update(&h, v->from.b, KEY_SIZE);
-    hash_update(&h, v->file_hash.b, HASH_SIZE);
+void marshal_voucher_prefix(uint8_t* out, const Voucher* voucher) {
+    const uint8_t header[4] = {0, 1, 0, 9}; // Big-endian version 1, voucher kind 9.
+    memcpy(out, header, sizeof(header));
+    memcpy(out + 4, voucher->sender.b, KEY_SIZE);
+    memcpy(out + 36, voucher->recipient.b, KEY_SIZE);
+    memcpy(out + 68, voucher->package_hash.b, HASH_SIZE);
 
-    hash_update(&h, (uint8_t*)(&v->expiration), sizeof(time_t));
-    hash_update(&h, v->data, VOUCH_DATA_SIZE);
-    return hash_finalize(&h);
+    // Size and expiry have fixed wire widths, independent of size_t and time_t.
+    for (size_t i = 0; i < 8; i++) {
+        out[107 - i] = (uint8_t)(voucher->package_size >> (8 * i));
+        out[115 - i] = (uint8_t)(voucher->expires_at >> (8 * i));
+    }
+    memcpy(out + 116, voucher->permission_hash.b, HASH_SIZE);
+}
+
+size_t marshal_voucher(uint8_t* out, const Voucher* voucher) {
+    if (!out || !voucher) {
+        return 0;
+    }
+
+    marshal_voucher_prefix(out, voucher);
+    memcpy(out + VOUCHER_PREFIX_SIZE, voucher->encrypted_key, VOUCHER_KEY_SIZE);
+    memcpy(out + VOUCHER_PREFIX_SIZE + VOUCHER_KEY_SIZE, voucher->signature.b, SIGNATURE_SIZE);
+    return VOUCHER_SIZE;
+}
+
+size_t unmarshal_voucher(const uint8_t* bytes, size_t size, Voucher* voucher) {
+    if (!bytes || !voucher || size < VOUCHER_SIZE ||
+        bytes[0] != 0 || bytes[1] != 1 || bytes[2] != 0 || bytes[3] != 9) {
+        return 0;
+    }
+
+    Voucher parsed = {0};
+    memcpy(parsed.sender.b, bytes + 4, KEY_SIZE);
+    memcpy(parsed.recipient.b, bytes + 36, KEY_SIZE);
+    memcpy(parsed.package_hash.b, bytes + 68, HASH_SIZE);
+    for (size_t i = 0; i < 8; i++) {
+        parsed.package_size = (parsed.package_size << 8) | bytes[100 + i];
+        parsed.expires_at = (parsed.expires_at << 8) | bytes[108 + i];
+    }
+    memcpy(parsed.permission_hash.b, bytes + 116, HASH_SIZE);
+    memcpy(parsed.encrypted_key, bytes + VOUCHER_PREFIX_SIZE, VOUCHER_KEY_SIZE);
+    memcpy(parsed.signature.b, bytes + VOUCHER_PREFIX_SIZE + VOUCHER_KEY_SIZE, SIGNATURE_SIZE);
+    *voucher = parsed;
+    return VOUCHER_SIZE;
+}
+
+HashT hash_voucher(const Voucher* voucher) {
+    static const uint8_t domain[] = "sz/voucher";
+    uint8_t prefix[VOUCHER_PREFIX_SIZE];
+    marshal_voucher_prefix(prefix, voucher);
+
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, domain, sizeof(domain) - 1);
+    hash_update(&hasher, prefix, sizeof(prefix));
+    hash_update(&hasher, voucher->encrypted_key, VOUCHER_KEY_SIZE);
+    return hash_finalize(&hasher);
 }

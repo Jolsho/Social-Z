@@ -8,6 +8,16 @@
 
 static InboxMessage example(InboxKind kind) {
     InboxMessage message = {.kind = kind, .permission.kind = PERMISSION_FEED};
+    if (kind == INBOX_VOUCHER) {
+        message.voucher = (Voucher){
+            .sender = {{11}}, .recipient = {{22}}, .package_hash = {{33}},
+            .package_size = UINT64_C(0x0102030405060708),
+            .expires_at = UINT64_C(0x1112131415161718), .permission_hash = {{44}},
+            .encrypted_key = {55}, .signature = {{66}},
+        };
+        return message;
+    }
+
     message.invitation.sender.b[0] = 11;
     message.invitation.recipient.b[0] = 22;
     message.invitation.nonce.b[0] = 33;
@@ -63,13 +73,31 @@ static void exact_format(void) {
     assert(memcmp(wire, expected, INBOX_INVITATION_SIZE) == 0);
     assert(parse_inbox_message(&decoded, wire, INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
     assert(decoded.kind == INBOX_FEED_INVITATION && decoded.permission.kind == 0);
+
+    // Vouchers have their own inner signed format; no invitation or reply permission is appended.
+    message = example(INBOX_VOUCHER);
+    uint8_t voucher_wire[INBOX_VOUCHER_SIZE], voucher_expected[287] = {0, 3};
+    assert(marshal_voucher(voucher_expected + 2, &message.voucher) == VOUCHER_SIZE);
+    assert(marshal_inbox_message(voucher_wire, &message) == sizeof(voucher_wire));
+    assert(memcmp(voucher_wire, voucher_expected, sizeof(voucher_wire)) == 0);
+    assert(parse_inbox_message(&decoded, voucher_wire, sizeof(voucher_wire)) ==
+        (int)sizeof(voucher_wire));
+    memset(voucher_wire, 0, sizeof(voucher_wire));
+    assert(decoded.kind == INBOX_VOUCHER);
+    assert(marshal_inbox_message(voucher_wire, &decoded) == sizeof(voucher_wire));
+    assert(memcmp(voucher_wire, voucher_expected, sizeof(voucher_wire)) == 0);
 }
 
 static void concatenated_records(void) {
-    uint8_t wire[2 * INBOX_INVITATION_SIZE + INBOX_REPLY_SIZE];
-    const InboxKind kinds[] = {INBOX_FEED_INVITATION, INBOX_FEED_REPLY, INBOX_FEED_INVITATION};
+    uint8_t wire[2 * INBOX_INVITATION_SIZE + INBOX_REPLY_SIZE + INBOX_VOUCHER_SIZE];
+    const InboxKind kinds[] = {
+        INBOX_FEED_INVITATION, INBOX_VOUCHER, INBOX_FEED_REPLY, INBOX_FEED_INVITATION,
+    };
+    const size_t sizes[] = {
+        INBOX_INVITATION_SIZE, INBOX_VOUCHER_SIZE, INBOX_REPLY_SIZE, INBOX_INVITATION_SIZE,
+    };
     size_t written = 0;
-    for (size_t i = 0; i < 3; i++) {
+    for (size_t i = 0; i < 4; i++) {
         InboxMessage message = example(kinds[i]);
         message.invitation.nonce.b[0] = (uint8_t)i;
         written += marshal_inbox_message(wire + written, &message);
@@ -77,11 +105,15 @@ static void concatenated_records(void) {
     assert(written == sizeof(wire));
 
     size_t cursor = 0;
-    for (size_t i = 0; i < 3; i++) {
+    for (size_t i = 0; i < 4; i++) {
         InboxMessage message;
         int consumed = parse_inbox_message(&message, wire + cursor, sizeof(wire) - cursor);
-        assert(consumed == (kinds[i] == INBOX_FEED_REPLY ? INBOX_REPLY_SIZE : INBOX_INVITATION_SIZE));
-        assert(message.kind == kinds[i] && message.invitation.nonce.b[0] == i);
+        assert(consumed == (int)sizes[i] && message.kind == kinds[i]);
+        if (message.kind == INBOX_VOUCHER) {
+            assert(message.voucher.package_size == UINT64_C(0x0102030405060708));
+        } else {
+            assert(message.invitation.nonce.b[0] == i);
+        }
         cursor += (size_t)consumed;
     }
     assert(cursor == written);
@@ -89,7 +121,7 @@ static void concatenated_records(void) {
 
 static void partial_and_invalid_records(void) {
     uint8_t wire[INBOX_REPLY_SIZE];
-    for (int kind = INBOX_FEED_INVITATION; kind <= INBOX_FEED_REPLY; kind++) {
+    for (int kind = INBOX_FEED_INVITATION; kind <= INBOX_VOUCHER; kind++) {
         InboxMessage message = example((InboxKind)kind);
         size_t size = marshal_inbox_message(wire, &message);
         InboxMessage output;
@@ -121,7 +153,7 @@ static void partial_and_invalid_records(void) {
     assert(parse_inbox_message(&output, wire, sizeof(wire)) == -1);
     assert(memcmp(&output, &before, sizeof(output)) == 0);
 
-    const uint16_t invalid[] = {0, INBOX_VOUCHER, 4, 256, UINT16_MAX};
+    const uint16_t invalid[] = {0, 4, 256, UINT16_MAX};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
         wire[0] = (uint8_t)(invalid[i] >> 8);
         wire[1] = (uint8_t)invalid[i];
@@ -137,7 +169,7 @@ static void rejected_writes(void) {
     uint8_t wire[INBOX_REPLY_SIZE], before[INBOX_REPLY_SIZE];
     memset(wire, 0xa5, sizeof(wire));
     memcpy(before, wire, sizeof(wire));
-    InboxMessage message = example(INBOX_VOUCHER);
+    InboxMessage message = example((InboxKind)4);
     assert(marshal_inbox_message(wire, &message) == 0);
     assert(memcmp(wire, before, sizeof(wire)) == 0);
     message.kind = (InboxKind)0;

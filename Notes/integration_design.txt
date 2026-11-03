@@ -353,9 +353,10 @@ AGREED: NODE INBOX
     Preserve the signed invitation or reply payload, including permissions being delivered as content.
     After login, the client can request its inbox and parse and handle the stored message kinds.
     Each stored record is kind:u16 big-endian followed by its type-specific payload, without a generic length or padding.
-    Shared parse_inbox_message dispatches invitation=1 and reply=2, returning consumed bytes, zero for incomplete input, or -1 for invalid input.
+    Shared parse_inbox_message dispatches invitation=1, reply=2, and voucher=3.
+    It returns consumed bytes, zero for incomplete input, or -1 for invalid input.
     Invitations carry the existing 255-byte record; replies add the existing 309-byte FEED permission.
-    Voucher kind=3 is reserved for the same inbox; its canonical payload and parser remain to be defined.
+    Vouchers carry the canonical 285-byte signed record, totaling 287 bytes with their inbox kind.
     Stop on invalid or unknown kinds instead of guessing a cursor advance; do not acknowledge unhandled records.
     The shared codec copies records without allocation or crypto checks; invitation decryption and private feed routing stay client-side.
     PROPOSED: use canonical retained message hashes for duplicate insertion, independently of transport wrapping.
@@ -370,7 +371,7 @@ AGREED: NODE INBOX
     Bound reads so neither node nor client must assemble the entire inbox in memory.
     Each returned group supplies its authorizing permission once so a read batch can be validated independently.
     A node-wide storage budget also limits the total across accounts.
-    OPEN: define the grouped batch codec and canonical voucher payload after the parent binding.
+    OPEN: define the grouped batch codec around the existing inbox message records.
     OPEN: define bounded inbox reads, owner authentication, and explicit removal by message hash after processing or dismissal.
     Reading or notifying alone should not silently discard unprocessed messages; acknowledgement details remain to be settled.
 
@@ -417,6 +418,10 @@ PERMISSIONS AND VOUCHERS
     Its node-readable part binds issuer, recipient, post/package identity, size, and permission.
     Keep feed-specific routing private; the receiving client checks it against the decrypted permission.
     Its encrypted subsection contains only the package key, encrypted with the recipient's shared key.
+    The canonical record is version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
+    package_size:u64, expires_at:u64, permission_hash:32, encrypted_key:73, and signature:64.
+    Integers are big-endian; size counts ciphertext bytes and expiry uses UTC seconds.
+    hash_voucher signs the "sz/voucher" domain and all encoded fields except the signature.
     Vouchers do not duplicate creation time or blob count from the package header.
     Use a fresh nonce for each encrypted key subsection.
     The sender signature binds both portions; the node never needs the package key.
@@ -441,8 +446,8 @@ PERMISSIONS AND VOUCHERS
     Notify affected peers of cancellation and retry undelivered notices.
     Local enforcement does not wait for remote acknowledgement.
     Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
-    Define canonical permission/voucher encoding before replacing existing native-layout codecs.
-    Permission encoding is implemented; voucher encoding remains native-layout.
+    Canonical permission and voucher encoding is implemented; client voucher key wrapping remains unfinished.
+    Legacy FS readers use the canonical voucher but still await owner-scoped registry and parent checks.
     Node compilation, including FS permission readers, is verified in the Linux ARM64 Docker build.
     Development/linux documents the compiler environment; native macOS node builds remain unsupported.
 
@@ -539,7 +544,7 @@ OPEN DECISIONS
     Which old owner-update revision rules remain useful under generic blob operations?
     What are username normalization, uniqueness, registration, recovery, and home-node lookup rules?
     What is the first package blob's text and attachment-reference format?
-    Define signed permission/voucher fields, recipient redemption proof, and the package's owner-scoped locator.
+    Define recipient redemption proof and the package's owner-scoped locator.
     How does the client acknowledge a saved feed entry and trigger package exchange?
     Define durable duplicate lookup and grant/cancellation recovery across restarts.
     How does Feed report missing pages and schedule their retrieval?

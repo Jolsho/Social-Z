@@ -32,6 +32,19 @@ marshal_perm() requires space for the selected kind and returns the bytes writte
 unmarshal_perm() consumes one permission prefix and returns its length, leaving trailing message fields for the caller.
 unmarshal_perm() leaves its output unchanged on failure.
 
+Vouchers use a fixed 285-byte signed record.
+Its public prefix is version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
+package_size:u64, expires_at:u64, and permission_hash:32.
+Both integers are big-endian; size counts package ciphertext bytes and expiry uses UTC seconds.
+The prefix is followed by encrypted_key:73 and signature:64.
+The encrypted subsection holds only the package key, using a fresh 24-byte stream header and a 17-byte final tag.
+Feed IDs remain in the referenced FEED permission's private body.
+hash_voucher() hashes "sz/voucher" without its terminator, then the complete record except its signature.
+This covers the identities, package hash and size, expiry, permission binding, and encrypted key.
+marshal_voucher_prefix() exposes the same public bytes for client encryption's associated data.
+marshal_voucher() needs VOUCHER_SIZE bytes; unmarshal_voucher() consumes one bounded prefix and copies its fields.
+The codec does not decrypt or verify authorization; client key wrapping and delivery remain to be connected.
+
 [Inbox records](../../common/include/sz_common/inbox.h) use kind:u16 big-endian followed by a type-specific payload.
 There is no generic length field or padding.
 Invitation kind 1 carries the existing signed 255-byte invitation; reply kind 2 adds its 309-byte FEED permission.
@@ -40,7 +53,8 @@ parse_inbox_message() returns one record's consumed length, zero for incomplete 
 Callers advance their cursor only on success and retain incomplete bytes for another call.
 Parsing copies retained fields and leaves output unchanged on incomplete/invalid input.
 Neither codec allocates or verifies cryptography; admission and handling remain separate.
-Voucher kind 3 is reserved for this inbox, pending its canonical wire format and parser.
+Voucher kind 3 carries the canonical voucher, totaling 287 bytes with its inbox kind.
+The reply permission and voucher share storage in InboxMessage because their kinds are mutually exclusive.
 The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
 Private invitation bodies, encryption, and client-state checks remain in the client.
 
@@ -121,7 +135,7 @@ The single producer single consumer queue supports communication boundaries.
 - [common/include/sz_common/requests/requests.h](../../common/include/sz_common/requests/requests.h) declares both sides of account retrieval messages.
 - [common/include/sz_common/requests/blob.h](../../common/include/sz_common/requests/blob.h) declares blob locators and mutation signature helpers.
 - [common/include/sz_common/codec.h:67](../../common/include/sz_common/codec.h#L67) defines permission kinds and records.
-- [common/include/sz_common/codec.h:90](../../common/include/sz_common/codec.h#L90) defines voucher records.
+- [Voucher records](../../common/include/sz_common/codec.h) define the canonical fields and codec contracts.
 - [common/src/codec/fs.c:53](../../common/src/codec/fs.c#L53) hashes the signed permission fields.
 - [common/tests/permissions.c](../../common/tests/permissions.c) checks exact bytes, malformed records, and signed fields.
 - [common/src/crypto/crypto.c:26](../../common/src/crypto/crypto.c#L26) signs a hash.

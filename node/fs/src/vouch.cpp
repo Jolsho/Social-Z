@@ -25,7 +25,7 @@ void FS::voucher(const Msg* msg, Error& e) {
     Perm p{};
     size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
     if (!permission_size ||
-        vec_remaining(msg->data) < permission_size + sizeof(Voucher)) {
+        vec_remaining(msg->data) < permission_size + VOUCHER_SIZE) {
         e.code = E_MALFORMED;
         e.msg = "voucher() :: malformed permission";
         return;
@@ -33,7 +33,11 @@ void FS::voucher(const Msg* msg, Error& e) {
     msg->data->c += permission_size;
 
     Voucher v{};
-    unmarshal_voucher(msg->data->c, &v);
+    if (!unmarshal_voucher(msg->data->c, vec_remaining(msg->data), &v)) {
+        e.code = E_MALFORMED;
+        e.msg = "voucher() :: malformed voucher";
+        return;
+    }
 
     if (p.kind != PERMISSION_FEED) {
         e.code = E_UNAUTHORIZED;
@@ -42,7 +46,7 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
 
 
-    if (!locals_.contains(v.to)) {
+    if (!locals_.contains(v.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "voucher() :: Not Local";
         e.key = p.recipient;
@@ -50,8 +54,8 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
 
     if (
-        memcmp(v.from.b, p.recipient.b, KEY_SIZE) != 0 || 
-        memcmp(v.to.b, p.giver.b, KEY_SIZE) != 0
+        memcmp(v.sender.b, p.recipient.b, KEY_SIZE) != 0 ||
+        memcmp(v.recipient.b, p.giver.b, KEY_SIZE) != 0
     ) {
         e.code = E_UNAUTHORIZED;
         e.msg = "voucher() :: voucher not match permission.";
@@ -59,7 +63,17 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
 
     HashT p_hash = hash_perm(&p);
-    if (!valid_signature(&v.to, &p.signature, &p_hash)) {
+    if (!hash_is_equal(&v.permission_hash, &p_hash)) {
+        e.code = E_UNAUTHORIZED;
+        e.msg = "voucher() :: voucher names a different permission";
+        return;
+    }
+    if (static_cast<uint64_t>(time(nullptr)) >= v.expires_at) {
+        e.code = E_VOUCHER_EXPIRED;
+        e.msg = "voucher() :: voucher expired";
+        return;
+    }
+    if (!valid_signature(&v.recipient, &p.signature, &p_hash)) {
         e.code = E_UNAUTHORIZED;
         e.msg = "voucher() :: Fake Perm Signature";
         return;
@@ -98,7 +112,7 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
 
     HashT v_hash = hash_voucher(&v);
-    if (!valid_signature(&v.from, &v.signature, &v_hash)) {
+    if (!valid_signature(&v.sender, &v.signature, &v_hash)) {
         e.code = E_UNAUTHORIZED;
         e.msg = "voucher() :: Fake Voucher Signature";
         return;
@@ -113,7 +127,7 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
     m->priority = PRIORITY_WORK;
     m->too = ACTOR_DB;
-    m->data = grab_buff(buffers_, sizeof(DB_PATH) + HASH_SIZE + sizeof(Voucher));
+    m->data = grab_buff(buffers_, sizeof(DB_PATH) + HASH_SIZE + VOUCHER_SIZE);
 
     DB_PATH db_path = DB_VOUCHER_INSERT;
     vec_write(m->data, &db_path, sizeof(DB_PATH));
@@ -123,23 +137,21 @@ void FS::voucher(const Msg* msg, Error& e) {
 
 
 void FS::redeem_local(const Msg* msg, Error& e) {
-    if (vec_remaining(msg->data) < sizeof(Voucher)) {
+    Voucher v{};
+    if (!unmarshal_voucher(msg->data->c, vec_remaining(msg->data), &v)) {
         e.code = E_MALFORMED;
-        e.msg = "redeem_local() :: msg too small";
+        e.msg = "redeem_local() :: malformed voucher";
         return;
     }
 
-    Voucher v{};
-    unmarshal_voucher(msg->data->c, &v);
-
-    if (!locals_.contains(v.to)) {
+    if (!locals_.contains(v.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "redeem_local() :: Not Local ";
-        e.key = v.from;
+        e.key = v.sender;
         return;
     }
 
-    if (allotted_space < total_fs_size + v.file_size) {
+    if (total_fs_size > allotted_space || v.package_size > allotted_space - total_fs_size) {
         e.code = E_OVERSIZED;
         e.msg = "redeem_local() :: allotted fs space would be exceeded by new file";
         return;
@@ -173,7 +185,7 @@ void FS::redeem_local(const Msg* msg, Error& e) {
             }
             m->priority = PRIORITY_WORK;
             m->too = ACTOR_DB;
-            m->data = grab_buff(buffers_, sizeof(DB_PATH) + sizeof(Voucher));
+            m->data = grab_buff(buffers_, sizeof(DB_PATH) + VOUCHER_SIZE);
             DB_PATH db_path = DB_NEW_BLOB;
             vec_write(m->data, &db_path, sizeof(DB_PATH));
             m->data->len += marshal_voucher(m->data->c, &v);
@@ -188,43 +200,49 @@ void FS::redeem_local(const Msg* msg, Error& e) {
     }
 
     FileHandle ffh {
-        .hash   = v.file_hash,
+        .hash   = v.package_hash,
         .fd     = fd,
-        .size   = v.file_size,
+        .size   = v.package_size,
         .ref_count = 1,
     };
 
     s.file = &ffh;
-    open_files_.insert({v.file_hash, ffh});
+    open_files_.insert({v.package_hash, ffh});
 
 }
 
 /// Someone is redeeming a voucher we sent them.
 void FS::redeem_remote(const Msg* msg, Error& e) {
-    if (vec_remaining(msg->data) < sizeof(Voucher) + SID_SZ) {
+    if (vec_remaining(msg->data) < VOUCHER_SIZE + SID_SZ) {
         e.code = E_MALFORMED;
         e.msg = "redeem_remote() :: msg too small";
         return;
     }
 
     Voucher v{};
-    unmarshal_voucher(msg->data->c, &v);
+    if (!unmarshal_voucher(msg->data->c, vec_remaining(msg->data), &v)) {
+        e.code = E_MALFORMED;
+        e.msg = "redeem_remote() :: malformed voucher";
+        return;
+    }
+    // The session ID follows the encoded voucher, not its native struct layout.
+    msg->data->c += VOUCHER_SIZE;
 
-    if (!locals_.contains(v.from)) {
+    if (!locals_.contains(v.sender)) {
         e.code = E_NOTLOCAL;
         e.msg = "redeem_remote() :: Not Local ";
-        e.key = v.from;
+        e.key = v.sender;
         return;
     }
 
-    if (v.expiration < time(nullptr)) {
+    if (static_cast<uint64_t>(time(nullptr)) >= v.expires_at) {
         e.code = E_VOUCHER_EXPIRED;
         e.msg = std::format("redeem_remote() :: VOUCHER_EXPIRED").c_str();
         return;
     }
 
     HashT v_hash = hash_voucher(&v);
-    if (!valid_signature(&v.from, &v.signature, &v_hash)) {
+    if (!valid_signature(&v.sender, &v.signature, &v_hash)) {
         e.code = E_UNAUTHORIZED;
         e.msg = "redeem_remote() :: Fake Voucher Signature";
         return;
@@ -239,9 +257,9 @@ void FS::redeem_remote(const Msg* msg, Error& e) {
     vec_read(msg->data, session.id.data(), SID_SZ);
 
     FileHandle* fh;
-    auto it = open_files_.find(v.file_hash);
+    auto it = open_files_.find(v.package_hash);
     if (it == open_files_.end()) {
-        std::string path = derive_path(v.file_hash);
+        std::string path = derive_path(v.package_hash);
 
         struct stat st;
         if (stat(path.data(), &st) != 0) {
@@ -258,14 +276,14 @@ void FS::redeem_remote(const Msg* msg, Error& e) {
         }
 
         FileHandle ffh {
-            .hash   = v.file_hash,
+            .hash   = v.package_hash,
             .fd      = fd,
             .size   = static_cast<size_t>(st.st_size),
             .ref_count = 1,
         };
 
         fh = &ffh;
-        open_files_.insert({v.file_hash, ffh});
+        open_files_.insert({v.package_hash, ffh});
 
     } else {
         fh = &it->second;
@@ -361,7 +379,7 @@ void FS::reward(const Msg* msg, Error& e) {
 
         m->priority = PRIORITY_WORK;
         m->too = ACTOR_DB;
-        m->data = grab_buff(buffers_, sizeof(DB_PATH) + sizeof(Voucher));
+        m->data = grab_buff(buffers_, sizeof(DB_PATH) + VOUCHER_SIZE);
         DB_PATH db_path = DB_NEW_BLOB;
         vec_write(m->data, &db_path, sizeof(DB_PATH));
         m->data->len += marshal_voucher(m->data->c, &s.voucher);
