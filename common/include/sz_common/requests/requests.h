@@ -7,6 +7,7 @@
 #include "sz_common/codec.h"
 #include "sz_common/requests/blob.h"
 #include "sz_common/requests/hash_batch.h"
+#include "sz_common/requests/voucher_batch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +25,9 @@ extern "C" {
 #define BLOB_GET_RESPONSE_SIZE 6
 #define HASH_BATCH_RESPONSE_SIZE 6
 
+// Client mutations require a signature verified under the claimed owner's key.
+// Nodes must also check local account eligibility and scope storage to that verified owner.
+// Parsing alone does not authorize a write, deletion, permission edit, or outbox insertion.
 typedef enum RequestKind {
     REQUEST_ACCOUNT = 1,
     REQUEST_BLOB_GET = 2,
@@ -32,6 +36,7 @@ typedef enum RequestKind {
     REQUEST_NEW_PERMISSIONS = 5,
     REQUEST_PUBLISH_VOUCHERS = 6,
     REQUEST_REVOKE_PERMISSIONS = 7,
+    REQUEST_QUEUE_VOUCHERS = 8,
 } RequestKind;
 
 typedef struct Request {
@@ -40,6 +45,7 @@ typedef struct Request {
         char username[ACCOUNT_USERNAME_MAX + 1];
         BlobRequest blob;
         HashBatch hash_batch;
+        VoucherBatch voucher_batch;
     } data;
 } Request;
 
@@ -54,6 +60,8 @@ typedef struct Request {
  * NEW_PERMISSIONS / REVOKE_PERMISSIONS: owner:32, count:u32, hashes:32 each, signature:64.
  * PUBLISH_VOUCHERS: owner:32, count:u32, expires:u64, hashes:32 each, signature:64.
  * Voucher expiry is one UTC timestamp in seconds for the complete batch, encoded big-endian.
+ * QUEUE_VOUCHERS: owner:32, count:u32, then count CONTACT + FEED + voucher submissions, signature:64.
+ * This queues outgoing packets on the sender's node; PUBLISH_VOUCHERS only publishes hashes.
  */
 typedef struct AccountResponseMetadata {
     Key account;
@@ -119,6 +127,8 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 
 // Dispatch a complete request header by its prefix and copy its fields into caller storage.
 // For PUT, pass only the fixed header; transfer the following ciphertext separately.
+// For QUEUE_VOUCHERS, pass only its fixed header.
+// Receive count submissions and the batch signature separately.
 // Usernames are NUL-terminated. Failures leave output unchanged.
 // Input must not overlap output or its hash storage; no input pointers are retained.
 // Parsing checks structure only; verify mutation signatures separately.

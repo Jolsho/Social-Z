@@ -22,6 +22,10 @@ sz_add_test(common hash_batches hash_batches.c ../src/requests/requests.c
     ../src/requests/hash_batch.c ../src/crypto/crypto.c ../src/hash/hash.c)
 target_link_libraries(sz_hash_batches_test PRIVATE sodium blake3)
 
+sz_add_test(common voucher_batch voucher_batch.c ../src/requests/requests.c
+    ../src/requests/voucher_batch.c ../src/codec/fs.c ../src/hash/hash.c ../src/crypto/crypto.c)
+target_link_libraries(sz_voucher_batch_test PRIVATE sodium blake3)
+
 sz_add_test(common permissions permissions.c ../src/codec/fs.c
     ../src/crypto/crypto.c ../src/hash/hash.c)
 target_link_libraries(sz_permissions_test PRIVATE sodium blake3)

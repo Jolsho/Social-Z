@@ -47,6 +47,11 @@ CURRENT IMPLEMENTATION
 
 
 AGREED: REQUESTS AND BLOB AUTHORITY
+    Every client-requested insertion, update, or deletion requires a signature verified under the claimed account key.
+    A supplied public key, successful parsing, or login alone is not authorization to mutate storage.
+    Derive the owner namespace from that verified identity; never mutate another account's records through a caller-selected key.
+    The node also checks local account eligibility and applicable limits before applying the mutation.
+    Shared signature helpers exist; node enforcement of these request contracts remains to be integrated.
     Account retrieval by username is the pre-login special case.
     All other content uses blob retrieval, insertion, and deletion.
     Feeds, packages, voucher lists, and permission lists need no separate content request types.
@@ -442,7 +447,7 @@ PERMISSIONS AND VOUCHERS
     Registration and revocation derive the giver from the verified requesting owner.
     Admission derives the same registry key from the presented permission and verifies its giver and signature.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
-    Reconcile that older publication request with signed voucher delivery before node integration.
+    That older hash-publication request is separate from outgoing signed voucher batches.
     The client's private permission list remains an ordinary encrypted blob.
     The sender presents the complete signed permission with its body still encrypted; the recipient node checks its registered hash.
     The giver is the receiving user; the permission recipient is the authorized sender.
@@ -538,6 +543,17 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Derive peer keys once per recipient while preparing that recipient's vouchers, then reuse them.
     Fill public voucher fields in the recipient loop and call seal_voucher directly; no extra preparation wrapper is needed.
     Retries reuse the exact sealed voucher bytes rather than encrypting and signing them again.
+    Queue outgoing vouchers on the sender's own node in batches of at most 64 packets.
+    Request kind QUEUE_VOUCHERS=8 carries owner:32, count:u32, then count fixed 732-byte packets and signature:64.
+    Each packet carries the full CONTACT permission, FEED permission, and signed voucher.
+    Sign H("sz/voucher-batch" || canonical request header || every packet), excluding NUL and final signature.
+    The sender node verifies the batch signature for a registered local account and applies queue limits.
+    It need not verify individual vouchers or permissions; the receiving node enforces those admission checks.
+    QUEUED acknowledges durable local storage of the entire batch, not delivery to recipients.
+    DENIED or OUTBOX_FULL leaves the outbox unchanged; interrupted requests discard staging.
+    Exact queued packet duplicates consume no extra space and do not extend expiry.
+    The sender node handles forwarding and retries independently of the client's connection.
+    The shared codecs and signature helpers exist; client batching and node outbox storage remain unwired.
     Prepare the package locally to obtain its hash before saving its reference.
     Stage bounded uploads and verify exact hashes and lengths before committing their content.
     Track pending voucher delivery alongside publication so failures can be retried.

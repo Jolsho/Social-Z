@@ -127,6 +127,22 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request) {
     return (size_t)size;
 }
 
+size_t marshal_voucher_batch_request(
+    uint8_t out[VOUCHER_BATCH_HEADER_SIZE], const Request* request
+) {
+    const VoucherBatch* batch = &request->data.voucher_batch;
+    if (request->kind != REQUEST_QUEUE_VOUCHERS ||
+        !batch->count || batch->count > VOUCHER_BATCH_MAX_COUNT) {
+        return 0;
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_QUEUE_VOUCHERS, 2);
+    memcpy(out + 4, batch->owner.b, KEY_SIZE);
+    write_uint(out + 36, batch->count, 4);
+    return VOUCHER_BATCH_HEADER_SIZE;
+}
+
 int parse_request(Request* out, const uint8_t* bytes, size_t size) {
     if (!out || !bytes || size < REQUEST_HEADER_SIZE || read_uint(bytes, 2) != 1) {
         return -1;
@@ -205,6 +221,20 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
         memcpy(batch->owner.b, bytes + 4, KEY_SIZE);
         memcpy(batch->signature.b, hashes + payload_size, SIGNATURE_SIZE);
         batch->count = count;
+        break;
+    }
+    case REQUEST_QUEUE_VOUCHERS: {
+        if (size != VOUCHER_BATCH_HEADER_SIZE) {
+            return -1;
+        }
+
+        uint32_t count = read_uint(bytes + 36, 4);
+        if (!count || count > VOUCHER_BATCH_MAX_COUNT) {
+            return -1;
+        }
+
+        memcpy(out->data.voucher_batch.owner.b, bytes + 4, KEY_SIZE);
+        out->data.voucher_batch.count = count;
         break;
     }
     default:
@@ -325,5 +355,36 @@ int parse_hash_batch_response(
         return -1;
     }
     *status = (HashBatchStatus)value;
+    return 0;
+}
+
+size_t marshal_voucher_batch_response(
+    uint8_t out[VOUCHER_BATCH_RESPONSE_SIZE], VoucherBatchStatus status
+) {
+    if (!out || (status != VOUCHER_BATCH_QUEUED && status != VOUCHER_BATCH_DENIED &&
+        status != VOUCHER_BATCH_OUTBOX_FULL)) {
+        return 0;
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_QUEUE_VOUCHERS, 2);
+    write_uint(out + 4, status, 2);
+    return VOUCHER_BATCH_RESPONSE_SIZE;
+}
+
+int parse_voucher_batch_response(
+    VoucherBatchStatus* status, const uint8_t* bytes, size_t size
+) {
+    if (!status || !bytes || size != VOUCHER_BATCH_RESPONSE_SIZE ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_QUEUE_VOUCHERS) {
+        return -1;
+    }
+
+    uint16_t value = read_uint(bytes + 4, 2);
+    if (value != VOUCHER_BATCH_QUEUED && value != VOUCHER_BATCH_DENIED &&
+        value != VOUCHER_BATCH_OUTBOX_FULL) {
+        return -1;
+    }
+    *status = (VoucherBatchStatus)value;
     return 0;
 }

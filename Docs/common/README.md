@@ -98,7 +98,7 @@ Account requests contain a username; response metadata identifies the encrypted 
 The node parses requests and marshals metadata without knowing the plaintext account fields.
 The client marshals requests and parses metadata before retrieving and decrypting the header.
 Every request starts with a big-endian version:u16 and RequestKind identifier:u16.
-parse_request() dispatches account, blob, and hash-batch requests.
+parse_request() dispatches account, blob, hash-batch, and outgoing voucher-batch headers.
 Blob kinds are get=2, put=3, and delete=4; account remains 1.
 Get carries an owner public key and a client-chosen label.
 A missing blob returns a six-byte GET reply with version:u16=1, kind:u16=2, status:u16=NOT_FOUND(1).
@@ -124,6 +124,33 @@ Batches carry the owner key, count, hashes, and signature.
 Voucher batches add one UTC expiry in seconds for all their hashes.
 The signature covers the complete encoded request before the signature itself.
 Batch parsing copies hashes into caller-provided storage; signature verification is separate.
+
+[Outgoing voucher batches](../../common/include/sz_common/requests/voucher_batch.h) use QUEUE_VOUCHERS=8.
+They submit actual packets to the sender's own node, separate from the older voucher-hash publication request.
+The 40-byte header contains version:u16=1, kind:u16=8, owner:32, and count:u32, all integers big-endian.
+Follow it with 1 to 64 packets and one 64-byte batch signature.
+Each 732-byte packet contains the full CONTACT permission, FEED permission, and signed voucher, in that order.
+The maximum signed batch occupies 46,952 bytes; it does not contain package bytes or an unwrapped package key.
+marshal_voucher_batch_request() writes the header; marshal_voucher_submission() writes one packet.
+Pass only the header to parse_request(), then consume exactly count packets and the batch signature.
+parse_voucher_submission() copies one packet and returns 732, zero for incomplete input, or -1 for malformed fields.
+It can consume a packet prefix while leaving later packets untouched.
+No pointers into host buffers survive parsing, and no whole array of decoded packets is required.
+
+voucher_batch_signing_hash() hashes "sz/voucher-batch" without its terminator, then the complete header and packet bytes.
+Its size argument includes the final signature space, which is excluded from the digest.
+sign_voucher_batch_request() writes that signature using the matching owner's key.
+verify_voucher_batch_request_signature() authenticates the batch without parsing or verifying individual packets.
+The sender node must also recognize the signing owner as a registered local account and enforce queue limits.
+The recipient's node remains responsible for permission registration, signatures, identities, hash bindings, and expiry.
+
+The six-byte reply reports QUEUED=0, DENIED=1, or OUTBOX_FULL=2.
+QUEUED confirms durable storage of the whole batch on the sender's node; it does not promise remote delivery.
+Rejection or interruption applies none of the batch, so the client can retry the same sealed bytes.
+Already queued exact packets add no storage and do not extend their expiry.
+The sender node forwards and retries independently after the client disconnects.
+These are shared formats and contracts; client batching, durable outbox storage, and forwarding remain to be wired.
+
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.
 These helpers use caller-owned buffers and do not allocate, send, or change connection state.
