@@ -13,10 +13,16 @@
 #include "feed/feed_directory_requests.h"
 #include "feed/feed_create.h"
 #include "feed/post_publish.h"
+#include "feed/voucher_queue.h"
 #include "contacts/contact_page_requests.h"
 #include "permissions/permission_requests.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_VOUCHER_QUEUE] = {
+        .parse_response = vouchers_queue_handle_response,
+        .cleanup = vouchers_queue_cleanup,
+        .sender = vouchers_queue_send_next,
+    },
     [HANDLER_ID_RECIPIENT_PAGE] = {
         .parse_response = recipient_page_handle_response,
         .cleanup = recipient_page_cleanup,

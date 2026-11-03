@@ -23,7 +23,8 @@ extern "C" {
 #define CLIENT_SMALL_BUFFER -3
 #define CLIENT_INVALID_ID   -4
 #define CLIENT_NOT_FOUND    -5 // Explicit terminal GET miss, distinct from request failure.
-#define CLIENT_DENIED       -6 // Expired invitation or a source/contact relationship no longer valid.
+#define CLIENT_DENIED       -6 // Explicit node denial, expired invitation, or invalid contact relationship.
+#define CLIENT_OUTBOX_FULL  -7 // Our node could not admit a complete outgoing voucher batch.
 
 
 /// THE ROOT OF ALL EVIL

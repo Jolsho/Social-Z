@@ -210,7 +210,7 @@ The private client helpers are [voucher.h](../../client/src/feed/voucher.h) and 
 Fill a Voucher with recipient, package ciphertext hash and size, expiry, and the selected FEED permission hash.
 seal_voucher() fills the sender, wraps the existing package key, then signs the completed voucher.
 Supply the sender's key pair, package key, and peer transmit key.
-The caller validates the selected permission and chooses expiry before sealing.
+The caller supplies permissions already validated at admission and chooses expiry before sealing.
 Each call uses a fresh stream header; the package bytes and their key stay unchanged.
 The encrypted subsection contains only the 32-byte package key.
 Its additional data is "sz/voucher" without its terminator, followed by the canonical public voucher prefix.
@@ -222,7 +222,34 @@ VOUCHER_DENIED means now >= expires_at; VOUCHER_ERROR means invalid input, signa
 Both functions reject zero package size and leave outputs unchanged on failure.
 They allocate nothing, retain no pointers, and clear temporary key material.
 Permission registration, current contact-parent validity, and private feed routing remain caller checks.
-Publication, inbox handling, and saving the recovered key in feed metadata remain to be connected.
+Inbox handling and saving the recovered key in feed metadata remain to be connected.
+
+After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
+Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,
+the package's ciphertext size, and a caller-chosen future UTC expiry.
+This is a separate operation; failure does not undo the saved post or upload its package again.
+The operation copies the post's hash/key and borrows the loaded recipient list and contacts.
+Keep contact, collection, and recipient edits serialized until completion or until abandoning a failed operation.
+
+One caller-owned VoucherQueue holds the recipient cursor, current shared key, signed batch, and completion callback.
+Polling visits each recipient permission and calls seal_voucher directly, without rechecking signatures or decrypting bodies.
+The contact lookup supplies the full CONTACT permission required for delivery.
+The transmit key is reused while processing consecutive permissions for that recipient, including across batch boundaries.
+Each batch holds at most 64 packets, followed by one owner signature covering the entire encoded batch.
+The same network context submits batches sequentially through the existing begin/write/end hooks.
+It waits for QUEUED and the previous send-buffer return before preparing the next batch.
+Split six-byte replies are accumulated in operation state; response slices remain borrowed only during parsing.
+
+QUEUED confirms storage on our own node, which will handle forwarding; it does not confirm remote delivery.
+The queued counter advances only on acknowledgement.
+Failure/cancellation keeps the current signed batch for vouchers_queue_retry; earlier acknowledged batches are skipped.
+CLIENT_DENIED and CLIENT_OUTBOX_FULL distinguish explicit rejection from transport/preparation errors.
+An empty list completes on polling without sending a request.
+The pooled batch snapshot is separate from the host's send copy so failed bytes survive asynchronous buffer return.
+At most two pool buffers are needed, about 128 KiB total, independent of recipient count; no package contents are loaded.
+After an attempt's callback, vouchers_queue_destroy wipes retained keys and releases the snapshot.
+Successful completion already wipes keys and releases the snapshot before calling back.
+Node outbox storage/forwarding and application orchestration of these calls remain unfinished.
 
 ## Creating a feed
 
@@ -349,6 +376,8 @@ Publication and standalone blob PUT share blob_upload_write_next() for byte send
 That function does not allocate operation state or install callbacks.
 
 Failure retains unacknowledged staging and exact ciphertext for post_publish_retry().
+Keep the client running through publication and subsequent voucher queuing; avoid intentional disconnects before acknowledgement.
+Connection failures can be retried while this state remains alive; client-restart recovery is deferred.
 An acknowledged directory or page is not uploaded again when a later step needs retrying.
 Package retries restart from byte zero.
 A later explicit package-unavailable response allows removal of a dangling post reference; transport errors do not.

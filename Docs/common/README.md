@@ -149,7 +149,8 @@ QUEUED confirms durable storage of the whole batch on the sender's node; it does
 Rejection or interruption applies none of the batch, so the client can retry the same sealed bytes.
 Already queued exact packets add no storage and do not extend their expiry.
 The sender node forwards and retries independently after the client disconnects.
-These are shared formats and contracts; client batching, durable outbox storage, and forwarding remain to be wired.
+Client [vouchers_queue](../client/feed.md#vouchers) batches a loaded feed's recipients using these formats.
+Durable node outbox storage and forwarding remain to be wired.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

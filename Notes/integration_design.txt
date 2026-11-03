@@ -536,7 +536,12 @@ PROPOSED: PUBLICATION AND REDEMPTION
     This would prevent other devices from reading partially published feed/package changes.
     Revisit with node integration; keep the current request protocol unchanged for now.
     Explicit retries retain exact ciphertext and restart the failed upload from byte zero.
-    Voucher publication remains unfinished.
+    Keep the client running and avoid intentional disconnects until publication and voucher queuing are acknowledged.
+    Connection failure reports an error and retains in-memory state for explicit retry while the client remains running.
+    DEFERRED: an encrypted pending-publication blob on the node for recovery after client restart.
+    It would preserve publication intent, remaining recipients, and exact unacknowledged batch bytes using existing blob requests.
+    This cannot recover package bytes lost locally before they reached the node.
+    After successful post_publish and recipient_list_get, vouchers_queue submits the loaded feed's recipients.
     Publication consumes trusted permissions validated during invitation acceptance and saved in private recipient pages.
     Do not reverify their signatures or decrypt their routing bodies for every voucher.
     Contact/permission maintenance must invalidate stale recipient entries; serialize those edits with publication iteration.
@@ -553,7 +558,9 @@ PROPOSED: PUBLICATION AND REDEMPTION
     DENIED or OUTBOX_FULL leaves the outbox unchanged; interrupted requests discard staging.
     Exact queued packet duplicates consume no extra space and do not extend expiry.
     The sender node handles forwarding and retries independently of the client's connection.
-    The shared codecs and signature helpers exist; client batching and node outbox storage remain unwired.
+    Caller-owned VoucherQueue holds one flat recipient cursor and one signed pooled batch, plus the host's send copy.
+    Failed attempts retain exact bytes for vouchers_queue_retry; acknowledged batches are skipped.
+    Client batching is implemented; application orchestration and node outbox storage/forwarding remain unwired.
     Prepare the package locally to obtain its hash before saving its reference.
     Stage bounded uploads and verify exact hashes and lengths before committing their content.
     Track pending voucher delivery alongside publication so failures can be retried.
