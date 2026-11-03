@@ -299,7 +299,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Record accepted permissions in the source feed's recipient list.
     Create an empty private feed first; invitations are separate from feed creation.
     Public discovery and public feed records are deferred to a separate node structure using readable, hashed, signed data.
-    Every ordinary peer message requires an active CONTACT permission.
+    Every ordinary peer submission prepends the full CONTACT permission for admission at the recipient's node.
     Feed delivery presents its FEED permission, whose signed parent identifies that CONTACT hash.
     Contact permissions are directional; mutual contacts exchange reciprocal permissions.
     Initial contact establishment uses a signed QR exchange, separate from ordinary peer traffic.
@@ -336,44 +336,73 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
 
 
 AGREED: NODE INBOX
-    Each registered user has a persistent node-managed inbox, represented as a tree-backed key/value store keyed by message hashes.
-    Scope the inbox by its recipient account so users cannot read or remove another user's entries.
-    The node checks basic permission authorization and sender authenticity before inserting a message.
-    Group inbox entries under the exact CONTACT permission hash, not only the peer public key.
-    Store each full authorizing permission once; messages reference it by hash.
-    FEED permissions name their parent CONTACT hash publicly and cover it with their signature.
-    Contact-level messages use CONTACT permissions directly; vouchers use FEED permissions beneath them.
-    A permission carried inside an invitation reply is content, separate from the permission admitting that reply.
-    Use ordinary account-scoped database records rather than separate databases or a generic graph framework.
-    Authorization keys contain contact hash and permission hash; message keys also contain message hash.
-    Hash ordering provides stable traversal and duplicate lookup, not arrival ordering.
-    Registration determines whether a permission is active; inbox presence alone never authorizes anything.
-    Revoking a CONTACT hash invalidates its whole branch immediately, even before stored children are removed.
-    Re-adding a contact issues a fresh nonce and hash; old children remain bound to the old hash.
-    Preserve the signed invitation or reply payload, including permissions being delivered as content.
-    After login, the client can request its inbox and parse and handle the stored message kinds.
-    Each stored record is kind:u16 big-endian followed by its type-specific payload, without a generic length or padding.
-    Shared parse_inbox_message dispatches invitation=1, reply=2, and voucher=3.
+    Each client account has one persistent node-managed inbox blob.
+    Scope reads and mutations by the recipient account.
+    Store an unordered list of typed message, CONTACT permission, and FEED permission records in that blob.
+    Each message references its authorizing permission by hash.
+    Each FEED permission references its parent CONTACT hash in its existing signed public field.
+    Store each permission once and share it among referencing messages and child permissions.
+    Incoming submissions prepend the full CONTACT permission; the recipient's node hashes and validates it.
+    Verify its owner, holder, signature, and owner-scoped registry membership before admitting the message.
+    Retain the full CONTACT permission once so the recipient client can retrieve it at login.
+    CONTACT-authorized messages reference that record directly; FEED permissions reference it as their parent.
+    Append new entries without sorting or grouping by contact or permission.
+    The records remain flat; message and permission references use the same hash-to-offset index.
+    Parent CONTACT records supply retained bytes; registry membership determines active authorization.
+    The node checks permission authorization and sender authenticity before accepting an entry.
+    FEED authorization checks its registered hash and matches its signed parent to the supplied CONTACT hash.
+    A permission delivered inside an invitation reply remains content, separate from admission authorization.
+    The permission registry remains hash-only; stored inbox permissions do not establish active authorization.
+    Revocation invalidates pending entries and transfers under that permission or contact relationship.
+    Re-adding a contact issues a fresh CONTACT hash; old children retain their old parent.
+
+    Keep a separate index blob mapping message and CONTACT/FEED permission hashes to offsets in the inbox blob.
+    Load this index into memory for membership checks and direct entry lookup.
+    It tracks queued messages and their retained permissions, not historical admissions or client processing completion.
+    An already queued exact entry adds no bytes or quota usage.
+    On append, record the old inbox length as the new entry's offset and add its hash to the index.
+    Removing or expiring a message removes its hash from the index.
+    Retain admission permissions and their parent CONTACT records while remaining messages depend on them.
+    A returned FEED permission is content; its parent can belong to the other node and need not be in this inbox.
+    The same entry may be admitted again after removal if its authorization and expiry still allow it.
+    The inbox is authoritative; its hash-to-offset index can be rebuilt by scanning its entries.
+    Offsets are internal locations; client removal requests identify entries by hash because offsets can change.
+    PROPOSED: discard unused permissions during compaction and rebuild offsets for the surviving records.
+    Plan automatic message removal after roughly one day so unattended inboxes do not accumulate stale entries.
+    PROPOSED: use 24 hours from first node admission, or the signed message expiry if earlier.
+    Persist admission time or retention deadline as node metadata so cleanup survives restart.
+    Keep this metadata outside the signed record and message hash; queued duplicate submissions do not refresh it.
+    Shared permissions remain while newer queued messages need them; remove unused permissions during cleanup.
+    Permission record identities use hash_perm; message identities must include their admission permission reference.
+    hash_inbox_record uses hash_perm for permission records.
+    Message identities hash the "sz/inbox-message" domain and their complete encoded record, including references.
+    Persist inbox, index, and quota changes atomically before acknowledging a mutation.
+    PROPOSED: store both blobs as values in FS's existing LMDB and commit their updates in one transaction.
+    Client handling must still tolerate reading an entry again after interrupted processing.
+
+    Each inbox record starts with kind:u16 big-endian, without a generic length or native padding.
+    Shared parse_inbox_record dispatches invitation=1, reply=2, voucher=3, and permission=4.
     It returns consumed bytes, zero for incomplete input, or -1 for invalid input.
-    Invitations carry the existing 255-byte record; replies add the existing 309-byte FEED permission.
-    Vouchers carry the canonical 285-byte signed record, totaling 287 bytes with their inbox kind.
-    Stop on invalid or unknown kinds instead of guessing a cursor advance; do not acknowledge unhandled records.
-    The shared codec copies records without allocation or crypto checks; invitation decryption and private feed routing stay client-side.
-    PROPOSED: use canonical retained message hashes for duplicate insertion, independently of transport wrapping.
-    Retain expiry and authorization references for cleanup and revocation checks.
-    Default inbox budgets are 1 MiB per contact relationship and 16 MiB per account, configurable by the node.
-    Limit each contact relationship to 4,096 messages as well as its byte budget.
-    Charge shared permission records as well as messages; account for storage overhead in node integration.
-    Validate and deduplicate before reserving new space.
-    Insert required permissions, the message, and usage changes atomically, or reject all as INBOX_FULL.
-    Duplicates consume no extra space; reject new entries when full rather than evicting unexpired messages.
-    Expiry, completed handling, explicit dismissal, and revoked-branch cleanup reclaim storage.
-    Bound reads so neither node nor client must assemble the entire inbox in memory.
-    Each returned group supplies its authorizing permission once so a read batch can be validated independently.
+    Invitations contain admission CONTACT hash:32 and the original signed invitation:255, totaling 289 bytes.
+    Replies add the delivered FEED hash:32 instead of repeating its bytes, totaling 321 bytes.
+    Vouchers reuse their signed permission_hash as their admission reference and occupy 287 bytes.
+    Permission records retain the canonical signed CONTACT or FEED bytes, totaling 140 or 311 bytes.
+    Record payloads are copied without resolving references; records can appear in any order.
+    InboxRecord is temporary parsing scratch; persistent inbox bytes are packed and the in-memory index holds hashes/offsets.
+    Stop on invalid or unknown kinds; do not acknowledge unhandled entries.
+    The shared codec copies fields without allocation or crypto checks; private routing stays client-side.
+
+    Default budgets remain 1 MiB per contact relationship and 16 MiB per account, configurable by the node.
+    Limit each contact relationship to 4,096 queued entries as well as its byte budget.
+    Charge retained permission and message records; account for index and storage overhead.
+    Reject new entries as INBOX_FULL when a limit would be exceeded.
+    Do not evict unexpired entries to admit new ones.
+    Expiry, completed handling, explicit dismissal, and revocation cleanup reclaim space.
     A node-wide storage budget also limits the total across accounts.
-    OPEN: define the grouped batch codec around the existing inbox message records.
-    OPEN: define bounded inbox reads, owner authentication, and explicit removal by message hash after processing or dismissal.
-    Reading or notifying alone should not silently discard unprocessed messages; acknowledgement details remain to be settled.
+    OPEN: define index-blob encoding, bounded reads, reference resolution, and authenticated removal.
+    OPEN: define concurrent inbox updates.
+    Reading or notifying alone does not discard entries.
+    Voucher removal still follows verified package-transfer completion; other handling acknowledgements remain open.
 
 
 PERMISSIONS AND VOUCHERS
@@ -386,9 +415,9 @@ PERMISSIONS AND VOUCHERS
     Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
     FEED admission checks its registered hash and its signed parent hash under the same giver's account.
     Check the holder against the authenticated sender; the giver signature binds that holder to the parent.
-    Full CONTACT bytes need not accompany FEED-authorized messages.
+    The incoming CONTACT bytes establish its hash at admission; later checks use the registered parent hash.
     The client binds each FEED permission to the CONTACT hash it issued to that holder.
-    The node registry remains hash-only; shared inbox permission copies serve pending messages separately.
+    The node registry remains hash-only; inbox messages reference separately retained authorizing permissions.
     The FEED plaintext body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
     CONTACT has no private fields; its identities, kind, and nonce remain signed.
     Feed IDs and invitation binding never become public outer fields.

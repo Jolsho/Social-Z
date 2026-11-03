@@ -179,7 +179,9 @@ A Bob-signed reply alone cannot authorize an invitation Alice never signed.
 
 Repeated replies and multiple distinct permissions for one invitation are allowed.
 Alice handles duplicate permission records through recipient-list updates; invitations need no acceptance receipts or single-use tracking.
-Shared inbox records prefix invitations and replies with an InboxKind enum; their parser returns the consumed record length.
+Shared inbox records prefix invitations and replies with an InboxKind enum and a CONTACT authorization hash.
+The inbox reply stores its delivered FEED permission as a hash reference to a separate permission record.
+Resolve that record before calling open_feed_invitation_reply() or feed_invitation_accept().
 Voucher records use the same inbox under kind 3; transport and handling remain to be connected.
 There is no individual invitation cancellation before expiry; removing its feed or changing its contact relationship invalidates acceptance.
 Callers check current contact/feed existence and recheck expiry before acceptance writes; no special near-deadline handling is implemented.

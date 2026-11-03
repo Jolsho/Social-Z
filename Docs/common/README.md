@@ -46,16 +46,40 @@ marshal_voucher() needs VOUCHER_SIZE bytes; unmarshal_voucher() consumes one bou
 The codec does not decrypt or verify authorization.
 Client [voucher helpers](../client/feed.md#vouchers) wrap and open the package key; delivery remains to be connected.
 
-[Inbox records](../../common/include/sz_common/inbox.h) use kind:u16 big-endian followed by a type-specific payload.
-There is no generic length field or padding.
-Invitation kind 1 carries the existing signed 255-byte invitation; reply kind 2 adds its 309-byte FEED permission.
-Their total record sizes are 257 and 566 bytes, respectively.
-parse_inbox_message() returns one record's consumed length, zero for incomplete input, or -1 for invalid/unsupported kinds.
+[Inbox records](../../common/include/sz_common/inbox.h) form a flat sequence of messages and shared permissions.
+Each starts with kind:u16 big-endian, without a generic length field or padding.
+Messages reference their authorizing permission by hash.
+FEED permissions retain their existing signed parent CONTACT hash.
+
+| Kind | Fields after the kind | Total bytes |
+| --- | --- | --- |
+| Invitation = 1 | CONTACT authorization hash:32, signed invitation:255 | 289 |
+| Reply = 2 | CONTACT authorization hash:32, signed invitation:255, delivered FEED hash:32 | 321 |
+| Voucher = 3 | Canonical signed voucher, including its FEED permission hash | 287 |
+| Permission = 4 | Canonical signed CONTACT or FEED permission | 140 or 311 |
+
+Reply content is a reference to a separate permission record, distinct from the reply's admission permission.
+The permission delivered in a reply can have a parent at the other account's node.
+References can point forward or outside the returned slice; the codec does not resolve or authorize them.
+Voucher records reuse the permission hash already signed inside the voucher, without another copy in the envelope.
+The underlying signed permission, invitation, and voucher formats are unchanged.
+
+marshal_inbox_record() encodes one record into caller-owned storage of its kind's size.
+parse_inbox_record() returns one record's consumed length, zero for incomplete input, or -1 for invalid/unsupported kinds.
 Callers advance their cursor only on success and retain incomplete bytes for another call.
 Parsing copies retained fields and leaves output unchanged on incomplete/invalid input.
-Neither codec allocates or verifies cryptography; admission and handling remain separate.
-Voucher kind 3 carries the canonical voucher, totaling 287 bytes with its inbox kind.
-The reply permission and voucher share storage in InboxMessage because their kinds are mutually exclusive.
+The codecs perform no allocation or cryptographic verification; admission and handling remain separate.
+InboxRecord is a temporary decoded value; its union shares space among mutually exclusive payloads.
+Each decoded value reserves the largest payload, so whole inboxes should remain packed encoded bytes.
+The retained lookup index contains hashes and offsets rather than arrays of InboxRecord.
+INBOX_RECORD_MAX_SIZE is 321 bytes, enough for any encoded record.
+
+hash_inbox_record() supplies the identity for the planned hash-to-offset index.
+Permission records use hash_perm(), so references match existing signatures and registration hashes.
+Message records hash "sz/inbox-message" without its terminator, followed by the complete encoded record.
+That includes admission references and the delivered permission reference in a reply.
+Native padding and unused union fields do not affect identity.
+Inbox persistence, index serialization, mutation requests, and reference validation remain to be implemented.
 The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
 Private invitation bodies, encryption, and client-state checks remain in the client.
 
