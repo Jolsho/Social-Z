@@ -195,6 +195,7 @@ marshal_inbox_response() and parse_inbox_response() handle the fixed reply heade
 Page readers must enforce their byte budget and exact declared length while processing chunks.
 The shared codecs allocate nothing or retain input pointers.
 Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded pages; node handlers remain unwired.
+Client inbox_set_read waits for the SET_READ acknowledgement before changing a loaded message's flag.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

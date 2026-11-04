@@ -36,7 +36,7 @@ Read/unread flags and full permission bytes are retained with every decoded mess
 Only complete pages are installed in Client.inbox.
 A refresh replaces the same block rather than appending a duplicate page.
 Failed refreshes discard staging and preserve the previous page.
-At most one fetch is active; serialize inbox edits through its callback.
+At most one inbox request is active, whether fetching or updating a flag; serialize edits through its callback.
 This operation neither marks messages read nor validates their signatures, decrypts bodies, or changes feeds.
 Message handlers must perform those checks before acting on decoded data.
 
@@ -50,8 +50,28 @@ Cancel through client_cancel_request using the returned ContextID.
 The attempt's staging is released before its callback; the host's outgoing buffer may still be outstanding.
 The callback may start another fetch, but borrowed page/message views can move when later pages are installed or removed.
 
+## Read state
+
+inbox_set_read takes a valid loaded InboxRecord view and the desired INBOX_READ or INBOX_UNREAD value.
+The operation hashes the message identity, signs INBOX_SET_READ, and queues it through normal polling.
+Keep the inbox collection and message arrays stable until its callback; the operation borrows that view.
+Its request shares Inbox.request with fetching so a refresh cannot replace the selected record while updating it.
+Only an acknowledged OK changes the local flag; denial, cancellation, malformed replies, and transport failure preserve it.
+The message hash stays unchanged because read/unread is excluded from identity.
+Updates do not remove messages or refresh block expiry.
+An already absent/expired remote message is an idempotent success; updating a cached copy does not recreate it remotely.
+Even a matching cached flag submits a request because the node's current value may differ.
+Lost replies can follow an applied remote update; locate the record again and retry the same desired flag.
+
+InboxReadCallback reports CLIENT_PARSE_DONE, CLIENT_DENIED, or CLIENT_ERR once per queued attempt.
+Immediate errors queue no callback.
+The callback may unload the page or start another inbox request, even while the host retains the outgoing send copy.
+An InboxRecord view may move after subsequent fetches; obtain a current view before a later update.
+inbox_read_state.c owns one small operation state and accumulates the six-byte reply across host slices.
+Sending reuses inbox_send_request, the same begin/write/end bridge used by page fetches.
+
 Node pagination/storage and client message validation/handling remain unfinished.
-No automatic inbox fetch, cache eviction, or read-state update is added here.
+No automatic inbox fetch, cache eviction, or read-state update is performed.
 
 ## References
 
@@ -59,4 +79,6 @@ No automatic inbox fetch, cache eviction, or read-state update is added here.
 - [inbox.c](../../client/src/inbox/inbox.c) installs, refreshes, finds, and unloads pages.
 - [inbox_requests.h](../../client/src/inbox/inbox_requests.h) defines paged fetch and callback lifetime.
 - [inbox_requests.c](../../client/src/inbox/inbox_requests.c) handles sending, streaming parsing, and cleanup.
+- [inbox_read_state.c](../../client/src/inbox/inbox_read_state.c) applies acknowledged read/unread changes.
 - [inbox_pages.c](../../client/tests/inbox_pages.c) exercises fragmentation, pagination, refreshes, and failures.
+- [inbox_read_state.c tests](../../client/tests/inbox_read_state.c) cover acknowledgement order and ownership.

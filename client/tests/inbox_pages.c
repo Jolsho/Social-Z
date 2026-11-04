@@ -87,7 +87,7 @@ void request_abort(struct Client* cli, ContextID id) {
 static void completed(
     struct Client* cli, ContextID id, const InboxPage* page, int result, void* context
 ) {
-    assert(context == &host && !cli->inbox.loading);
+    assert(context == &host && !cli->inbox.request);
     assert(cli->net.states[id].state == CON_CLOSING);
     host.callbacks++;
     host.result = result;
@@ -155,7 +155,7 @@ static ContextID start(struct Client* cli, uint64_t before, uint32_t limit) {
     ContextID id;
     host.before = before;
     assert(inbox_get_page(cli, before, limit, completed, &host, &id) == CLIENT_OK);
-    assert(cli->inbox.loading == id);
+    assert(cli->inbox.request == id);
     return id;
 }
 
@@ -182,7 +182,7 @@ static void deliver(struct Client* cli, ContextID id, size_t chunk_size) {
 
 static void teardown(struct Client* cli) {
     allocations_before_failure = -1;
-    assert(!cli->inbox.loading);
+    assert(!cli->inbox.request);
     for (ContextID id = 1; id < MAX_CONNS; id++) {
         return_pending(cli, id);
         assert(cli->net.states[id].state == CON_DEAD);
@@ -319,7 +319,7 @@ static void malformed_and_interrupted_responses(void) {
         } else {
             assert(test_parse_response(cli, id, host.response, host.size) == CLIENT_ERR);
         }
-        assert(host.callbacks == 2 && host.result == CLIENT_ERR && !cli->inbox.loading);
+        assert(host.callbacks == 2 && host.result == CLIENT_ERR && !cli->inbox.request);
         assert(cli->inbox.size == 1 && inbox_find_page(&cli->inbox, 30)->messages == original);
         assert(inbox_find_page(&cli->inbox, 30)->size == 3);
         teardown(cli);
@@ -342,7 +342,7 @@ static void allocation_and_start_failures(void) {
         host.reject_stage = stage;
         start(cli, 0, 64 * 1024);
         client_poll(cli);
-        assert(host.callbacks == 1 && host.result == CLIENT_ERR && !cli->inbox.loading);
+        assert(host.callbacks == 1 && host.result == CLIENT_ERR && !cli->inbox.request);
         teardown(cli);
     }
     struct Client* cli = setup();

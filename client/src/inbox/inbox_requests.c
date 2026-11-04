@@ -33,7 +33,7 @@ CleanupResult inbox_page_cleanup(struct Client* cli, ContextID id) {
         InboxPageLoad saved = *load;
         inbox_page_destroy(&load->page);
         free(load);
-        cli->inbox.loading = 0;
+        cli->inbox.request = 0;
         if (saved.ready) {
             const InboxPage* page = saved.result == CLIENT_PARSE_DONE
                 ? inbox_find_page(&cli->inbox, saved.installed_id) : NULL;
@@ -43,7 +43,7 @@ CleanupResult inbox_page_cleanup(struct Client* cli, ContextID id) {
     return CLEANUP_DONE;
 }
 
-int inbox_page_send(struct Client* cli, ContextID id) {
+int inbox_send_request(struct Client* cli, ContextID id) {
     networker_stop_sending(&cli->net, id);
     return context_send_request(&cli->net, id);
 }
@@ -55,7 +55,7 @@ int inbox_get_page(
     if (!cli || !cli->logged_in || !ready || !id || byte_limit < INBOX_BLOCK_HEADER_SIZE) {
         return CLIENT_ERR;
     }
-    if (cli->inbox.loading) {
+    if (cli->inbox.request) {
         return CLIENT_CONN_BUSY;
     }
     ContextID request_id = networker_new_context(&cli->net);
@@ -86,7 +86,7 @@ int inbox_get_page(
     send->size = (uint32_t)marshal_inbox_request(send->b, &request);
     load->ready = ready;
     load->context = context;
-    cli->inbox.loading = request_id;
+    cli->inbox.request = request_id;
     *id = request_id;
     networker_start_sending(&cli->net, request_id);
     return CLIENT_OK;

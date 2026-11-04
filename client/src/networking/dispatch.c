@@ -22,7 +22,12 @@ const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_INBOX_PAGE] = {
         .parse_response = inbox_page_handle_response,
         .cleanup = inbox_page_cleanup,
-        .sender = inbox_page_send,
+        .sender = inbox_send_request,
+    },
+    [HANDLER_ID_INBOX_READ_STATE] = {
+        .parse_response = inbox_read_state_handle_response,
+        .cleanup = inbox_read_state_cleanup,
+        .sender = inbox_send_request,
     },
     [HANDLER_ID_VOUCHER_QUEUE] = {
         .parse_response = vouchers_queue_handle_response,

@@ -422,8 +422,10 @@ AGREED: NODE INBOX
     Readers enforce a per-fetch byte budget including the block header; has_older is a hint at view creation.
     No matching block is OK with zero size and has_older=0; DENIED has the same empty fields and no payload.
     SET_READ replies have no size/payload; OK confirms a durable update, including repeated flags or already absent/expired messages.
+    Client inbox_set_read borrows a loaded record until callback and changes its local flag only after OK.
+    Fetches and flag updates share Inbox.request, serializing inbox edits; failure leaves the cached flag unchanged.
     Shared request/response codecs and signature helpers are implemented; index serialization remains open.
-    Client paged fetching/storage are implemented; authorization/body validation and message handling remain unwired.
+    Client paged fetching/storage and explicit read-state updates are implemented; authorization/body validation and message handling remain unwired.
     Node enforcement/storage, rollover/expiry, and consistent newest-first page streaming remain unwired.
 
 
