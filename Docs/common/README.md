@@ -98,7 +98,7 @@ The node retains a consistent view for each fetch; later arrivals and flag chang
 Existing account/contact/node quotas still apply, including every repeated authorization copy.
 
 Shared codecs implement these representations only.
-Node block storage, rollover, timers, index serialization, authenticated fetch/flag requests, and client handling remain unfinished.
+Node block storage, rollover, timers, index serialization, and client handling remain unfinished.
 The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
 Private invitation bodies, encryption, and client-state checks remain in the client.
 
@@ -117,7 +117,7 @@ Account requests contain a username; response metadata identifies the encrypted 
 The node parses requests and marshals metadata without knowing the plaintext account fields.
 The client marshals requests and parses metadata before retrieving and decrypting the header.
 Every request starts with a big-endian version:u16 and RequestKind identifier:u16.
-parse_request() dispatches account, blob, hash-batch, and outgoing voucher-batch headers.
+parse_request() dispatches account, blob, hash-batch, outgoing voucher-batch, and signed inbox requests.
 Blob kinds are get=2, put=3, and delete=4; account remains 1.
 Get carries an owner public key and a client-chosen label.
 A missing blob returns a six-byte GET reply with version:u16=1, kind:u16=2, status:u16=NOT_FOUND(1).
@@ -170,6 +170,25 @@ Already queued exact packets add no storage and do not extend their expiry.
 The sender node forwards and retries independently after the client disconnects.
 Client [vouchers_queue](../client/feed.md#vouchers) batches a loaded feed's recipients using these formats.
 Durable node outbox storage and forwarding remain to be wired.
+
+The [inbox request helpers](../../common/include/sz_common/requests/inbox.h) add INBOX_GET=9 and INBOX_SET_READ=10.
+GET carries owner:32 and signature:64 after the common four-byte prefix, totaling 100 bytes.
+SET_READ carries owner:32, message_hash:32, read:u8 (0 or 1), and signature:64, totaling 133 bytes.
+inbox_request_signing_hash() hashes "sz/inbox-request" without NUL, then the complete canonical request before its signature.
+sign_inbox_request() requires the matching owner key; verify_inbox_request_signature() checks the claimed owner's signature.
+Both operations are signed, including retrieval; successful parsing alone authorizes nothing.
+Node handlers must enforce local account eligibility, owner scope, and transport freshness/replay protection.
+These signatures do not establish a fresh transport session or encrypt the returned inbox.
+
+Inbox replies start with version:u16=1, original kind:u16, and status:u16 (OK=0, DENIED=1).
+GET adds snapshot_size:u64, then exactly that many snapshot bytes, including every block header.
+Empty inbox is OK with zero size; DENIED has zero size and no body.
+SET_READ returns only the six-byte prefix/status, after durable application.
+Repeating a flag update or targeting a message already expired/absent is a successful no-op.
+Flag updates neither delete messages nor refresh their block expiry.
+marshal_inbox_response() and parse_inbox_response() handle the fixed reply header and check its expected operation.
+Snapshot readers must enforce their byte budget and exact declared length while processing chunks.
+The shared codecs allocate nothing or retain input pointers; client requests and node handlers remain to be connected.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

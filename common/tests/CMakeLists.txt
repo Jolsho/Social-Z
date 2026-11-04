@@ -37,3 +37,7 @@ target_link_libraries(sz_vouchers_test PRIVATE sodium blake3)
 sz_add_test(common inbox inbox.c ../src/codec/inbox.c ../src/codec/invitation.c
     ../src/codec/fs.c ../src/hash/hash.c)
 target_link_libraries(sz_inbox_test PRIVATE blake3)
+
+sz_add_test(common inbox_requests inbox_requests.c ../src/requests/requests.c
+    ../src/requests/inbox.c ../src/crypto/crypto.c ../src/hash/hash.c)
+target_link_libraries(sz_inbox_requests_test PRIVATE sodium blake3)

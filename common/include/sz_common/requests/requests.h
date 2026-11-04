@@ -8,6 +8,7 @@
 #include "sz_common/requests/blob.h"
 #include "sz_common/requests/hash_batch.h"
 #include "sz_common/requests/voucher_batch.h"
+#include "sz_common/requests/inbox.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,6 +38,8 @@ typedef enum RequestKind {
     REQUEST_PUBLISH_VOUCHERS = 6,
     REQUEST_REVOKE_PERMISSIONS = 7,
     REQUEST_QUEUE_VOUCHERS = 8,
+    REQUEST_INBOX_GET = 9,
+    REQUEST_INBOX_SET_READ = 10,
 } RequestKind;
 
 typedef struct Request {
@@ -46,6 +49,7 @@ typedef struct Request {
         BlobRequest blob;
         HashBatch hash_batch;
         VoucherBatch voucher_batch;
+        InboxRequest inbox;
     } data;
 } Request;
 
@@ -62,6 +66,8 @@ typedef struct Request {
  * Voucher expiry is one UTC timestamp in seconds for the complete batch, encoded big-endian.
  * QUEUE_VOUCHERS: owner:32, count:u32, then count CONTACT + FEED + voucher submissions, signature:64.
  * This queues outgoing packets on the sender's node; PUBLISH_VOUCHERS only publishes hashes.
+ * INBOX_GET: owner:32, signature:64.
+ * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
  */
 typedef struct AccountResponseMetadata {
     Key account;
@@ -109,6 +115,20 @@ int parse_hash_batch_response(
     HashBatchStatus* status, RequestKind expected, const uint8_t* bytes, size_t size
 );
 
+// Inbox reply: version:u16=1, original kind:u16, status:u16, all big-endian.
+// GET adds snapshot_size:u64, then exactly that many block/record bytes from one consistent view.
+// Empty inbox: OK with zero size. DENIED has zero size/no payload; SET_READ has no size/payload.
+// Readers enforce byte budgets and exact payload length; host write boundaries add no fields.
+// GET changes no flags. SET_READ OK follows durable application; absent/expired messages are successful no-ops.
+// Repeating a flag update succeeds without deleting messages or refreshing block expiry.
+// Marshal needs the selected response size; returns bytes written or zero for invalid fields/kind.
+// Parse takes only the fixed header, checks the expected kind, and returns 0 or -1.
+// Both preserve output on failure and allocate nothing; input/output must not overlap.
+size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxResponse* response);
+int parse_inbox_response(
+    InboxResponse* out, RequestKind expected, const uint8_t* bytes, size_t size
+);
+
 size_t account_username_size(const char* username);
 
 // Marshal into caller-owned storage of the declared size; no allocation or sending.
@@ -131,8 +151,8 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 // Receive count submissions and the batch signature separately.
 // Usernames are NUL-terminated. Failures leave output unchanged.
 // Input must not overlap output or its hash storage; no input pointers are retained.
-// Parsing checks structure only; verify mutation signatures separately.
-// For batches, initialize data.hash_batch.hashes and capacity before calling.
+// Parsing checks structure only; verify signatures separately, including for inbox GET.
+// For hash batches, initialize data.hash_batch.hashes and capacity before calling.
 // Hashes are copied into that storage; insufficient capacity leaves output unchanged.
 int parse_request(Request* out, const uint8_t* bytes, size_t size);
 

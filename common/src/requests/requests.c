@@ -143,6 +143,27 @@ size_t marshal_voucher_batch_request(
     return VOUCHER_BATCH_HEADER_SIZE;
 }
 
+size_t marshal_inbox_request(uint8_t* out, const Request* request) {
+    const InboxRequest* inbox = &request->data.inbox;
+    bool update = request->kind == REQUEST_INBOX_SET_READ;
+    if ((!update && request->kind != REQUEST_INBOX_GET) ||
+        (update && inbox->read != INBOX_UNREAD && inbox->read != INBOX_READ)) {
+        return 0;
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, request->kind, 2);
+    memcpy(out + 4, inbox->owner.b, KEY_SIZE);
+    uint8_t* tail = out + 4 + KEY_SIZE;
+    if (update) {
+        memcpy(tail, inbox->message_hash.b, HASH_SIZE);
+        tail += HASH_SIZE;
+        *tail++ = (uint8_t)inbox->read;
+    }
+    memcpy(tail, inbox->signature.b, SIGNATURE_SIZE);
+    return update ? INBOX_SET_READ_REQUEST_SIZE : INBOX_GET_REQUEST_SIZE;
+}
+
 int parse_request(Request* out, const uint8_t* bytes, size_t size) {
     if (!out || !bytes || size < REQUEST_HEADER_SIZE || read_uint(bytes, 2) != 1) {
         return -1;
@@ -235,6 +256,28 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
 
         memcpy(out->data.voucher_batch.owner.b, bytes + 4, KEY_SIZE);
         out->data.voucher_batch.count = count;
+        break;
+    }
+    case REQUEST_INBOX_GET:
+    case REQUEST_INBOX_SET_READ: {
+        bool update = kind == REQUEST_INBOX_SET_READ;
+        if (size != (update ? INBOX_SET_READ_REQUEST_SIZE : INBOX_GET_REQUEST_SIZE)) {
+            return -1;
+        }
+
+        InboxRequest inbox = {0}; // GET clears fields absent from its wire format.
+        memcpy(inbox.owner.b, bytes + 4, KEY_SIZE);
+        const uint8_t* tail = bytes + 4 + KEY_SIZE;
+        if (update) {
+            memcpy(inbox.message_hash.b, tail, HASH_SIZE);
+            tail += HASH_SIZE;
+            if (*tail != INBOX_UNREAD && *tail != INBOX_READ) {
+                return -1;
+            }
+            inbox.read = (InboxReadState)*tail++;
+        }
+        memcpy(inbox.signature.b, tail, SIGNATURE_SIZE);
+        out->data.inbox = inbox;
         break;
     }
     default:
@@ -386,5 +429,50 @@ int parse_voucher_batch_response(
         return -1;
     }
     *status = (VoucherBatchStatus)value;
+    return 0;
+}
+
+size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxResponse* response) {
+    if (!out || !response ||
+        (kind != REQUEST_INBOX_GET && kind != REQUEST_INBOX_SET_READ) ||
+        (response->status != INBOX_RESPONSE_OK && response->status != INBOX_RESPONSE_DENIED) ||
+        (response->snapshot_size &&
+         (kind != REQUEST_INBOX_GET || response->status != INBOX_RESPONSE_OK))) {
+        return 0;
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, kind, 2);
+    write_uint(out + 4, response->status, 2);
+    if (kind == REQUEST_INBOX_GET) {
+        write_uint(out + 6, response->snapshot_size, 8);
+        return INBOX_GET_RESPONSE_SIZE;
+    }
+    return INBOX_SET_READ_RESPONSE_SIZE;
+}
+
+int parse_inbox_response(
+    InboxResponse* out, RequestKind expected, const uint8_t* bytes, size_t size
+) {
+    size_t expected_size = expected == REQUEST_INBOX_GET
+        ? INBOX_GET_RESPONSE_SIZE : INBOX_SET_READ_RESPONSE_SIZE;
+    if (!out || !bytes || (expected != REQUEST_INBOX_GET && expected != REQUEST_INBOX_SET_READ) ||
+        size != expected_size ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != expected) {
+        return -1;
+    }
+
+    uint16_t status = read_uint(bytes + 4, 2);
+    if (status != INBOX_RESPONSE_OK && status != INBOX_RESPONSE_DENIED) {
+        return -1;
+    }
+    InboxResponse response = {.status = (InboxResponseStatus)status};
+    if (expected == REQUEST_INBOX_GET) {
+        response.snapshot_size = read_uint(bytes + 6, 8);
+        if (status == INBOX_RESPONSE_DENIED && response.snapshot_size) {
+            return -1;
+        }
+    }
+    *out = response;
     return 0;
 }

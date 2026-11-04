@@ -406,8 +406,17 @@ AGREED: NODE INBOX
     Charge every stored authorization copy and account for block/index overhead.
     Reject as INBOX_FULL when a limit would be exceeded; do not evict unexpired blocks to admit new entries.
     A node-wide storage budget also limits total usage.
-    OPEN: define index serialization and authenticated fetch/read-state request formats.
-    Node storage, rollover/expiry, consistent streaming, and client inbox handling remain unwired.
+    Shared INBOX_GET=9 request: version:u16=1, kind:u16, owner:32, signature:64. Total:100 bytes.
+    INBOX_SET_READ=10 adds message_hash:32 and read:u8 (0/1) before the signature. Total:133 bytes.
+    Sign H("sz/inbox-request" || canonical request before signature), excluding NUL; verify under the claimed owner key.
+    Parsing copies fields without authorizing; the node also checks local account eligibility, owner scope, and transport freshness/replay rules.
+    Signatures authenticate contents, not session freshness or reply confidentiality; node transport integration must supply those guarantees.
+    Replies carry version:u16, original kind:u16, status:u16 (OK=0, DENIED=1).
+    GET adds snapshot_size:u64, followed by exactly that many block/record bytes; readers enforce byte budgets.
+    Empty inbox is OK with zero size; DENIED carries zero size and no payload.
+    SET_READ replies have no size/payload; OK confirms a durable update, including repeated flags or already absent/expired messages.
+    Shared request/response codecs and signature helpers are implemented; index serialization remains open.
+    Node enforcement/storage, rollover/expiry, consistent streaming, and client inbox handling remain unwired.
 
 
 PERMISSIONS AND VOUCHERS
