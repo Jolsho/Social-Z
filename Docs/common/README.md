@@ -46,40 +46,59 @@ marshal_voucher() needs VOUCHER_SIZE bytes; unmarshal_voucher() consumes one bou
 The codec does not decrypt or verify authorization.
 Client [voucher helpers](../client/feed.md#vouchers) wrap and open the package key; delivery remains to be connected.
 
-[Inbox records](../../common/include/sz_common/inbox.h) form a flat sequence of messages and shared permissions.
-Each starts with kind:u16 big-endian, without a generic length field or padding.
-Messages reference their authorizing permission by hash.
-FEED permissions retain their existing signed parent CONTACT hash.
+[Inbox records](../../common/include/sz_common/inbox.h) are self-contained messages in expiring account-owned blocks.
+Each record begins with kind:u16 and read:u8 (0 unread, 1 read), followed by its complete authorization bytes.
+Integers are big-endian; there is no generic record length or native padding.
+Permissions are repeated when messages share authorization, so decoding requires no reference lookup.
 
-| Kind | Fields after the kind | Total bytes |
+| Kind | Fields after kind and read | Total bytes |
 | --- | --- | --- |
-| Invitation = 1 | CONTACT authorization hash:32, signed invitation:255 | 289 |
-| Reply = 2 | CONTACT authorization hash:32, signed invitation:255, delivered FEED hash:32 | 321 |
-| Voucher = 3 | Canonical signed voucher, including its FEED permission hash | 287 |
-| Permission = 4 | Canonical signed CONTACT or FEED permission | 140 or 311 |
+| Invitation = 1 | CONTACT:138, signed invitation:255 | 396 |
+| Reply = 2 | CONTACT:138, original invitation:255, returned FEED:309 | 705 |
+| Voucher = 3 | CONTACT:138, FEED:309, signed voucher:285 | 735 |
 
-Reply content is a reference to a separate permission record, distinct from the reply's admission permission.
-The permission delivered in a reply can have a parent at the other account's node.
-References can point forward or outside the returned slice; the codec does not resolve or authorize them.
-Voucher records reuse the permission hash already signed inside the voucher, without another copy in the envelope.
-The underlying signed permission, invitation, and voucher formats are unchanged.
+The returned FEED permission in a reply is content, distinct from the CONTACT permission admitting that reply.
+Its parent can belong to the other account's node.
+Voucher admission instead binds the included FEED permission to the included CONTACT and the signed voucher.
+The inner permission, invitation, and voucher formats are unchanged.
+Their signatures, current registration, identities, expiry, and private routing remain admission/client checks.
 
-marshal_inbox_record() encodes one record into caller-owned storage of its kind's size.
-parse_inbox_record() returns one record's consumed length, zero for incomplete input, or -1 for invalid/unsupported kinds.
-Callers advance their cursor only on success and retain incomplete bytes for another call.
-Parsing copies retained fields and leaves output unchanged on incomplete/invalid input.
-The codecs perform no allocation or cryptographic verification; admission and handling remain separate.
-InboxRecord is a temporary decoded value; its union shares space among mutually exclusive payloads.
-Each decoded value reserves the largest payload, so whole inboxes should remain packed encoded bytes.
-The retained lookup index contains hashes and offsets rather than arrays of InboxRecord.
-INBOX_RECORD_MAX_SIZE is 321 bytes, enough for any encoded record.
+marshal_inbox_record() encodes one message into caller-owned storage.
+parse_inbox_record() returns its consumed size, zero for incomplete input, or -1 for invalid input.
+Success copies fields, so input may be released immediately; incomplete/invalid input leaves output unchanged.
+Callers retain incomplete bytes for another call, needing at most INBOX_RECORD_MAX_SIZE (735 bytes).
+InboxRecord is temporary decoding scratch; whole inboxes remain packed bytes, with hashes and locations in the index.
+Codecs allocate nothing and do not verify signatures or decrypt bodies.
 
-hash_inbox_record() supplies the identity for the planned hash-to-offset index.
-Permission records use hash_perm(), so references match existing signatures and registration hashes.
-Message records hash "sz/inbox-message" without its terminator, followed by the complete encoded record.
-That includes admission references and the delivered permission reference in a reply.
-Native padding and unused union fields do not affect identity.
-Inbox persistence, index serialization, mutation requests, and reference validation remain to be implemented.
+hash_inbox_record() hashes "sz/inbox-message" without its terminator, then the kind and complete permission/payload bytes.
+It skips the mutable read byte; block placement and expiry are outside the message too.
+Thus marking a message read changes neither its identity nor its inner signatures.
+New messages start unread; updates require the owning client's signature and fetching alone changes nothing.
+Read does not mean that the message's side effects or package transfer have completed.
+Clients still recognize previously saved feed entries when processing repeated reads.
+
+A snapshot streams zero or more blocks.
+Each 22-byte header contains version:u16=1, id:u64, expires_at:u64 UTC seconds, and payload_size:u32, all big-endian.
+marshal_inbox_block_header() writes those fields; parse_inbox_block_header() returns 22, zero for more input, or -1 for invalid input.
+Only the fixed header is needed to parse it; exactly payload_size record bytes follow.
+Pass record parsing only the bytes remaining in that block; a partial final record is malformed.
+Block headers contain no native padding and retain no input pointers.
+Header parsing does not allocate the declared payload; readers must enforce their size budgets before accepting it.
+
+The planned node keeps one writable block per account and rolls over when the next complete message will not fit.
+Size and retention are configurable; starting suggestions are 64 KiB and 24 hours.
+Each distinct new entry sets its block's expiry to admission time plus retention.
+Closed blocks receive no new messages; duplicate submissions and flag changes never extend expiry.
+An expired block cannot be revived by appending.
+Read and unread messages remain until their entire block expires; expiry removes their index entries too.
+This does not remove saved posts/packages, revoke permissions, or extend signed voucher/transfer deadlines.
+The index maps message hashes to block IDs and offsets, without separate permission entries or reference counters.
+Duplicate checks cover all unexpired blocks and preserve the existing read flag.
+The node retains a consistent view for each fetch; later arrivals and flag changes appear in the next fetch.
+Existing account/contact/node quotas still apply, including every repeated authorization copy.
+
+Shared codecs implement these representations only.
+Node block storage, rollover, timers, index serialization, authenticated fetch/flag requests, and client handling remain unfinished.
 The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
 Private invitation bodies, encryption, and client-state checks remain in the client.
 

@@ -6,41 +6,45 @@
 #include "sz_common/inbox.h"
 #include "sz_common/hash.h"
 
+static size_t inbox_record_size(InboxKind kind) {
+    switch (kind) {
+        case INBOX_FEED_INVITATION:
+            return INBOX_INVITATION_SIZE;
+        case INBOX_FEED_REPLY:
+            return INBOX_REPLY_SIZE;
+        case INBOX_VOUCHER:
+            return INBOX_VOUCHER_SIZE;
+        default:
+            return 0;
+    }
+}
+
 size_t marshal_inbox_record(uint8_t* out, const InboxRecord* record) {
     if (!out || !record) {
         return 0;
     }
-
-    size_t size;
-    switch (record->kind) {
-        case INBOX_FEED_INVITATION:
-            memcpy(out + 2, record->authorization_hash.b, HASH_SIZE);
-            marshal_feed_invitation(out + 34, &record->invitation);
-            size = INBOX_INVITATION_SIZE;
-            break;
-        case INBOX_FEED_REPLY:
-            memcpy(out + 2, record->authorization_hash.b, HASH_SIZE);
-            marshal_feed_invitation(out + 34, &record->reply.invitation);
-            memcpy(out + INBOX_INVITATION_SIZE, record->reply.permission_hash.b, HASH_SIZE);
-            size = INBOX_REPLY_SIZE;
-            break;
-        case INBOX_VOUCHER:
-            marshal_voucher(out + 2, &record->voucher);
-            size = INBOX_VOUCHER_SIZE;
-            break;
-        case INBOX_PERMISSION:
-            size = marshal_perm(out + 2, &record->permission);
-            if (!size) {
-                return 0;
-            }
-            size += 2;
-            break;
-        default:
-            return 0;
+    size_t size = inbox_record_size(record->kind);
+    if (!size || (record->read != INBOX_UNREAD && record->read != INBOX_READ) ||
+        record->contact_permission.kind != PERMISSION_CONTACT ||
+        (record->kind != INBOX_FEED_INVITATION && record->feed_permission.kind != PERMISSION_FEED)) {
+        return 0;
     }
 
     out[0] = (uint8_t)((uint16_t)record->kind >> 8);
     out[1] = (uint8_t)record->kind;
+    out[2] = (uint8_t)record->read; // Mutable node metadata, not part of the message hash.
+    uint8_t* cursor = out + INBOX_RECORD_HEADER_SIZE;
+    cursor += marshal_perm(cursor, &record->contact_permission);
+
+    if (record->kind == INBOX_VOUCHER) {
+        cursor += marshal_perm(cursor, &record->feed_permission);
+        marshal_voucher(cursor, &record->voucher);
+    } else {
+        marshal_feed_invitation(cursor, &record->invitation);
+        if (record->kind == INBOX_FEED_REPLY) {
+            marshal_perm(cursor + FEED_INVITATION_SIZE, &record->feed_permission);
+        }
+    }
     return size;
 }
 
@@ -51,78 +55,103 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size) {
     if (size < 2) {
         return 0;
     }
-
-    uint16_t kind = ((uint16_t)bytes[0] << 8) | bytes[1];
-    int consumed;
-    switch (kind) {
-        case INBOX_FEED_INVITATION:
-            consumed = INBOX_INVITATION_SIZE;
-            break;
-        case INBOX_FEED_REPLY:
-            consumed = INBOX_REPLY_SIZE;
-            break;
-        case INBOX_VOUCHER:
-            consumed = INBOX_VOUCHER_SIZE;
-            break;
-        case INBOX_PERMISSION: {
-            // The inner permission kind follows its two keys, after this record's kind prefix.
-            if (size < 68) {
-                return 0;
-            }
-            uint16_t permission_kind = ((uint16_t)bytes[66] << 8) | bytes[67];
-            if (permission_kind == PERMISSION_CONTACT) {
-                consumed = INBOX_CONTACT_PERMISSION_SIZE;
-            } else if (permission_kind == PERMISSION_FEED) {
-                consumed = INBOX_FEED_PERMISSION_SIZE;
-            } else {
-                return -1;
-            }
-            break;
-        }
-        default:
-            return -1;
+    InboxKind kind = (InboxKind)(((uint16_t)bytes[0] << 8) | bytes[1]);
+    size_t consumed = inbox_record_size(kind);
+    if (!consumed) {
+        return -1;
     }
-    if (size < (size_t)consumed) {
+    if (size < consumed) {
         return 0;
     }
+    if (bytes[2] != INBOX_UNREAD && bytes[2] != INBOX_READ) {
+        return -1;
+    }
 
-    // Copy one record only. References need not be resolved or earlier in the input.
-    InboxRecord record = {.kind = (InboxKind)kind};
-    if (kind == INBOX_PERMISSION) {
-        if (!unmarshal_perm(bytes + 2, consumed - 2, &record.permission)) {
+    // Decode into scratch so a malformed later field cannot publish partial state.
+    InboxRecord record = {.kind = kind, .read = (InboxReadState)bytes[2]};
+    const uint8_t* cursor = bytes + INBOX_RECORD_HEADER_SIZE;
+    if (unmarshal_perm(cursor, CONTACT_PERMISSION_SIZE, &record.contact_permission)
+        != CONTACT_PERMISSION_SIZE) {
+        return -1;
+    }
+    cursor += CONTACT_PERMISSION_SIZE;
+
+    if (kind == INBOX_VOUCHER) {
+        if (unmarshal_perm(cursor, FEED_PERMISSION_SIZE, &record.feed_permission)
+            != FEED_PERMISSION_SIZE) {
             return -1;
         }
-    } else if (kind == INBOX_VOUCHER) {
-        if (!unmarshal_voucher(bytes + 2, VOUCHER_SIZE, &record.voucher)) {
+        if (unmarshal_voucher(cursor + FEED_PERMISSION_SIZE, VOUCHER_SIZE, &record.voucher)
+            != VOUCHER_SIZE) {
             return -1;
         }
     } else {
-        memcpy(record.authorization_hash.b, bytes + 2, HASH_SIZE);
-        FeedInvitation* invitation = kind == INBOX_FEED_REPLY
-            ? &record.reply.invitation : &record.invitation;
-        // 34 bytes precede the invitation: kind:u16 and admission permission hash:32.
-        if (parse_feed_invitation(invitation, bytes + 34, FEED_INVITATION_SIZE) != 0) {
+        if (parse_feed_invitation(&record.invitation, cursor, FEED_INVITATION_SIZE) != 0) {
             return -1;
         }
         if (kind == INBOX_FEED_REPLY) {
-            memcpy(record.reply.permission_hash.b, bytes + INBOX_INVITATION_SIZE, HASH_SIZE);
+            cursor += FEED_INVITATION_SIZE;
+            if (unmarshal_perm(cursor, FEED_PERMISSION_SIZE, &record.feed_permission)
+                != FEED_PERMISSION_SIZE) {
+                return -1;
+            }
         }
     }
 
     *out = record;
-    return consumed;
+    return (int)consumed;
 }
 
 HashT hash_inbox_record(const InboxRecord* record) {
-    if (record->kind == INBOX_PERMISSION) {
-        return hash_perm(&record->permission);
-    }
-
     static const uint8_t domain[] = "sz/inbox-message";
     uint8_t bytes[INBOX_RECORD_MAX_SIZE];
     size_t size = marshal_inbox_record(bytes, record);
+    assert(size);
+
     Hasher hasher = new_hasher();
     hash_update(&hasher, domain, sizeof(domain) - 1);
-    hash_update(&hasher, bytes, size);
+    hash_update(&hasher, bytes, 2); // Kind precedes the one-byte read flag, which is skipped.
+    hash_update(&hasher, bytes + INBOX_RECORD_HEADER_SIZE, size - INBOX_RECORD_HEADER_SIZE);
     return hash_finalize(&hasher);
+}
+
+size_t marshal_inbox_block_header(
+    uint8_t out[INBOX_BLOCK_HEADER_SIZE], const InboxBlockHeader* block
+) {
+    if (!out || !block) {
+        return 0;
+    }
+    out[0] = 0;
+    out[1] = 1; // Big-endian block format version 1.
+    for (size_t i = 0; i < 8; i++) {
+        out[2 + i] = (uint8_t)(block->id >> (56 - 8 * i));
+        out[10 + i] = (uint8_t)(block->expires_at >> (56 - 8 * i));
+    }
+    for (size_t i = 0; i < 4; i++) {
+        out[18 + i] = (uint8_t)(block->payload_size >> (24 - 8 * i));
+    }
+    return INBOX_BLOCK_HEADER_SIZE;
+}
+
+int parse_inbox_block_header(InboxBlockHeader* out, const uint8_t* bytes, size_t size) {
+    if (!out || (!bytes && size)) {
+        return -1;
+    }
+    if (size < INBOX_BLOCK_HEADER_SIZE) {
+        return 0;
+    }
+    if (bytes[0] != 0 || bytes[1] != 1) {
+        return -1;
+    }
+
+    InboxBlockHeader block = {0};
+    for (size_t i = 0; i < 8; i++) {
+        block.id = (block.id << 8) | bytes[2 + i];
+        block.expires_at = (block.expires_at << 8) | bytes[10 + i];
+    }
+    for (size_t i = 0; i < 4; i++) {
+        block.payload_size = (block.payload_size << 8) | bytes[18 + i];
+    }
+    *out = block;
+    return INBOX_BLOCK_HEADER_SIZE;
 }
