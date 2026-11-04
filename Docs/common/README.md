@@ -67,7 +67,8 @@ marshal_inbox_record() encodes one message into caller-owned storage.
 parse_inbox_record() returns its consumed size, zero for incomplete input, or -1 for invalid input.
 Success copies fields, so input may be released immediately; incomplete/invalid input leaves output unchanged.
 Callers retain incomplete bytes for another call, needing at most INBOX_RECORD_MAX_SIZE (735 bytes).
-InboxRecord is temporary decoding scratch; whole inboxes remain packed bytes, with hashes and locations in the index.
+Node inboxes remain packed bytes, with hashes and locations in the index.
+Client pages may own decoded InboxRecord arrays, retaining only explicitly loaded pages.
 Codecs allocate nothing and do not verify signatures or decrypt bodies.
 
 hash_inbox_record() hashes "sz/inbox-message" without its terminator, then the kind and complete permission/payload bytes.
@@ -77,7 +78,7 @@ New messages start unread; updates require the owning client's signature and fet
 Read does not mean that the message's side effects or package transfer have completed.
 Clients still recognize previously saved feed entries when processing repeated reads.
 
-A snapshot streams zero or more blocks.
+A paged fetch returns one consistent block view at a time.
 Each 22-byte header contains version:u16=1, id:u64, expires_at:u64 UTC seconds, and payload_size:u32, all big-endian.
 marshal_inbox_block_header() writes those fields; parse_inbox_block_header() returns 22, zero for more input, or -1 for invalid input.
 Only the fixed header is needed to parse it; exactly payload_size record bytes follow.
@@ -94,11 +95,13 @@ Read and unread messages remain until their entire block expires; expiry removes
 This does not remove saved posts/packages, revoke permissions, or extend signed voucher/transfer deadlines.
 The index maps message hashes to block IDs and offsets, without separate permission entries or reference counters.
 Duplicate checks cover all unexpired blocks and preserve the existing read flag.
-The node retains a consistent view for each fetch; later arrivals and flag changes appear in the next fetch.
+Block IDs increase monotonically per account, persist across restarts, start above zero, and are never reused.
+The node retains a consistent view for each page fetch; later arrivals and flag changes appear on refresh.
+Paged replies emit messages newest first by node admission order, independent of sender timestamps.
 Existing account/contact/node quotas still apply, including every repeated authorization copy.
 
 Shared codecs implement these representations only.
-Node block storage, rollover, timers, index serialization, and client handling remain unfinished.
+Node block storage, rollover, timers, index serialization, and client message handling remain unfinished.
 The shared [invitation codec](../../common/include/sz_common/invitation.h) exposes signed public fields and opaque encrypted bytes.
 Private invitation bodies, encryption, and client-state checks remain in the client.
 
@@ -172,7 +175,8 @@ Client [vouchers_queue](../client/feed.md#vouchers) batches a loaded feed's reci
 Durable node outbox storage and forwarding remain to be wired.
 
 The [inbox request helpers](../../common/include/sz_common/requests/inbox.h) add INBOX_GET=9 and INBOX_SET_READ=10.
-GET carries owner:32 and signature:64 after the common four-byte prefix, totaling 100 bytes.
+GET carries owner:32, before_block_id:u64, and signature:64 after the common prefix, totaling 108 bytes.
+Zero selects the newest block; otherwise select the newest retained block strictly below that ID, skipping expired gaps.
 SET_READ carries owner:32, message_hash:32, read:u8 (0 or 1), and signature:64, totaling 133 bytes.
 inbox_request_signing_hash() hashes "sz/inbox-request" without NUL, then the complete canonical request before its signature.
 sign_inbox_request() requires the matching owner key; verify_inbox_request_signature() checks the claimed owner's signature.
@@ -181,14 +185,16 @@ Node handlers must enforce local account eligibility, owner scope, and transport
 These signatures do not establish a fresh transport session or encrypt the returned inbox.
 
 Inbox replies start with version:u16=1, original kind:u16, and status:u16 (OK=0, DENIED=1).
-GET adds snapshot_size:u64, then exactly that many snapshot bytes, including every block header.
-Empty inbox is OK with zero size; DENIED has zero size and no body.
+GET adds page_size:u64 and has_older:u8 (0 or 1), then one block header and its record bytes.
+The complete GET reply header is 15 bytes; has_older reports older blocks present when the view was captured.
+No matching block is OK with zero size and has_older=0; DENIED has the same empty fields and no body.
 SET_READ returns only the six-byte prefix/status, after durable application.
 Repeating a flag update or targeting a message already expired/absent is a successful no-op.
 Flag updates neither delete messages nor refresh their block expiry.
 marshal_inbox_response() and parse_inbox_response() handle the fixed reply header and check its expected operation.
-Snapshot readers must enforce their byte budget and exact declared length while processing chunks.
-The shared codecs allocate nothing or retain input pointers; client requests and node handlers remain to be connected.
+Page readers must enforce their byte budget and exact declared length while processing chunks.
+The shared codecs allocate nothing or retain input pointers.
+Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded pages; node handlers remain unwired.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

@@ -52,6 +52,12 @@ contacts/ owns contact storage, public-key and name lookup, and plaintext page c
 contact_page_requests.* fetches and decrypts numbered pages into a caller-owned list.
 Login stages the account's contact-page range before installing contacts alongside keys and feeds.
 
+### [inbox](inbox.md)
+
+inbox/ owns loaded inbox pages, decoded messages, and paged network fetching.
+Pages and messages are newest first; loading and unloading pages is explicit.
+Message validation and application are separate from receiving a page.
+
 ### blob
 
 blob_get.* submits GET requests; blob_put.* handles uploads and shared sending mechanics.

@@ -11,13 +11,14 @@
 extern "C" {
 #endif
 
-#define INBOX_GET_REQUEST_SIZE (4 + KEY_SIZE + SIGNATURE_SIZE)
-#define INBOX_SET_READ_REQUEST_SIZE (INBOX_GET_REQUEST_SIZE + HASH_SIZE + 1)
-#define INBOX_GET_RESPONSE_SIZE 14
+#define INBOX_GET_REQUEST_SIZE (4 + KEY_SIZE + 8 + SIGNATURE_SIZE)
+#define INBOX_SET_READ_REQUEST_SIZE (4 + KEY_SIZE + HASH_SIZE + 1 + SIGNATURE_SIZE)
+#define INBOX_GET_RESPONSE_SIZE 15
 #define INBOX_SET_READ_RESPONSE_SIZE 6
 
 typedef struct InboxRequest {
     Key owner;
+    uint64_t before_block_id; // GET only: zero selects newest; otherwise select the newest ID below this.
     HashT message_hash; // SET_READ only; message identity excludes the read flag.
     InboxReadState read; // SET_READ only, encoded as one byte.
     Signature signature;
@@ -30,13 +31,16 @@ typedef enum InboxResponseStatus {
 
 typedef struct InboxResponse {
     InboxResponseStatus status;
-    uint64_t snapshot_size; // GET success only; includes all block headers and record bytes.
+    uint64_t page_size; // GET success only: one block header and its record bytes, or zero if absent.
+    bool has_older; // GET only: older blocks existed when this page's view was captured.
 } InboxResponse;
 
 struct Request;
 
 // Requests begin version:u16=1, kind:u16, owner:32; all integers are big-endian.
-// GET ends with signature:64. SET_READ adds message_hash:32, read:u8 (0/1), then signature:64.
+// GET adds before_block_id:u64, then signature:64.
+// SET_READ adds message_hash:32, read:u8 (0/1), then signature:64.
+// GET returns at most one block, with messages newest first by node admission order.
 // Marshal needs the selected kind's declared size. It returns bytes written, or zero for invalid kind/read.
 // Inputs are valid and do not overlap output. Failure leaves output unchanged; no allocation/signing.
 size_t marshal_inbox_request(uint8_t* out, const struct Request* request);

@@ -66,7 +66,7 @@ typedef struct Request {
  * Voucher expiry is one UTC timestamp in seconds for the complete batch, encoded big-endian.
  * QUEUE_VOUCHERS: owner:32, count:u32, then count CONTACT + FEED + voucher submissions, signature:64.
  * This queues outgoing packets on the sender's node; PUBLISH_VOUCHERS only publishes hashes.
- * INBOX_GET: owner:32, signature:64.
+ * INBOX_GET: owner:32, before_block_id:u64, signature:64.
  * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
  */
 typedef struct AccountResponseMetadata {
@@ -116,8 +116,9 @@ int parse_hash_batch_response(
 );
 
 // Inbox reply: version:u16=1, original kind:u16, status:u16, all big-endian.
-// GET adds snapshot_size:u64, then exactly that many block/record bytes from one consistent view.
-// Empty inbox: OK with zero size. DENIED has zero size/no payload; SET_READ has no size/payload.
+// GET adds page_size:u64 and has_older:u8 (0/1), then one consistent block with newest-first messages.
+// The cursor is signed; ID zero selects newest. Expired gaps are skipped by the node.
+// Empty page: OK, zero size, has_older=0. DENIED has the same empty fields; SET_READ has neither.
 // Readers enforce byte budgets and exact payload length; host write boundaries add no fields.
 // GET changes no flags. SET_READ OK follows durable application; absent/expired messages are successful no-ops.
 // Repeating a flag update succeeds without deleting messages or refreshing block expiry.

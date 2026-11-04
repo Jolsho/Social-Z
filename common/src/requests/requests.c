@@ -159,6 +159,9 @@ size_t marshal_inbox_request(uint8_t* out, const Request* request) {
         memcpy(tail, inbox->message_hash.b, HASH_SIZE);
         tail += HASH_SIZE;
         *tail++ = (uint8_t)inbox->read;
+    } else {
+        write_uint(tail, inbox->before_block_id, 8);
+        tail += 8;
     }
     memcpy(tail, inbox->signature.b, SIGNATURE_SIZE);
     return update ? INBOX_SET_READ_REQUEST_SIZE : INBOX_GET_REQUEST_SIZE;
@@ -275,6 +278,9 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
                 return -1;
             }
             inbox.read = (InboxReadState)*tail++;
+        } else {
+            inbox.before_block_id = read_uint(tail, 8);
+            tail += 8;
         }
         memcpy(inbox.signature.b, tail, SIGNATURE_SIZE);
         out->data.inbox = inbox;
@@ -436,8 +442,9 @@ size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxRespons
     if (!out || !response ||
         (kind != REQUEST_INBOX_GET && kind != REQUEST_INBOX_SET_READ) ||
         (response->status != INBOX_RESPONSE_OK && response->status != INBOX_RESPONSE_DENIED) ||
-        (response->snapshot_size &&
-         (kind != REQUEST_INBOX_GET || response->status != INBOX_RESPONSE_OK))) {
+        ((response->page_size || response->has_older) &&
+         (kind != REQUEST_INBOX_GET || response->status != INBOX_RESPONSE_OK)) ||
+        (!response->page_size && response->has_older)) {
         return 0;
     }
 
@@ -445,7 +452,8 @@ size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxRespons
     write_uint(out + 2, kind, 2);
     write_uint(out + 4, response->status, 2);
     if (kind == REQUEST_INBOX_GET) {
-        write_uint(out + 6, response->snapshot_size, 8);
+        write_uint(out + 6, response->page_size, 8);
+        out[14] = response->has_older ? 1 : 0;
         return INBOX_GET_RESPONSE_SIZE;
     }
     return INBOX_SET_READ_RESPONSE_SIZE;
@@ -468,8 +476,13 @@ int parse_inbox_response(
     }
     InboxResponse response = {.status = (InboxResponseStatus)status};
     if (expected == REQUEST_INBOX_GET) {
-        response.snapshot_size = read_uint(bytes + 6, 8);
-        if (status == INBOX_RESPONSE_DENIED && response.snapshot_size) {
+        response.page_size = read_uint(bytes + 6, 8);
+        if (bytes[14] > 1) {
+            return -1;
+        }
+        response.has_older = bytes[14] != 0;
+        if ((status == INBOX_RESPONSE_DENIED && (response.page_size || response.has_older)) ||
+            (!response.page_size && response.has_older)) {
             return -1;
         }
     }

@@ -32,8 +32,8 @@ typedef enum InboxReadState {
 #define INBOX_RECORD_MAX_SIZE INBOX_VOUCHER_SIZE
 #define INBOX_BLOCK_HEADER_SIZE 22
 
-// Temporary decoding scratch, not an array representation for the stored inbox.
-// Each encoded message owns its permissions; no shared permission records or reference counters.
+// Client pages may own arrays of decoded messages; node storage keeps the packed representation.
+// Each message includes its permissions; no shared permission records or reference counters.
 typedef struct InboxRecord {
     InboxKind kind;
     InboxReadState read;
@@ -70,12 +70,13 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size);
 HashT hash_inbox_record(const InboxRecord* record);
 
 typedef struct InboxBlockHeader {
-    uint64_t id; // Unique within the account while retained; index locations use this ID and byte offset.
+    uint64_t id; // Positive, monotonically increasing per account, persisted across restart and never reused.
     uint64_t expires_at; // UTC seconds; updated only when a new distinct message is admitted to this block.
     uint32_t payload_size; // Exactly this many encoded record bytes follow the header.
 } InboxBlockHeader;
 
-// A snapshot is zero or more blocks: version:u16=1, id:u64, expires_at:u64, payload_size:u32, records.
+// A block view is version:u16=1, id:u64, expires_at:u64, payload_size:u32, records.
+// Stored blocks append in arrival order; paged GET emits records newest first within its one block.
 // All integers are big-endian. The header occupies 22 bytes and has no native padding.
 // Read only the fixed header here, then parse records until payload_size bytes have been consumed.
 // Readers enforce their size budgets before accepting payloads; node storage supplies the consistent view.
