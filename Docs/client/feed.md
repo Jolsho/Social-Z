@@ -231,7 +231,7 @@ The destination must exist in our feed collection, but its pages need not be loa
 Success returns that feed ID and the packed originator/package-hash/package-key entry, without allocation or I/O.
 Failure leaves both outputs unchanged; expired or stale authorization and packages above the client size limit are denied.
 Local permission hashes do not prove node registration; node admission still enforces its registry.
-Automatic inbox processing, feed deduplication/persistence, and package-fetch submission remain to be connected.
+feed_post_save handles the prepared reference separately; automatic inbox processing and package-fetch submission remain unwired.
 
 After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
 Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,
@@ -259,6 +259,38 @@ At most two pool buffers are needed, about 128 KiB total, independent of recipie
 After an attempt's callback, vouchers_queue_destroy wipes retained keys and releases the snapshot.
 Successful completion already wipes keys and releases the snapshot before calling back.
 Node outbox storage/forwarding and application orchestration of these calls remain unfinished.
+
+## Saving received posts
+
+[feed_post_save()](../../client/src/feed/feed_post_save.h) saves an already verified destination feed ID and packed post.
+The caller keeps one zeroed FeedPostSave stable through attempts and retries.
+It copies the input post, so the source voucher page can be released after starting.
+One request context points directly to this state through loading and saving.
+Serialize collection, directory, and feed edits until success or until abandoning the operation.
+
+The first poll finds the current page or fetches it with the account's data key.
+A fetched page must match the feed ID/page number and pass encryption and whole-ciphertext hash checks.
+An explicit missing page reports CLIENT_NOT_FOUND; it is not silently replaced with an empty page.
+Staging stays outside the live feed until the save succeeds.
+Check originator public key plus package hash on the current page only.
+A duplicate succeeds with save.duplicate=true and sends no PUT, even when the page is full.
+Its existing package key is preserved; the incoming copy cannot replace it.
+Older pages are not searched, so rollover permits a later repost.
+
+Otherwise clone the current page and append, or start the next numbered page when full.
+Rollover uploads a directory snapshot first, then the new page; other appends only upload the changed page.
+Only the final acknowledgement installs the staged page and advances local metadata.
+The encrypted reader and byte uploader are reused; no additional host API or package transfer is introduced.
+Pooled bytes hold plaintext while loading, then the encrypted page snapshot for upload/retry.
+Typed FeedPage post storage follows the existing page allocator.
+
+CLIENT_OK queues work; the callback reports CLIENT_PARSE_DONE, CLIENT_ERR, or CLIENT_NOT_FOUND.
+feed_post_save_retry resumes the first unacknowledged phase with the exact staged bytes once writes have begun.
+Cancellation or failure preserves live posts; an acknowledged directory is not resent when retrying its page.
+Cleanup clears temporary reader keys; success releases staging before callback, and failures retain it for retry.
+feed_post_save_destroy wipes retained data after an attempt; host-held outgoing copies remain valid until returned.
+Successful duplicates and new saves can both proceed to the future node package-fetch batch.
+The node will reuse an existing stored copy or pending job instead of transferring it again.
 
 ## Creating a feed
 

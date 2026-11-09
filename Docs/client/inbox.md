@@ -96,7 +96,9 @@ Neither removal nor fetching acknowledges remote processing or deletes queued vo
 
 voucher_prepare_post in [voucher_receive.h](../../client/src/feed/voucher_receive.h) checks one decoded packet against current contacts and issued-permission hashes.
 It verifies permissions, decrypts the destination feed ID, and unwraps the package key into the existing packed post format.
-It leaves the packet and client state unchanged; no feed append, deduplication, or package fetch happens yet.
+It leaves the packet and client state unchanged.
+Pass its destination/post output to feed_post_save to persist the reference with current-page duplicate checks.
+Automatic voucher iteration and package-fetch submission remain unwired.
 
 ## Planned voucher processing
 

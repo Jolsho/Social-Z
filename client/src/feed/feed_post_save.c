@@ -1,0 +1,316 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "client.h"
+#include "feed/feed_post_save.h"
+#include "feed/feed_page_requests.h"
+#include "feed/feed_page_codec.h"
+#include "feed/feed_directory_requests.h"
+#include "blob/blob_get.h"
+#include "blob/blob_put.h"
+#include "networking/context.h"
+#include "networking/dispatch.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <sodium.h>
+
+static void release_feed_post_staging(struct Client* cli, FeedPostSave* save) {
+    feed_page_destroy(&save->page);
+    Buffer* buffers[] = {&save->ciphertext, &save->directory_ciphertext};
+    for (size_t i = 0; i < 2; i++) {
+        if (buffers[i]->b) {
+            sodium_memzero(buffers[i]->b, buffers[i]->cap);
+            buffer_pool_push(&cli->pool, buffers[i]->b, buffers[i]->cap);
+            *buffers[i] = (Buffer){0};
+        }
+    }
+    sodium_memzero(save->post, sizeof(save->post));
+}
+
+void feed_post_save_destroy(struct Client* cli, FeedPostSave* save) {
+    assert(!save->request);
+    release_feed_post_staging(cli, save);
+    sodium_memzero(save, sizeof(*save));
+}
+
+CleanupResult feed_post_cleanup(struct Client* cli, ContextID id) {
+    FeedPostSave* save = cli->net.states[id].context;
+    encrypted_blob_clear(cli, id, &save->load);
+    save->request = 0;
+    if (save->phase == FEED_POST_DONE) {
+        // Release owned resources before calling back; the callback may destroy the operation itself.
+        release_feed_post_staging(cli, save);
+    }
+    save->ready(cli, save, save->result, save->context);
+    return CLEANUP_DONE;
+}
+
+static void finish_feed_post_save(struct Client* cli, ContextID id) {
+    FeedPostSave* save = cli->net.states[id].context;
+    Feed* feed = &cli->feeds.items[save->feed_index];
+    if (save->page.posts) {
+        // Capacity was reserved before sending. A fetched duplicate page is also safe to cache here.
+        int stored = feed_store_page(feed, &save->page);
+        assert(stored == FEED_PAGE_OK);
+    }
+    feed->current_page_number = save->page_number;
+    cli->feeds.directory.entries[save->feed_index].current_page_number = save->page_number;
+    save->phase = FEED_POST_DONE;
+    save->result = CLIENT_PARSE_DONE;
+    networker_close_context(&cli->net, id);
+}
+
+static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const FeedPage* current) {
+    Feed* feed = &cli->feeds.items[save->feed_index];
+    // The package key is not part of delivery identity. Never replace an existing entry's key on a repeat.
+    for (size_t i = 0; i < current->size; i++) {
+        if (memcmp(current->posts + i * POST_SIZE, save->post, KEY_SIZE + HASH_SIZE) == 0) {
+            if (save->page.posts && feed_reserve_page(feed) != FEED_PAGE_OK) {
+                return CLIENT_ERR;
+            }
+            save->duplicate = true;
+            save->phase = FEED_POST_DONE;
+            return CLIENT_OK;
+        }
+    }
+
+    bool rollover = current->size == FEED_PAGE_MAX_POSTS;
+    if (rollover && (current->page_number == UINT64_MAX ||
+                     feed_find_page(feed, current->page_number + 1))) {
+        return CLIENT_ERR;
+    }
+    FeedPage draft = {0};
+    uint64_t number = current->page_number + (uint64_t)rollover;
+    int result = CLIENT_ERR;
+    if (feed_page_init(&draft, number) != FEED_PAGE_OK ||
+        (!rollover && feed_page_append_posts(&draft, current->posts, current->size * POST_SIZE)
+            != FEED_PAGE_OK) ||
+        feed_page_append_posts(&draft, save->post, POST_SIZE) != FEED_PAGE_OK) {
+        goto done;
+    }
+
+    size_t written;
+    size_t capacity = encrypted_blob_size(FEED_PAGE_HEADER_SIZE + draft.size * POST_SIZE);
+    if (buffer_ensure_min_cap(&cli->pool, &save->ciphertext, (uint32_t)capacity) != CLIENT_OK ||
+        marshal_feed_page(save->ciphertext.b, save->ciphertext.cap, &written, &draft, &feed->id)
+            != FEED_PAGE_OK) {
+        goto done;
+    }
+    save->ciphertext.size = (uint32_t)written;
+    if (blob_encrypt_in_place(&save->ciphertext, &cli->account.data_key, &save->page_hash)
+        != CLIENT_OK) {
+        goto done;
+    }
+
+    if (rollover) {
+        // Snapshot metadata without advancing the live directory before both PUTs are acknowledged.
+        FeedDirectory directory = cli->feeds.directory;
+        directory.entries = malloc(directory.size * sizeof(*directory.entries));
+        if (!directory.entries) {
+            goto done;
+        }
+        memcpy(directory.entries, cli->feeds.directory.entries,
+               directory.size * sizeof(*directory.entries));
+        directory.entries[save->feed_index].current_page_number = number;
+        capacity = encrypted_blob_size(FEED_DIRECTORY_HEADER_SIZE +
+                                       directory.size * FEED_DIRECTORY_ENTRY_SIZE);
+        Buffer* buffer = &save->directory_ciphertext;
+        int marshaled = buffer_ensure_min_cap(&cli->pool, buffer, (uint32_t)capacity) == CLIENT_OK
+            ? marshal_feed_directory(buffer->b, buffer->cap, &written, &directory)
+            : FEED_DIRECTORY_ERR;
+        feed_directory_destroy(&directory);
+        if (marshaled != FEED_DIRECTORY_OK) {
+            goto done;
+        }
+        buffer->size = (uint32_t)written;
+        if (blob_encrypt_in_place(buffer, &cli->account.data_key, &save->directory_hash) != CLIENT_OK) {
+            goto done;
+        }
+    }
+    if ((rollover || !feed_find_page(feed, number)) && feed_reserve_page(feed) != FEED_PAGE_OK) {
+        goto done;
+    }
+
+    // Before this point a preparation failure can rebuild from the unchanged current page.
+    // After this point retries keep the exact staged page and encrypted bytes, without appending again.
+    feed_page_destroy(&save->page);
+    save->page = draft;
+    draft = (FeedPage){0};
+    save->page_number = number;
+    save->phase = rollover ? FEED_POST_DIRECTORY : FEED_POST_PAGE;
+    result = CLIENT_OK;
+
+done:
+    feed_page_destroy(&draft);
+    return result;
+}
+
+int feed_post_save_retry(struct Client* cli, FeedPostSave* save) {
+    if (!cli || !cli->logged_in || !save || save->request ||
+        save->phase < FEED_POST_PREPARE || save->phase > FEED_POST_PAGE) {
+        return CLIENT_ERR;
+    }
+    ContextID id = networker_new_context(&cli->net);
+    if (!valid_id(id)) {
+        return CLIENT_CONN_BUSY;
+    }
+    save->request = id;
+    save->result = CLIENT_ERR;
+    save->upload_offset = save->reply_size = 0;
+    cli->net.states[id].handler_id = HANDLER_ID_FEED_POST;
+    cli->net.states[id].context = save;
+    networker_start_sending(&cli->net, id);
+    return CLIENT_OK;
+}
+
+int feed_post_save(
+    struct Client* cli, FeedPostSave* save, const HashT* feed_id, const uint8_t post[POST_SIZE],
+    FeedPostCallback ready, void* context
+) {
+    if (!cli || !cli->logged_in || !save || save->phase != FEED_POST_EMPTY ||
+        !feed_id || !post || !ready || cli->feeds.directory.size >
+            (CRYPT_RECORD_MAX - FEED_DIRECTORY_HEADER_SIZE) / FEED_DIRECTORY_ENTRY_SIZE) {
+        return CLIENT_ERR;
+    }
+    Feed* feed = feed_collection_find(&cli->feeds, feed_id);
+    if (!feed) {
+        return CLIENT_ERR;
+    }
+    save->phase = FEED_POST_PREPARE;
+    save->feed_index = (size_t)(feed - cli->feeds.items);
+    save->page_number = cli->feeds.directory.entries[save->feed_index].current_page_number;
+    memcpy(save->post, post, POST_SIZE);
+    save->ready = ready;
+    save->context = context;
+    int result = feed_post_save_retry(cli, save);
+    if (result != CLIENT_OK) {
+        feed_post_save_destroy(cli, save);
+    }
+    return result;
+}
+
+int feed_post_send_next(struct Client* cli, ContextID id) {
+    FeedPostSave* save = cli->net.states[id].context;
+    Feed* feed = &cli->feeds.items[save->feed_index];
+    if (save->phase == FEED_POST_PREPARE) {
+        const FeedPage* current = save->page.posts ? &save->page
+            : feed_find_page(feed, save->page_number);
+        if (!current) {
+            save->phase = FEED_POST_LOAD;
+        } else if (prepare_feed_post_write(cli, save, current) != CLIENT_OK) {
+            return CLIENT_ERR;
+        }
+        if (save->phase == FEED_POST_DONE) {
+            finish_feed_post_save(cli, id);
+            return CLIENT_OK;
+        }
+    }
+    if (save->phase == FEED_POST_LOAD) {
+        // Reuse this pooled buffer for plaintext while loading, then for encrypted upload bytes.
+        if (buffer_ensure_min_cap(&cli->pool, &save->ciphertext,
+                                  (uint32_t)encrypted_blob_size(FEED_PAGE_MAX_SIZE)) != CLIENT_OK) {
+            return CLIENT_ERR;
+        }
+        save->ciphertext.size = 0;
+        save->load.key = cli->account.data_key;
+        save->load.transfer.max_size = encrypted_blob_size(FEED_PAGE_MAX_SIZE);
+        HashT label;
+        feed_page_label(&label, &feed->id, save->page_number);
+        networker_stop_sending(&cli->net, id);
+        return blob_send_get(cli, id, &cli->keys.pub, &label);
+    }
+
+    bool directory = save->phase == FEED_POST_DIRECTORY;
+    Buffer* source = directory ? &save->directory_ciphertext : &save->ciphertext;
+    if (!cli->net.states[id].request_started) {
+        save->upload = (Request){.kind = REQUEST_BLOB_PUT, .data.blob = {
+            .owner = cli->keys.pub, .ciphertext_size = source->size,
+            .ciphertext_hash = directory ? save->directory_hash : save->page_hash}};
+        if (directory) {
+            feed_directory_label(&save->upload.data.blob.label);
+        } else {
+            feed_page_label(&save->upload.data.blob.label, &feed->id, save->page_number);
+        }
+        if (sign_blob_request(&save->upload, &cli->keys.priv) != 0) {
+            return CLIENT_ERR;
+        }
+    }
+    return blob_upload_write_next(cli, id, &save->upload, source->b, 0, &save->upload_offset, NULL);
+}
+
+static int received_feed_plaintext(struct Client* cli, ContextID id, const uint8_t* bytes, size_t size) {
+    FeedPostSave* save = cli->net.states[id].context;
+    if (size > FEED_PAGE_MAX_SIZE - save->ciphertext.size) {
+        return CLIENT_ERR;
+    }
+    memcpy(save->ciphertext.b + save->ciphertext.size, bytes, size);
+    save->ciphertext.size += (uint32_t)size;
+    return CLIENT_OK;
+}
+
+int feed_post_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
+) {
+    *consumed = size;
+    FeedPostSave* save = cli->net.states[id].context;
+    RequestContext* state = &cli->net.states[id];
+    if (state->state != CON_RECEIVING) {
+        goto failed;
+    }
+    if (save->phase == FEED_POST_LOAD) {
+        int result = encrypted_blob_read(cli, id, &save->load, bytes, size, received_feed_plaintext);
+        if (result == CLIENT_OK) {
+            return result;
+        }
+        if (result != CLIENT_PARSE_DONE) {
+            save->result = result == CLIENT_NOT_FOUND ? CLIENT_NOT_FOUND : CLIENT_ERR;
+            goto failed;
+        }
+        Feed* feed = &cli->feeds.items[save->feed_index];
+        if (parse_feed_page(&save->page, save->ciphertext.b, save->ciphertext.size, &feed->id)
+                != FEED_PAGE_OK || save->page.page_number != save->page_number) {
+            feed_page_destroy(&save->page);
+            goto failed;
+        }
+        encrypted_blob_clear(cli, id, &save->load);
+        save->phase = FEED_POST_PREPARE;
+    } else {
+        if (size > sizeof(save->reply) - save->reply_size) {
+            goto failed;
+        }
+        memcpy(save->reply + save->reply_size, bytes, (size_t)size);
+        save->reply_size += (size_t)size;
+        if (save->reply_size < sizeof(save->reply)) {
+            return CLIENT_OK;
+        }
+        BlobPutStatus status;
+        if (parse_blob_put_response(&status, save->reply, sizeof(save->reply)) != 0 ||
+            status != BLOB_PUT_STORED) {
+            goto failed;
+        }
+        if (save->phase == FEED_POST_PAGE) {
+            finish_feed_post_save(cli, id);
+            return CLIENT_PARSE_DONE;
+        }
+        save->phase = FEED_POST_PAGE;
+    }
+
+    // The next phase begins on a later poll, after the host returns the previous outgoing buffer.
+    save->upload_offset = save->reply_size = 0;
+    state->request_started = false;
+    networker_start_sending(&cli->net, id);
+    return CLIENT_PARSE_DONE;
+
+failed:
+    {
+        int result = save->result;
+        networker_close_context(&cli->net, id);
+        return result;
+    }
+}
+
+int feed_post_save_cancel(struct Client* cli, FeedPostSave* save) {
+    return save->request ? client_cancel_request(cli, save->request) : CLIENT_ERR;
+}

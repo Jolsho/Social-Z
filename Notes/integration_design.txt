@@ -520,7 +520,7 @@ AGREED: INCOMING FEED DELIVERY
     VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
     Fetching currently decodes structure only; it does not validate authorization, unwrap keys, or mutate feeds.
     voucher_prepare_post checks a packet against current contacts and issued-permission hashes, verifies signatures, and opens its destination/key.
-    It returns a local feed ID and packed post without allocation or I/O; feed deduplication, persistence, and automatic processing remain unwired.
+    It returns a local feed ID and packed post without allocation or I/O; automatic inbox processing remains unwired.
     Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
     Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
     Process available vouchers automatically; do not wait for the user to open a post.
@@ -528,7 +528,11 @@ AGREED: INCOMING FEED DELIVERY
     Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
     Validate current authorization, unwrap the package key, and persist the target feed entry.
     The recipient client owns these encrypted feed writes; senders cannot mutate its pages directly.
-    Group changes to the same feed page when possible; do not append the same delivery twice.
+    Deduplicate sender public key plus package hash on the current page only; rollover permits a later repost.
+    feed_post_save loads a missing current page, stages the append/rollover, and installs only after acknowledgement.
+    Failures retain exact staged writes for retry; an explicit missing page is reported rather than treated as empty.
+    A current-page duplicate succeeds without a PUT and preserves the existing key; package fetching remains independent.
+    Group changes to the same feed page when possible; batch orchestration remains unwired.
     After feed-save acknowledgement, submit accepted vouchers to our node in an owner-signed fetch batch.
     The batch grants recipient consent and scopes writes/quota to that verified local account.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
@@ -549,6 +553,7 @@ AGREED: INCOMING FEED DELIVERY
     A lookup for a package already being fetched returns PENDING, distinct from definitive NOT_FOUND.
     PENDING preserves the feed entry and existing transfer; wait for notification or retry lookup without another peer fetch.
     Existing complete destination blobs satisfy repeated fetch jobs without retransferring their contents.
+    Reuse a pending job for the same package; neither a duplicate reference nor a repeated request requires another transfer.
     Failure discards staging and preserves existing blobs; transport failures do not remove saved feed entries.
     An explicit package-unavailable response can allow later reference cleanup under the agreed rules.
     Node-job completion means durable, hash-verified ciphertext in the recipient namespace.

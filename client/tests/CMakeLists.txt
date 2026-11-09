@@ -39,6 +39,7 @@ set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_ex
     ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_read_state.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
+    ../src/feed/feed_post_save.c
     ../../common/src/requests/voucher_batch.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
     ../src/feed/recipient_save.c ../src/feed/invitation.c ../../common/src/codec/invitation.c
@@ -147,6 +148,10 @@ target_link_libraries(sz_voucher_test PRIVATE sodium blake3)
 
 sz_add_test(client voucher_receive voucher_receive.c ${client_sources})
 target_link_libraries(sz_voucher_receive_test PRIVATE sodium blake3)
+
+sz_add_test(client feed_post_save feed_post_save.c ${client_sources})
+target_link_libraries(sz_feed_post_save_test PRIVATE sodium blake3)
+target_compile_definitions(sz_feed_post_save_test PRIVATE calloc=feed_post_test_calloc)
 
 sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_package_test PRIVATE sodium)
