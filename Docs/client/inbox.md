@@ -1,6 +1,7 @@
 # Inbox pages
 
-The inbox exposes recent messages without loading the entire account inbox.
+The message inbox exposes invitations and replies without loading the entire account inbox.
+Vouchers use a separate collection and fetch operation described below.
 One client page corresponds to one node inbox block.
 Pages and their messages are newest first by node admission order.
 Refreshing the newest page picks up arrivals; an older-than block cursor keeps older navigation stable.
@@ -28,7 +29,7 @@ The parser rejects oversized replies, inconsistent lengths, zero/out-of-range bl
 An incomplete response remains pending; the host must report failure if delivery ends before completion.
 
 Incoming slices are borrowed only during parsing.
-A pooled receive buffer keeps at most 735 unparsed wire bytes between calls.
+A pooled receive buffer keeps at most 705 unparsed wire bytes between calls.
 Each complete message is immediately decoded into owned staging memory; no complete encoded page is accumulated.
 Typed message arrays grow as needed, bounded by the declared page size and record sizes.
 Read/unread flags and full permission bytes are retained with every decoded message.
@@ -70,7 +71,47 @@ An InboxRecord view may move after subsequent fetches; obtain a current view bef
 inbox_read_state.c owns one small operation state and accumulates the six-byte reply across host slices.
 Sending reuses inbox_send_request, the same begin/write/end bridge used by page fetches.
 
-Node pagination/storage and client message validation/handling remain unfinished.
+## Voucher pages
+
+Client.voucher_inbox owns a separate VoucherInbox vector of loaded VoucherPage values.
+Each page holds block metadata and an owned array of VoucherSubmission packets, newest first.
+Packets contain CONTACT permission:138, FEED permission:309, and signed voucher:285, totaling 732 bytes.
+There is no outer message kind or read flag; the signed voucher keeps its existing format and wrapped key.
+The same packets are already used in outgoing voucher batches.
+
+voucher_inbox_get_page signs VOUCHER_INBOX_GET=11 with the owner key.
+Its cursor, byte limit, reply header, and block header follow the message fetch conventions above.
+The request kind distinguishes the queues and is covered by the signature.
+VoucherInbox.request serializes voucher-page changes independently of Inbox.request.
+A voucher fetch can remain active while the message inbox fetches or updates a read flag.
+
+One VoucherPageLoad tracks the reply, block header, and packet stages.
+A pooled fragment buffer accumulates at most one 732-byte packet; host slices are never retained.
+The block's payload must be a multiple of 732; its exact packet count determines one decoded-array allocation.
+Packets are copied into staging immediately, without accumulating the complete encoded page.
+Only a complete page is installed; a failed refresh preserves the previous page.
+The callback and cancellation rules match inbox_get_page, returning a borrowed VoucherPage on success.
+voucher_inbox_find_page and voucher_inbox_remove_page access or unload explicitly fetched pages.
+Neither removal nor fetching acknowledges remote processing or deletes queued vouchers.
+
+## Planned voucher processing
+
+The node will enforce a separate voucher quota so automatic deliveries cannot fill the interactive inbox.
+Process available vouchers without waiting for the user to open a post.
+Validate the current contact/feed authorization, unwrap the package key, and save the feed entry.
+After feed-save acknowledgement, submit an owner-signed batch asking our node to fetch the accepted packages.
+The node stages ciphertext from the authorized sender and persists it only after exact size/hash verification.
+Its destination label is the package ciphertext hash, scoped by the receiving client's public key.
+The post's originator remains its author; subsequent package reads use the recipient's storage namespace.
+The node can finish this work while the client is offline; relay-only delivery remains future work.
+PENDING means a node fetch is already underway, rather than a definitive missing package.
+Once stored, the client can retrieve, decrypt, and commit plaintext to its local cache.
+Repeated vouchers reuse the existing feed entry and ensure the package is available rather than appending again.
+The user-facing inbox's read/unread state is independent of these actions.
+Package-fetch failure leaves the saved reference for retry, following the agreed explicit-unavailability handling.
+
+Node pagination/storage, fetch jobs, and client message/voucher processing remain unfinished.
+Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
 No automatic inbox fetch, cache eviction, or read-state update is performed.
 
 ## References
@@ -82,3 +123,6 @@ No automatic inbox fetch, cache eviction, or read-state update is performed.
 - [inbox_read_state.c](../../client/src/inbox/inbox_read_state.c) applies acknowledged read/unread changes.
 - [inbox_pages.c](../../client/tests/inbox_pages.c) exercises fragmentation, pagination, refreshes, and failures.
 - [inbox_read_state.c tests](../../client/tests/inbox_read_state.c) cover acknowledgement order and ownership.
+- [voucher_pages.h](../../client/src/inbox/voucher_pages.h) defines separate voucher-page ownership.
+- [voucher_page_requests.c](../../client/src/inbox/voucher_page_requests.c) streams fixed packets into staging.
+- [voucher_pages.c tests](../../client/tests/voucher_pages.c) cover fragmentation, queue independence, and failures.

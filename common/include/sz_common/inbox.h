@@ -14,7 +14,6 @@ extern "C" {
 typedef enum InboxKind {
     INBOX_FEED_INVITATION = 1,
     INBOX_FEED_REPLY = 2,
-    INBOX_VOUCHER = 3,
 } InboxKind;
 
 typedef enum InboxReadState {
@@ -27,9 +26,7 @@ typedef enum InboxReadState {
 #define INBOX_INVITATION_SIZE \
     (INBOX_RECORD_HEADER_SIZE + CONTACT_PERMISSION_SIZE + FEED_INVITATION_SIZE)
 #define INBOX_REPLY_SIZE (INBOX_INVITATION_SIZE + FEED_PERMISSION_SIZE)
-#define INBOX_VOUCHER_SIZE \
-    (INBOX_RECORD_HEADER_SIZE + CONTACT_PERMISSION_SIZE + FEED_PERMISSION_SIZE + VOUCHER_SIZE)
-#define INBOX_RECORD_MAX_SIZE INBOX_VOUCHER_SIZE
+#define INBOX_RECORD_MAX_SIZE INBOX_REPLY_SIZE
 #define INBOX_BLOCK_HEADER_SIZE 22
 
 // Client pages may own arrays of decoded messages; node storage keeps the packed representation.
@@ -38,18 +35,14 @@ typedef struct InboxRecord {
     InboxKind kind;
     InboxReadState read;
     Perm contact_permission; // Admission CONTACT issued by the receiving account to this sender.
-    // REPLY: delivered content; VOUCHER: admission authorization; unused for INVITATION.
-    Perm feed_permission;
-    union {
-        FeedInvitation invitation; // REPLY retains the original signed invitation too.
-        Voucher voucher;
-    };
+    Perm feed_permission; // REPLY: delivered content; unused for INVITATION.
+    FeedInvitation invitation; // REPLY retains the original signed invitation too.
 } InboxRecord;
 
 // Integers are big-endian. There is no generic record length or native padding.
 // INVITATION: kind:2, read:1, CONTACT:138, invitation:255. Total:396.
 // REPLY: kind:2, read:1, CONTACT:138, invitation:255, returned FEED:309. Total:705.
-// VOUCHER: kind:2, read:1, CONTACT:138, FEED:309, voucher:285. Total:735.
+// Vouchers use their separate inbox's fixed VoucherSubmission packets, without read state.
 // Signed permission/invitation/voucher formats are unchanged; read is outside their signatures.
 // A returned FEED permission is content; its parent need not match this message's admission CONTACT.
 
@@ -70,7 +63,7 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size);
 HashT hash_inbox_record(const InboxRecord* record);
 
 typedef struct InboxBlockHeader {
-    uint64_t id; // Positive, monotonically increasing per account, persisted across restart and never reused.
+    uint64_t id; // Positive, increasing per account/inbox, persisted across restart and never reused.
     uint64_t expires_at; // UTC seconds; updated only when a new distinct message is admitted to this block.
     uint32_t payload_size; // Exactly this many encoded record bytes follow the header.
 } InboxBlockHeader;

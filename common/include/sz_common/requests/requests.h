@@ -40,6 +40,7 @@ typedef enum RequestKind {
     REQUEST_QUEUE_VOUCHERS = 8,
     REQUEST_INBOX_GET = 9,
     REQUEST_INBOX_SET_READ = 10,
+    REQUEST_VOUCHER_INBOX_GET = 11,
 } RequestKind;
 
 typedef struct Request {
@@ -67,6 +68,7 @@ typedef struct Request {
  * QUEUE_VOUCHERS: owner:32, count:u32, then count CONTACT + FEED + voucher submissions, signature:64.
  * This queues outgoing packets on the sender's node; PUBLISH_VOUCHERS only publishes hashes.
  * INBOX_GET: owner:32, before_block_id:u64, signature:64.
+ * VOUCHER_INBOX_GET uses the same fields for the separate voucher inbox.
  * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
  */
 typedef struct AccountResponseMetadata {
@@ -116,7 +118,8 @@ int parse_hash_batch_response(
 );
 
 // Inbox reply: version:u16=1, original kind:u16, status:u16, all big-endian.
-// GET adds page_size:u64 and has_older:u8 (0/1), then one consistent block with newest-first messages.
+// Either inbox GET adds page_size:u64 and has_older:u8 (0/1), then one consistent newest-first block.
+// Message blocks contain InboxRecord entries; voucher blocks contain fixed VoucherSubmission packets.
 // The cursor is signed; ID zero selects newest. Expired gaps are skipped by the node.
 // Empty page: OK, zero size, has_older=0. DENIED has the same empty fields; SET_READ has neither.
 // Readers enforce byte budgets and exact payload length; host write boundaries add no fields.

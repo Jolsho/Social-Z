@@ -162,7 +162,7 @@ AGREED: FEEDS AND PACKAGES
     Retain plaintext under the complete ciphertext hash; ciphertext is temporary for upload/decryption.
     Commit decrypted plaintext only after authentication and whole-ciphertext hash verification.
     package_get_file checks a client-owned cache index by package hash, then fetches known misses immediately.
-    Post metadata supplies the owner and decryption key for that fetch; package hashes serve as GET labels.
+    Post metadata supplies package hash/key and author; received-package reads use the logged-in recipient's owner namespace.
     Keep feed pages and other small working state in memory.
     The client owns local cache membership and LRU eviction; the host executes single-file deletions.
     Pin entries before local open, and keep evicting entries unavailable until deletion/reconciliation finishes.
@@ -348,13 +348,13 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
 
 
 AGREED: NODE INBOX
+    This block/read-state design applies to user-facing invitations and replies.
+    Automated vouchers use a separate queue, fetch operation, and quota, with no read flag.
     Each account owns an inbox made of append-only blocks; read flags remain mutable.
     Scope reads and updates by the recipient account.
     Messages are self-contained, with the full CONTACT permission and any required FEED permission.
     Repeat authorization bytes in each message; no shared permission records or reference counters.
     The recipient node validates the CONTACT giver, holder, signature, and owner-scoped registry membership.
-    Voucher admission also checks the FEED signature, registered hash, identities, and signed CONTACT parent.
-    Compare voucher.permission_hash with the included FEED permission's hash.
     An invitation reply's returned FEED permission is content; its parent may belong to the other account's node.
     Permission registry entries remain hash-only; inbox copies do not establish active authorization.
     Revocation invalidates use of the associated permissions and transfers.
@@ -386,7 +386,7 @@ AGREED: NODE INBOX
     Exclude the read byte and block metadata, so flag updates and block placement preserve identity.
 
     Fetch one block per request, newest first by node admission order, including read items.
-    Block IDs are positive, monotonically increasing per account, persisted across restart, and never reused.
+    Block IDs are positive, monotonically increasing per account/inbox, persisted across restart, and never reused.
     A signed before_block_id=0 selects newest; otherwise return the newest retained block below that ID.
     Skip expired gaps; new arrivals do not shift older-page navigation, and refreshing newest picks up new messages.
     Each page has one consistent view; messages arriving or flags changing afterward appear on its next refresh.
@@ -397,7 +397,6 @@ AGREED: NODE INBOX
     Each record begins kind:u16 and read:u8 (0 unread, 1 read); all integers are big-endian.
     INVITATION=1: full CONTACT then signed invitation. Total:396 bytes.
     REPLY=2: full CONTACT, original invitation, returned FEED permission. Total:705 bytes.
-    VOUCHER=3: full CONTACT, FEED permission, signed voucher. Total:735 bytes.
     Signed inner formats remain unchanged; no generic record length or native padding.
     Shared parse_inbox_record copies one complete message, returning consumed bytes, zero for more input, or -1 for invalid input.
     Never let a record cross its block's declared byte boundary; reject partial records at block end.
@@ -510,30 +509,52 @@ PERMISSIONS AND VOUCHERS
 
 
 AGREED: INCOMING FEED DELIVERY
+    Voucher work belongs in a separate inbox/queue with its own quota and no read/unread state.
+    Invitations and replies remain in the user-facing inbox.
+    Client VoucherInbox owns loaded VoucherPage values independently of the message inbox.
+    Each page owns decoded VoucherSubmission packets, preserving full CONTACT, FEED permission, and signed voucher.
+    Packets reuse the outgoing batch format: 138 + 309 + 285 = 732 bytes, with no outer kind or read byte.
+    VOUCHER_INBOX_GET=11 uses the existing signed GET fields and reply envelope, with its own signed operation kind.
+    Reuse the 22-byte block header and newest-first block cursor; require complete packets within the declared payload.
+    voucher_inbox_get_page accumulates one packet in a pooled buffer, allocates the exact decoded count, and installs only complete pages.
+    VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
+    Fetching currently decodes structure only; it does not validate authorization, unwrap keys, or mutate feeds.
+    Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
+    Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
+    Process available vouchers automatically; do not wait for the user to open a post.
     Different senders may contribute to the same recipient feed through their granted permissions.
-    The node forwards an admitted voucher to the recipient client when online.
-    The client recovers its package key and appends post metadata to the permission's target feed.
-    The client uploads the changed encrypted feed page and required feed metadata.
-    Once that save succeeds, the node initiates package exchange.
-    The recipient client owns these feed writes; senders do not directly mutate its encrypted pages.
-    An explicit client acceptance links the saved feed update to the pending voucher and transfer grant.
-    An opaque blob PUT cannot tell the node which voucher was accepted.
-    The receiving node relays package bytes to the online client instead of retaining the package.
-    While the client is offline, retain pending vouchers; the sender's node retains the source package.
-    A grant binds peer identity, transfer ID, direction, package hash, byte budget, and expiry.
-    Its authorization token is separate from the package encryption key.
-    Charge bytes cumulatively per grant; reconnection does not reset its budget.
-    Completion is client acknowledgement after verification and commit to the local plaintext cache.
-    Transfer completion is separate from read state; the inbox voucher remains until its block expires.
     Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
-    Duplicate notifications reuse the saved feed entry and pending transfer.
-    OPEN: specify grant/acknowledgement messages and recovery between feed save and exchange.
-    Failed package exchange must permit retry without appending another feed entry.
-    No immediate feed rollback is required after a failed transfer.
-    Later package loading checks the cache and attempts retrieval on a miss.
-    An explicit package-unavailable error allows removing the entry and saving the changed feed.
-    Temporary transport failures leave the entry in place.
-    Define the unavailable status code when specifying transfer responses.
+    Validate current authorization, unwrap the package key, and persist the target feed entry.
+    The recipient client owns these encrypted feed writes; senders cannot mutate its pages directly.
+    Group changes to the same feed page when possible; do not append the same delivery twice.
+    After feed-save acknowledgement, submit accepted vouchers to our node in an owner-signed fetch batch.
+    The batch grants recipient consent and scopes writes/quota to that verified local account.
+    Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
+    Batch acknowledgement means queued; report stored, pending, or failure for each package independently.
+    The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
+    Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.
+    Hash matching establishes integrity, not account identity or permission to mutate another user's namespace.
+
+    Package label = complete package ciphertext hash, as with the sender's existing package upload.
+    Destination locator = H(package_hash || recipient_public_key); charge the recipient's node storage quota.
+    Source lookup uses H(package_hash || sender_public_key) at the source node.
+    Do not reencrypt the package for the destination; persist the same opaque bytes under the recipient's locator.
+    The node never needs the package key, which remains wrapped in vouchers and saved in the recipient's encrypted feed.
+    Post originator remains the author; it no longer selects the owner namespace for the received copy.
+    Subsequent client reads use the logged-in recipient's namespace, the package hash, and the saved package key.
+    Client package_get_file currently takes an explicit owner; received-package integration must supply the recipient key.
+
+    A lookup for a package already being fetched returns PENDING, distinct from definitive NOT_FOUND.
+    PENDING preserves the feed entry and existing transfer; wait for notification or retry lookup without another peer fetch.
+    Existing complete destination blobs satisfy repeated fetch jobs without retransferring their contents.
+    Failure discards staging and preserves existing blobs; transport failures do not remove saved feed entries.
+    An explicit package-unavailable response can allow later reference cleanup under the agreed rules.
+    Node-job completion means durable, hash-verified ciphertext in the recipient namespace.
+    Client download/decryption and verified plaintext-cache commit are separate; prefetch as soon as the node copy is available.
+    Stored copies are independent of voucher/inbox expiry and remain subject to recipient storage/deletion policy.
+    PROPOSED: retire completed voucher work after the node copy is safely stored.
+    Relay-only transfers remain future work, separate from this voucher-backed persistent delivery.
+    OPEN: specify fetch-batch/status notifications, voucher queue lifetime, and node-owned package retention/deletion policy.
 
 
 PROPOSED: PUBLICATION AND REDEMPTION
@@ -584,7 +605,7 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Node timeout cleanup remains to be wired with node storage integration.
     Avoid duplicate simultaneous transfer attempts for the same pending delivery.
     Failure releases reservations and permits an explicit retry unless expired or canceled.
-    Exchange completion follows verified cache commit at the recipient client, not storage at its node.
+    Voucher-fetch completion follows hash-verified ciphertext storage in the recipient's node namespace; client cache commit is separate.
     Persist enough pending-delivery and completion state to recover interrupted exchanges and lost replies.
     No separate receiver flow for reusing a completed voucher is planned.
     Already delivered bytes cannot be recalled.

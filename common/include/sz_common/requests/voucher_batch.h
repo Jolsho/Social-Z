@@ -23,8 +23,8 @@ typedef struct VoucherBatch {
     uint32_t count;
 } VoucherBatch;
 
-// One temporary decoded packet, not a queued array of deliveries.
-// The network buffer holds the packed form; the package itself is not included.
+// The same packet is used in outgoing submissions and the recipient's separate voucher inbox.
+// Loaded voucher pages may own decoded arrays; package payloads are not included.
 typedef struct VoucherSubmission {
     Perm contact;
     Perm feed;
@@ -55,7 +55,7 @@ size_t marshal_voucher_batch_request(
 // Marshal needs VOUCHER_SUBMISSION_SIZE bytes and returns bytes written or zero for invalid kinds.
 // Parse returns consumed bytes, zero for incomplete input, or -1 for invalid record kinds/prefixes.
 // Inputs must be valid and must not overlap output; failures leave output unchanged.
-// No allocation or retained pointers; decode one submission at a time, not a whole typed array.
+// No allocation or retained pointers; each call decodes one packet into caller-owned storage.
 size_t marshal_voucher_submission(
     uint8_t out[VOUCHER_SUBMISSION_SIZE], const VoucherSubmission* submission
 );

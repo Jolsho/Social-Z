@@ -100,27 +100,17 @@ static void completed(
 
 static InboxRecord make_message(struct Client* cli, size_t index, size_t count) {
     InboxRecord record = {
-        .kind = (InboxKind)(index % 3 + 1), .read = index == 1 ? INBOX_READ : INBOX_UNREAD,
+        .kind = (InboxKind)(index % 2 + 1), .read = index == 1 ? INBOX_READ : INBOX_UNREAD,
         .contact_permission = {.giver = cli->keys.pub, .recipient = {{11}},
             .kind = PERMISSION_CONTACT, .nonce = {{33}}, .signature = {{44}}},
-        .feed_permission = {.giver = cli->keys.pub, .recipient = {{11}},
-            .kind = PERMISSION_FEED, .nonce = {{55}}, .data = {66}, .signature = {{77}}},
+        .invitation = {.sender = {{11}}, .recipient = cli->keys.pub,
+            .nonce = {{(uint8_t)(count - index)}}, .expires_at = 2000, .data = {44}, .signature = {{55}}},
     };
-    record.feed_permission.contact_hash = hash_perm(&record.contact_permission);
-    if (record.kind == INBOX_VOUCHER) {
-        record.voucher = (Voucher){.sender = {{11}}, .recipient = cli->keys.pub,
-            .package_hash = {{(uint8_t)(count - index)}}, .package_size = 1024, .expires_at = 2000,
-            .permission_hash = hash_perm(&record.feed_permission), .encrypted_key = {55}, .signature = {{66}}};
-    } else {
-        record.invitation = (FeedInvitation){.sender = {{11}}, .recipient = cli->keys.pub,
-            .nonce = {{(uint8_t)(count - index)}}, .expires_at = 2000, .data = {44}, .signature = {{55}}};
-        if (record.kind == INBOX_FEED_REPLY) {
-            record.invitation.sender = cli->keys.pub;
-            record.invitation.recipient = (Key){{11}};
-            record.feed_permission.giver = (Key){{11}};
-            record.feed_permission.recipient = cli->keys.pub;
-            record.feed_permission.contact_hash = (HashT){{99}};
-        }
+    if (record.kind == INBOX_FEED_REPLY) {
+        record.invitation.sender = cli->keys.pub;
+        record.invitation.recipient = (Key){{11}};
+        record.feed_permission = (Perm){.giver = {{11}}, .recipient = cli->keys.pub,
+            .kind = PERMISSION_FEED, .contact_hash = {{99}}, .data = {66}, .signature = {{77}}};
     }
     return record;
 }
@@ -208,7 +198,7 @@ static void newest_first_pages_and_refresh(void) {
         assert(page && page->size == 3 && page->has_older);
         assert(page->messages[0].invitation.nonce.b[0] == 3);
         assert(page->messages[1].invitation.nonce.b[0] == 2 && page->messages[1].read == INBOX_READ);
-        assert(page->messages[2].voucher.package_hash.b[0] == 1);
+        assert(page->messages[2].invitation.nonce.b[0] == 1);
         return_pending(cli, id);
 
         // Block 20 expired; the signed older-than cursor still permits the next retained block 10.

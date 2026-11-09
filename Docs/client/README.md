@@ -54,9 +54,10 @@ Login stages the account's contact-page range before installing contacts alongsi
 
 ### [inbox](inbox.md)
 
-inbox/ owns loaded inbox pages, decoded messages, and paged network fetching.
+inbox/ owns separate loaded collections for messages and automatic-delivery vouchers, with paged network fetching.
 Pages and messages are newest first; loading and unloading pages is explicit.
-Message validation and application are separate from receiving a page.
+Invitations and replies have read/unread state; voucher packets do not.
+Validation, key unwrapping, and application are separate from receiving either kind of page.
 
 ### blob
 

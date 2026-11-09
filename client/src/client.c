@@ -85,6 +85,7 @@ void destroy_client(struct Client* cli) {
     filesystem_destroy(&cli->fs);
     destroy_networker(&cli->net);
     inbox_destroy(&cli->inbox);
+    voucher_inbox_destroy(&cli->voucher_inbox);
     store_destroy(&cli->blob_store);
     buffer_pool_destroy(&cli->pool);
     feed_collection_destroy(&cli->feeds);

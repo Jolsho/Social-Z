@@ -35,6 +35,7 @@ sz_add_test(client blobs blobs.c response_host.c ../src/blob/blob_transfer.c ../
     ../../common/src/requests/requests.c ${store_sources})
 target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_exchange.c
+    ../src/inbox/voucher_pages.c ../src/inbox/voucher_page_requests.c
     ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_read_state.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../../common/src/requests/voucher_batch.c
@@ -195,3 +196,8 @@ target_compile_definitions(sz_inbox_pages_test PRIVATE realloc=inbox_test_reallo
 
 sz_add_test(client inbox_read_state inbox_read_state.c ${client_sources})
 target_link_libraries(sz_inbox_read_state_test PRIVATE sodium blake3)
+
+sz_add_test(client voucher_pages voucher_pages.c ${client_sources})
+target_link_libraries(sz_voucher_pages_test PRIVATE sodium blake3)
+target_compile_definitions(sz_voucher_pages_test PRIVATE
+    malloc=voucher_test_malloc realloc=voucher_test_realloc)

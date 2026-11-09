@@ -31,7 +31,7 @@ typedef enum InboxResponseStatus {
 
 typedef struct InboxResponse {
     InboxResponseStatus status;
-    uint64_t page_size; // GET success only: one block header and its record bytes, or zero if absent.
+    uint64_t page_size; // Either GET: one block header and its record bytes, or zero if absent.
     bool has_older; // GET only: older blocks existed when this page's view was captured.
 } InboxResponse;
 
@@ -40,13 +40,13 @@ struct Request;
 // Requests begin version:u16=1, kind:u16, owner:32; all integers are big-endian.
 // GET adds before_block_id:u64, then signature:64.
 // SET_READ adds message_hash:32, read:u8 (0/1), then signature:64.
-// GET returns at most one block, with messages newest first by node admission order.
+// INBOX_GET and VOUCHER_INBOX_GET have distinct signed kinds and each return one newest-first block.
 // Marshal needs the selected kind's declared size. It returns bytes written, or zero for invalid kind/read.
 // Inputs are valid and do not overlap output. Failure leaves output unchanged; no allocation/signing.
 size_t marshal_inbox_request(uint8_t* out, const struct Request* request);
 
 // Sign H("sz/inbox-request" || complete canonical request before its signature), excluding NUL.
-// Only GET and SET_READ are supported; signing requires the matching owner's secret key.
+// Only the two inbox GET kinds and SET_READ are supported; signing requires the matching owner's key.
 // Hash/sign return 0 or -1 and leave output unchanged on failure. Verification checks the claimed owner.
 // Node handlers must also check local account eligibility, owner scope, and transport freshness/replay rules.
 // Signatures authenticate request contents; they do not encrypt replies or establish a transport session.

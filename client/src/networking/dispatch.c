@@ -17,8 +17,14 @@
 #include "contacts/contact_page_requests.h"
 #include "permissions/permission_requests.h"
 #include "inbox/inbox_requests.h"
+#include "inbox/voucher_page_requests.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_VOUCHER_PAGE] = {
+        .parse_response = voucher_page_handle_response,
+        .cleanup = voucher_page_cleanup,
+        .sender = inbox_send_request,
+    },
     [HANDLER_ID_INBOX_PAGE] = {
         .parse_response = inbox_page_handle_response,
         .cleanup = inbox_page_cleanup,

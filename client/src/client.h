@@ -14,6 +14,7 @@
 #include "contacts/contacts.h"
 #include "contacts/pending_contacts.h"
 #include "inbox/inbox.h"
+#include "inbox/voucher_pages.h"
 
 #ifdef NATIVE
 
@@ -47,6 +48,7 @@ struct Client {
     ContactList     contacts;
     PendingContacts pending_contacts;
     Inbox           inbox;
+    VoucherInbox    voucher_inbox;
     Store           blob_store;
 
 

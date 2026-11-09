@@ -12,8 +12,6 @@ static size_t inbox_record_size(InboxKind kind) {
             return INBOX_INVITATION_SIZE;
         case INBOX_FEED_REPLY:
             return INBOX_REPLY_SIZE;
-        case INBOX_VOUCHER:
-            return INBOX_VOUCHER_SIZE;
         default:
             return 0;
     }
@@ -36,14 +34,9 @@ size_t marshal_inbox_record(uint8_t* out, const InboxRecord* record) {
     uint8_t* cursor = out + INBOX_RECORD_HEADER_SIZE;
     cursor += marshal_perm(cursor, &record->contact_permission);
 
-    if (record->kind == INBOX_VOUCHER) {
-        cursor += marshal_perm(cursor, &record->feed_permission);
-        marshal_voucher(cursor, &record->voucher);
-    } else {
-        marshal_feed_invitation(cursor, &record->invitation);
-        if (record->kind == INBOX_FEED_REPLY) {
-            marshal_perm(cursor + FEED_INVITATION_SIZE, &record->feed_permission);
-        }
+    marshal_feed_invitation(cursor, &record->invitation);
+    if (record->kind == INBOX_FEED_REPLY) {
+        marshal_perm(cursor + FEED_INVITATION_SIZE, &record->feed_permission);
     }
     return size;
 }
@@ -76,25 +69,14 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size) {
     }
     cursor += CONTACT_PERMISSION_SIZE;
 
-    if (kind == INBOX_VOUCHER) {
+    if (parse_feed_invitation(&record.invitation, cursor, FEED_INVITATION_SIZE) != 0) {
+        return -1;
+    }
+    if (kind == INBOX_FEED_REPLY) {
+        cursor += FEED_INVITATION_SIZE;
         if (unmarshal_perm(cursor, FEED_PERMISSION_SIZE, &record.feed_permission)
             != FEED_PERMISSION_SIZE) {
             return -1;
-        }
-        if (unmarshal_voucher(cursor + FEED_PERMISSION_SIZE, VOUCHER_SIZE, &record.voucher)
-            != VOUCHER_SIZE) {
-            return -1;
-        }
-    } else {
-        if (parse_feed_invitation(&record.invitation, cursor, FEED_INVITATION_SIZE) != 0) {
-            return -1;
-        }
-        if (kind == INBOX_FEED_REPLY) {
-            cursor += FEED_INVITATION_SIZE;
-            if (unmarshal_perm(cursor, FEED_PERMISSION_SIZE, &record.feed_permission)
-                != FEED_PERMISSION_SIZE) {
-                return -1;
-            }
         }
     }
 

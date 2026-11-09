@@ -18,7 +18,7 @@ static void signed_request_round_trip(RequestKind kind, const KeyPair* owner) {
     uint8_t bytes[INBOX_SET_READ_REQUEST_SIZE + 1];
     memset(bytes, 0xa5, sizeof(bytes));
     size_t size = marshal_inbox_request(bytes, &request);
-    size_t expected_size = kind == REQUEST_INBOX_GET ? 108 : 133;
+    size_t expected_size = kind != REQUEST_INBOX_SET_READ ? 108 : 133;
     assert(size == expected_size && bytes[size] == 0xa5);
     const uint8_t prefix[] = {0, 1, 0, (uint8_t)kind};
     assert(memcmp(bytes, prefix, sizeof(prefix)) == 0);
@@ -46,7 +46,7 @@ static void signed_request_round_trip(RequestKind kind, const KeyPair* owner) {
     memset(&parsed, 0xa5, sizeof(parsed));
     assert(parse_request(&parsed, bytes, size) == 0);
     assert(parsed.kind == kind && verify_inbox_request_signature(&parsed));
-    if (kind == REQUEST_INBOX_GET) {
+    if (kind != REQUEST_INBOX_SET_READ) {
         assert(parsed.data.inbox.before_block_id == request.data.inbox.before_block_id);
         HashT zero = {0};
         assert(hash_is_equal(&parsed.data.inbox.message_hash, &zero));
@@ -71,8 +71,13 @@ static void signed_request_round_trip(RequestKind kind, const KeyPair* owner) {
         bytes[i] ^= 1;
     }
     Request changed = parsed;
-    changed.kind = kind == REQUEST_INBOX_GET ? REQUEST_INBOX_SET_READ : REQUEST_INBOX_GET;
+    changed.kind = kind != REQUEST_INBOX_SET_READ ? REQUEST_INBOX_SET_READ : REQUEST_INBOX_GET;
     assert(!verify_inbox_request_signature(&changed));
+    if (kind != REQUEST_INBOX_SET_READ) {
+        changed = parsed;
+        changed.kind = kind == REQUEST_INBOX_GET ? REQUEST_VOUCHER_INBOX_GET : REQUEST_INBOX_GET;
+        assert(!verify_inbox_request_signature(&changed)); // Queue selectors are signature-bound.
+    }
 
     uint8_t before[sizeof(parsed)];
     memcpy(before, &parsed, sizeof(parsed));
@@ -128,22 +133,22 @@ static void rejected_request_signing(const KeyPair* owner, const KeyPair* other)
 }
 
 static void response_headers(void) {
-    const RequestKind kinds[] = {REQUEST_INBOX_GET, REQUEST_INBOX_SET_READ};
+    const RequestKind kinds[] = {REQUEST_INBOX_GET, REQUEST_VOUCHER_INBOX_GET, REQUEST_INBOX_SET_READ};
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         for (int denied = 0; denied <= 1; denied++) {
             RequestKind kind = kinds[i];
             InboxResponse response = {.status = denied ? INBOX_RESPONSE_DENIED : INBOX_RESPONSE_OK};
-            if (kind == REQUEST_INBOX_GET && !denied) {
+            if (kind != REQUEST_INBOX_SET_READ && !denied) {
                 response.page_size = UINT64_C(0x0102030405060708);
                 response.has_older = true;
             }
             uint8_t bytes[INBOX_GET_RESPONSE_SIZE + 1];
             memset(bytes, 0xa5, sizeof(bytes));
             size_t size = marshal_inbox_response(bytes, kind, &response);
-            assert(size == (kind == REQUEST_INBOX_GET ? 15 : 6));
+            assert(size == (kind != REQUEST_INBOX_SET_READ ? 15 : 6));
             const uint8_t prefix[] = {0, 1, 0, (uint8_t)kind, 0, (uint8_t)denied};
             assert(memcmp(bytes, prefix, sizeof(prefix)) == 0 && bytes[size] == 0xa5);
-            if (kind == REQUEST_INBOX_GET) {
+            if (kind != REQUEST_INBOX_SET_READ) {
                 assert(bytes[14] == (denied ? 0 : 1));
                 for (size_t j = 0; j < 8; j++) {
                     assert(bytes[6 + j] == (denied ? 0 : j + 1));
@@ -163,7 +168,7 @@ static void response_headers(void) {
             }
             assert(parse_inbox_response(&parsed, kind, bytes, size + 1) == -1);
             assert(parse_inbox_response(&parsed, REQUEST_BLOB_GET, bytes, size) == -1);
-            RequestKind other = kind == REQUEST_INBOX_GET ? REQUEST_INBOX_SET_READ : REQUEST_INBOX_GET;
+            RequestKind other = kind != REQUEST_INBOX_SET_READ ? REQUEST_INBOX_SET_READ : REQUEST_INBOX_GET;
             assert(parse_inbox_response(&parsed, other, bytes, size) == -1);
             for (size_t field = 0; field < sizeof(prefix); field++) {
                 bytes[field] ^= 0x80;
@@ -171,12 +176,12 @@ static void response_headers(void) {
                 assert(memcmp(&parsed, before, sizeof(parsed)) == 0);
                 bytes[field] ^= 0x80;
             }
-            if (kind == REQUEST_INBOX_GET && denied) {
+            if (kind != REQUEST_INBOX_SET_READ && denied) {
                 bytes[13] = 1;
                 assert(parse_inbox_response(&parsed, kind, bytes, size) == -1);
                 assert(memcmp(&parsed, before, sizeof(parsed)) == 0);
             }
-            if (kind == REQUEST_INBOX_GET) {
+            if (kind != REQUEST_INBOX_SET_READ) {
                 bytes[14] = 2;
                 assert(parse_inbox_response(&parsed, kind, bytes, size) == -1);
                 assert(memcmp(&parsed, before, sizeof(parsed)) == 0);
@@ -224,6 +229,7 @@ int main(void) {
     KeyPair owner, other;
     assert(new_keypair(&owner) == 0 && new_keypair(&other) == 0);
     signed_request_round_trip(REQUEST_INBOX_GET, &owner);
+    signed_request_round_trip(REQUEST_VOUCHER_INBOX_GET, &owner);
     signed_request_round_trip(REQUEST_INBOX_SET_READ, &owner);
     rejected_request_signing(&owner, &other);
     response_headers();
