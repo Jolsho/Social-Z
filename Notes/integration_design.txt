@@ -519,6 +519,8 @@ AGREED: INCOMING FEED DELIVERY
     voucher_inbox_get_page accumulates one packet in a pooled buffer, allocates the exact decoded count, and installs only complete pages.
     VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
     Fetching currently decodes structure only; it does not validate authorization, unwrap keys, or mutate feeds.
+    voucher_prepare_post checks a packet against current contacts and issued-permission hashes, verifies signatures, and opens its destination/key.
+    It returns a local feed ID and packed post without allocation or I/O; feed deduplication, persistence, and automatic processing remain unwired.
     Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
     Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
     Process available vouchers automatically; do not wait for the user to open a post.

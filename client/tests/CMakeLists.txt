@@ -38,7 +38,8 @@ set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_ex
     ../src/inbox/voucher_pages.c ../src/inbox/voucher_page_requests.c
     ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_read_state.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
-    ../src/feed/voucher_queue.c ../src/feed/voucher.c ../../common/src/requests/voucher_batch.c
+    ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
+    ../../common/src/requests/voucher_batch.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
     ../src/feed/recipient_save.c ../src/feed/invitation.c ../../common/src/codec/invitation.c
     ../src/feed/invitation_prepare.c
@@ -143,6 +144,9 @@ target_link_libraries(sz_feed_invitation_test PRIVATE sodium blake3)
 sz_add_test(client voucher voucher.c ../src/feed/voucher.c ../src/crypto/crypto.c
     ../../common/src/codec/fs.c ../../common/src/crypto/crypto.c ../../common/src/hash/hash.c)
 target_link_libraries(sz_voucher_test PRIVATE sodium blake3)
+
+sz_add_test(client voucher_receive voucher_receive.c ${client_sources})
+target_link_libraries(sz_voucher_receive_test PRIVATE sodium blake3)
 
 sz_add_test(client package package.c ../src/package/package_codec.c ../src/package/package.c)
 target_link_libraries(sz_package_test PRIVATE sodium)

@@ -94,6 +94,10 @@ The callback and cancellation rules match inbox_get_page, returning a borrowed V
 voucher_inbox_find_page and voucher_inbox_remove_page access or unload explicitly fetched pages.
 Neither removal nor fetching acknowledges remote processing or deletes queued vouchers.
 
+voucher_prepare_post in [voucher_receive.h](../../client/src/feed/voucher_receive.h) checks one decoded packet against current contacts and issued-permission hashes.
+It verifies permissions, decrypts the destination feed ID, and unwraps the package key into the existing packed post format.
+It leaves the packet and client state unchanged; no feed append, deduplication, or package fetch happens yet.
+
 ## Planned voucher processing
 
 The node will enforce a separate voucher quota so automatic deliveries cannot fill the interactive inbox.
@@ -110,7 +114,7 @@ Repeated vouchers reuse the existing feed entry and ensure the package is availa
 The user-facing inbox's read/unread state is independent of these actions.
 Package-fetch failure leaves the saved reference for retry, following the agreed explicit-unavailability handling.
 
-Node pagination/storage, fetch jobs, and client message/voucher processing remain unfinished.
+Node pagination/storage, fetch jobs, and automatic client message/voucher processing remain unfinished.
 Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
 No automatic inbox fetch, cache eviction, or read-state update is performed.
 

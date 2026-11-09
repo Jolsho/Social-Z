@@ -222,7 +222,16 @@ VOUCHER_DENIED means now >= expires_at; VOUCHER_ERROR means invalid input, signa
 Both functions reject zero package size and leave outputs unchanged on failure.
 They allocate nothing, retain no pointers, and clear temporary key material.
 Permission registration, current contact-parent validity, and private feed routing remain caller checks.
-Inbox handling and saving the recovered key in feed metadata remain to be connected.
+
+[voucher_prepare_post()](../../client/src/feed/voucher_receive.h) connects a decoded incoming packet to current client state.
+It matches our issued CONTACT hash, the FEED parent and saved hash, and the voucher's permission hash.
+Both permission signatures are verified; hashes alone exclude those signatures.
+Our transmit key decrypts the returned FEED body; our receive key opens the sender's voucher.
+The destination must exist in our feed collection, but its pages need not be loaded.
+Success returns that feed ID and the packed originator/package-hash/package-key entry, without allocation or I/O.
+Failure leaves both outputs unchanged; expired or stale authorization and packages above the client size limit are denied.
+Local permission hashes do not prove node registration; node admission still enforces its registry.
+Automatic inbox processing, feed deduplication/persistence, and package-fetch submission remain to be connected.
 
 After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
 Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,
