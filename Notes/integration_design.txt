@@ -535,6 +535,14 @@ AGREED: INCOMING FEED DELIVERY
     Group changes to the same feed page when possible; batch orchestration remains unwired.
     After feed-save acknowledgement, submit accepted vouchers to our node in an owner-signed fetch batch.
     The batch grants recipient consent and scopes writes/quota to that verified local account.
+    FETCH_PACKAGES=12 reuses signed HashBatch requests with 1..64 hash_voucher() references, without an extra expiry field.
+    Resolve references only in that owner's inbox or accepted jobs; copy required authorization/reference before acknowledging durable work.
+    Replies return STORED, PENDING, or DENIED per reference in request order; whole-batch denial has no item results.
+    Keep that same response open; emit index:u16 + status:u16 for each pending item, in completion order.
+    Pending indices finish exactly once as STORED or FAILED; no separate subscription or end marker is needed.
+    The client handles each completion immediately and finishes when no indices remain pending; premature EOF fails the attempt.
+    Disconnect stops reporting, not accepted durable jobs; FAILED preserves feed references for retry.
+    Shared wire/signature helpers are implemented; client sending and node jobs remain unwired.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
     Batch acknowledgement means queued; report stored, pending, or failure for each package independently.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
@@ -561,7 +569,7 @@ AGREED: INCOMING FEED DELIVERY
     Stored copies are independent of voucher/inbox expiry and remain subject to recipient storage/deletion policy.
     PROPOSED: retire completed voucher work after the node copy is safely stored.
     Relay-only transfers remain future work, separate from this voucher-backed persistent delivery.
-    OPEN: specify fetch-batch/status notifications, voucher queue lifetime, and node-owned package retention/deletion policy.
+    OPEN: specify voucher queue lifetime and node-owned package retention/deletion policy.
 
 
 PROPOSED: PUBLICATION AND REDEMPTION

@@ -18,11 +18,17 @@ int hash_batch_signing_hash(HashT* out, const Request* request) {
     if (!out || !request ||
         (request->kind != REQUEST_NEW_PERMISSIONS &&
          request->kind != REQUEST_PUBLISH_VOUCHERS &&
-         request->kind != REQUEST_REVOKE_PERMISSIONS)) {
+         request->kind != REQUEST_REVOKE_PERMISSIONS &&
+         request->kind != REQUEST_FETCH_PACKAGES)) {
         return -1;
     }
 
     const HashBatch* batch = &request->data.hash_batch;
+    if (request->kind == REQUEST_FETCH_PACKAGES &&
+        (!batch->count || batch->count > PACKAGE_FETCH_MAX_COUNT || !batch->hashes)) {
+        return -1;
+    }
+
     uint8_t header[HASH_BATCH_HEADER_SIZE + 8];
     write_uint(header, 1, 2);
     write_uint(header + 2, request->kind, 2);

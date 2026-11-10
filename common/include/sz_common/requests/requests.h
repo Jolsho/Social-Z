@@ -9,6 +9,7 @@
 #include "sz_common/requests/hash_batch.h"
 #include "sz_common/requests/voucher_batch.h"
 #include "sz_common/requests/inbox.h"
+#include "sz_common/requests/package_fetch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +42,7 @@ typedef enum RequestKind {
     REQUEST_INBOX_GET = 9,
     REQUEST_INBOX_SET_READ = 10,
     REQUEST_VOUCHER_INBOX_GET = 11,
+    REQUEST_FETCH_PACKAGES = 12,
 } RequestKind;
 
 typedef struct Request {
@@ -70,6 +72,8 @@ typedef struct Request {
  * INBOX_GET: owner:32, before_block_id:u64, signature:64.
  * VOUCHER_INBOX_GET uses the same fields for the separate voucher inbox.
  * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
+ * FETCH_PACKAGES: owner:32, count:u32, voucher hashes:32 each, signature:64. Uses data.hash_batch.
+ * The recipient submits 1..64 accepted voucher references to its own node after saving feed entries.
  */
 typedef struct AccountResponseMetadata {
     Key account;
@@ -146,7 +150,8 @@ size_t marshal_blob_request(uint8_t* out, const Request* request);
 
 // Supply BASE_SIZE + count * HASH_SIZE bytes, plus eight expiry bytes for vouchers.
 // Hashes and output must not overlap; no signing, allocation, or sending occurs here.
-// Returns bytes written, or zero for unsupported kind or unrepresentable size.
+// FETCH_PACKAGES uses this format without expiry, limited to 1..64 voucher hashes.
+// Returns bytes written, or zero for unsupported kind, invalid fetch count/storage, or unrepresentable size.
 size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 
 // Dispatch a complete request header by its prefix and copy its fields into caller storage.
@@ -156,7 +161,7 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 // Usernames are NUL-terminated. Failures leave output unchanged.
 // Input must not overlap output or its hash storage; no input pointers are retained.
 // Parsing checks structure only; verify signatures separately, including for inbox GET.
-// For hash batches, initialize data.hash_batch.hashes and capacity before calling.
+// For hash batches, including FETCH_PACKAGES, initialize data.hash_batch.hashes and capacity before calling.
 // Hashes are copied into that storage; insufficient capacity leaves output unchanged.
 int parse_request(Request* out, const uint8_t* bytes, size_t size);
 

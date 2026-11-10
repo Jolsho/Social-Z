@@ -106,6 +106,12 @@ The node will enforce a separate voucher quota so automatic deliveries cannot fi
 Process available vouchers without waiting for the user to open a post.
 Validate the current contact/feed authorization, unwrap the package key, and save the feed entry.
 After feed-save acknowledgement, submit an owner-signed batch asking our node to fetch the accepted packages.
+The shared FETCH_PACKAGES format references up to 64 hash_voucher() identifiers instead of resending their full packets.
+Its reply maps each reference to STORED, PENDING, or DENIED; a stored copy or existing job requires no new peer transfer.
+That response stays open and reports each pending index as STORED or FAILED as it finishes.
+The client can act on each completion immediately and closes the context once no pending items remain.
+No separate subscription is needed; a dropped connection stops updates while accepted node jobs continue.
+The client batch sender remains unwired; collect accepted voucher identifiers before releasing their source page.
 The node stages ciphertext from the authorized sender and persists it only after exact size/hash verification.
 Its destination label is the package ciphertext hash, scoped by the receiving client's public key.
 The post's originator remains its author; subsequent package reads use the recipient's storage namespace.

@@ -96,11 +96,17 @@ size_t marshal_blob_request(uint8_t* out, const Request* request) {
 size_t marshal_hash_batch_request(uint8_t* out, const Request* request) {
     if (request->kind != REQUEST_NEW_PERMISSIONS &&
         request->kind != REQUEST_PUBLISH_VOUCHERS &&
-        request->kind != REQUEST_REVOKE_PERMISSIONS) {
+        request->kind != REQUEST_REVOKE_PERMISSIONS &&
+        request->kind != REQUEST_FETCH_PACKAGES) {
         return 0;
     }
 
     const HashBatch* batch = &request->data.hash_batch;
+    if (request->kind == REQUEST_FETCH_PACKAGES &&
+        (!batch->count || batch->count > PACKAGE_FETCH_MAX_COUNT || !batch->hashes)) {
+        return 0;
+    }
+
     size_t expiry_size = request->kind == REQUEST_PUBLISH_VOUCHERS ? 8 : 0;
     uint64_t size = HASH_BATCH_REQUEST_BASE_SIZE + expiry_size
         + (uint64_t)batch->count * HASH_SIZE;
@@ -223,13 +229,18 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
     }
     case REQUEST_NEW_PERMISSIONS:
     case REQUEST_PUBLISH_VOUCHERS:
-    case REQUEST_REVOKE_PERMISSIONS: {
+    case REQUEST_REVOKE_PERMISSIONS:
+    case REQUEST_FETCH_PACKAGES: {
         size_t expiry_size = kind == REQUEST_PUBLISH_VOUCHERS ? 8 : 0;
         if (size < HASH_BATCH_REQUEST_BASE_SIZE + expiry_size) {
             return -1;
         }
 
         uint32_t count = read_uint(bytes + 36, 4);
+        if (kind == REQUEST_FETCH_PACKAGES && (!count || count > PACKAGE_FETCH_MAX_COUNT)) {
+            return -1;
+        }
+
         size_t payload_size = size - HASH_BATCH_REQUEST_BASE_SIZE - expiry_size;
         HashBatch* batch = &out->data.hash_batch;
         if (payload_size % HASH_SIZE || payload_size / HASH_SIZE != count ||
@@ -406,6 +417,93 @@ int parse_hash_batch_response(
         return -1;
     }
     *status = (HashBatchStatus)value;
+    return 0;
+}
+
+size_t marshal_package_fetch_initial(uint8_t* out, const PackageFetchResponse* response) {
+    if (!out || !response || response->count > PACKAGE_FETCH_MAX_COUNT ||
+        (response->status != PACKAGE_FETCH_BATCH_ACCEPTED &&
+         response->status != PACKAGE_FETCH_BATCH_DENIED) ||
+        (response->status == PACKAGE_FETCH_BATCH_ACCEPTED && !response->count) ||
+        (response->status == PACKAGE_FETCH_BATCH_DENIED && response->count)) {
+        return 0;
+    }
+    // Validate all items before writing any bytes, so a malformed final item cannot publish a partial reply.
+    for (uint32_t i = 0; i < response->count; i++) {
+        if ((unsigned)response->items[i] > PACKAGE_FETCH_DENIED) {
+            return 0;
+        }
+    }
+
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_FETCH_PACKAGES, 2);
+    write_uint(out + 4, response->status, 2);
+    write_uint(out + 6, response->count, 4);
+    for (uint32_t i = 0; i < response->count; i++) {
+        write_uint(out + PACKAGE_FETCH_INITIAL_HEADER_SIZE + 2 * i, response->items[i], 2);
+    }
+    return PACKAGE_FETCH_INITIAL_HEADER_SIZE + 2 * response->count;
+}
+
+int parse_package_fetch_initial(
+    PackageFetchResponse* out, uint32_t expected_count, const uint8_t* bytes, size_t size
+) {
+    if (!out || !bytes || !expected_count || expected_count > PACKAGE_FETCH_MAX_COUNT ||
+        size < PACKAGE_FETCH_INITIAL_HEADER_SIZE || read_uint(bytes, 2) != 1 ||
+        read_uint(bytes + 2, 2) != REQUEST_FETCH_PACKAGES) {
+        return -1;
+    }
+    uint16_t status = read_uint(bytes + 4, 2);
+    uint32_t count = read_uint(bytes + 6, 4);
+    if (count > PACKAGE_FETCH_MAX_COUNT ||
+        size != PACKAGE_FETCH_INITIAL_HEADER_SIZE + 2 * count ||
+        (status != PACKAGE_FETCH_BATCH_ACCEPTED && status != PACKAGE_FETCH_BATCH_DENIED) ||
+        (status == PACKAGE_FETCH_BATCH_ACCEPTED && count != expected_count) ||
+        (status == PACKAGE_FETCH_BATCH_DENIED && count)) {
+        return -1;
+    }
+
+    // Small bounded metadata stays caller-owned; unused slots are cleared on successful parsing.
+    PackageFetchResponse response = {.status = (PackageFetchBatchStatus)status, .count = count};
+    for (uint32_t i = 0; i < count; i++) {
+        uint16_t value = read_uint(bytes + PACKAGE_FETCH_INITIAL_HEADER_SIZE + 2 * i, 2);
+        if (value > PACKAGE_FETCH_DENIED) {
+            return -1;
+        }
+        response.items[i] = (PackageFetchItemStatus)value;
+    }
+    *out = response;
+    return 0;
+}
+
+size_t marshal_package_fetch_completion(uint8_t* out, const PackageFetchCompletion* completion) {
+    if (!out || !completion || completion->index >= PACKAGE_FETCH_MAX_COUNT ||
+        (completion->status != PACKAGE_FETCH_STORED && completion->status != PACKAGE_FETCH_FAILED)) {
+        return 0;
+    }
+
+    write_uint(out, completion->index, 2);
+    write_uint(out + 2, completion->status, 2);
+    return PACKAGE_FETCH_COMPLETION_SIZE;
+}
+
+int parse_package_fetch_completion(
+    PackageFetchCompletion* out, const PackageFetchResponse* progress,
+    const uint8_t* bytes, size_t size
+) {
+    if (!out || !progress || !bytes || size != PACKAGE_FETCH_COMPLETION_SIZE ||
+        progress->status != PACKAGE_FETCH_BATCH_ACCEPTED ||
+        !progress->count || progress->count > PACKAGE_FETCH_MAX_COUNT) {
+        return -1;
+    }
+    uint16_t index = read_uint(bytes, 2);
+    uint16_t status = read_uint(bytes + 2, 2);
+    if (index >= progress->count || progress->items[index] != PACKAGE_FETCH_PENDING ||
+        (status != PACKAGE_FETCH_STORED && status != PACKAGE_FETCH_FAILED)) {
+        return -1;
+    }
+
+    *out = (PackageFetchCompletion){.index = index, .status = (PackageFetchItemStatus)status};
     return 0;
 }
 
