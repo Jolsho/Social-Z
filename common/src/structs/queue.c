@@ -46,6 +46,12 @@ bool q_has_space(SPSCQueue* q) {
     return (head + 1) % q->capacity_ != (size_t)atomic_load(&q->tail_);
 }
 
+size_t q_space(const SPSCQueue* q) {
+    size_t head = atomic_load(&q->head_);
+    size_t tail = atomic_load(&q->tail_);
+    return (tail + q->capacity_ - head - 1) % q->capacity_;
+}
+
 void* q_reserve(SPSCQueue* q) {
     return q_has_space(q) ? q->buffer_ + atomic_load(&q->head_) * q->item_size_ : NULL;
 }

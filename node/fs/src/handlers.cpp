@@ -14,7 +14,10 @@ void FS::handle_internal_msgs() {
         if (msg->from != ACTOR_FS) {
             // A live request may need an error reply as well as its input buffer back.
             size_t needed = msg->is_wiped ? 1 : 2;
-            if (free_out_msgs_->size_ - free_out_msgs_->cursor_ < needed) {
+            if (free_out_msgs_->size_ - free_out_msgs_->cursor_ < needed ||
+                (msg->reliable &&
+                 (!msg_has_room(free_out_msgs_, PRIORITY_CONT) ||
+                  (!msg->is_wiped && !msg_has_room(free_out_msgs_, PRIORITY_WORK))))) {
                 unconsume_msg(in_msgs_);
                 break;
             }
@@ -26,7 +29,8 @@ void FS::handle_internal_msgs() {
                 if (reply) {
                     // This request reserved room for both the reply and the input return.
                     *consume_msg(free_out_msgs_) = Msg{
-                        .too = msg->from, .from = ACTOR_FS, .id = msg->id,
+                        .too = msg->from, .from = ACTOR_FS, .reliable = msg->reliable,
+                        .id = msg->id,
                         .code = reply->code, .priority = PRIORITY_WORK, .data = reply->body,
                     };
                 }

@@ -118,7 +118,13 @@ int run(SZT* sz) {
                     msg->data = NULL;
                     continue;
                 }
-                Msg* destination = consume_msg(sz->actors_[msg->too].free_in);
+                MsgBuffer* inbox = sz->actors_[msg->too].free_in;
+                if (msg->reliable &&
+                    (msg->priority >= PRIORITY_COUNT || !msg_has_room(inbox, msg->priority))) {
+                    unconsume_msg(from->out);
+                    break;
+                }
+                Msg* destination = consume_msg(inbox);
                 if (!destination) {
                     // Leave the payload owned by the sender until a destination slot opens.
                     unconsume_msg(from->out);

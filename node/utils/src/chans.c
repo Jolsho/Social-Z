@@ -133,6 +133,9 @@ void free_msgs(Channel* c, size_t size) {
 
 void get_free_msgs(Channel* c, MsgBuffer* msgs) {
     msgs->cursor_ = msgs->size_ = 0;
+    for (size_t i = 0; i < PRIORITY_COUNT; i++) {
+        msgs->room_[i] = q_space(&c->q_[i]);
+    }
     for (size_t* slot = q_front(&c->free_); slot && msgs->size_ < msgs->cap_;
          slot = q_step(&c->free_, slot, 1)) {
         msgs->msgs_[msgs->size_++] = &c->msgs_[*slot];
@@ -148,6 +151,7 @@ void use_free_msgs(Channel* c, size_t size) {
         Priority p = msg->priority;
         size_t* queued = p < PRIORITY_COUNT ? q_reserve(&c->q_[p]) : NULL;
         if (!queued) {
+            assert(!msg->reliable);
             if (p < PRIORITY_COUNT) {
                 atomic_fetch_add(&c->dropped_[p], 1);
             }

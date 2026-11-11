@@ -12,6 +12,7 @@ Msg* msg_new(uint8_t from, size_t cap, uint8_t* bytes) {
     m->is_wiped = false;
     m->too = 0;
     m->from = from;
+    m->reliable = false;
 
     m->id = 0;
     m->code = 0;
@@ -96,6 +97,18 @@ Msg* consume_msg(MsgBuffer* buff) {
 void unconsume_msg(MsgBuffer* buff) {
     if (buff->cursor_ == 0) return; 
     buff->cursor_--;
+}
+
+bool msg_has_room(const MsgBuffer* buff, Priority priority) {
+    if (buff->cursor_ == buff->size_ || priority >= PRIORITY_COUNT) {
+        return false;
+    }
+
+    size_t room = buff->room_[priority];
+    for (size_t i = 0; i < buff->cursor_ && room; i++) {
+        room -= buff->msgs_[i]->priority == priority;
+    }
+    return room != 0;
 }
 
 size_t remaining_space(MsgBuffer* buff) {

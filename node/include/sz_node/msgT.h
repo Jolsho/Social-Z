@@ -25,6 +25,7 @@ typedef struct Msg {
     bool        is_wiped;
     uint8_t     too;
     uint8_t     from;
+    bool        reliable;
 
     ConnID      id;
     int         code;
@@ -44,11 +45,14 @@ typedef struct MsgBuffer {
     size_t  cursor_;
     size_t  size_;
     size_t  cap_;
+    size_t  room_[PRIORITY_COUNT];
 } MsgBuffer;
 MsgBuffer* new_msg_buffer(size_t cap);
 void delete_msg_buffer(MsgBuffer* buff);
 Msg* consume_msg(MsgBuffer* buff);
 void unconsume_msg(MsgBuffer* buff);
+// Check a producer view before staging a reliable message.
+bool msg_has_room(const MsgBuffer* buff, Priority priority);
 
 #ifdef __cplusplus
 }

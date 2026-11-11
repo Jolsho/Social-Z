@@ -13,14 +13,16 @@
 #include <poll.h>
 #include <thread>
 
-static Vec* send_invalid(MsgBuffer* incoming, ConnID id, Priority priority) {
+static Vec* send_invalid(MsgBuffer* incoming, ConnID id, Priority priority,
+                         bool reliable = false) {
     Vec* data = new_vec(2);
     const uint8_t invalid_path[] = {0xff, 0};
     assert(data && vec_write(data, invalid_path, sizeof(invalid_path)));
     Msg* msg = consume_msg(incoming);
     assert(msg);
     *msg = Msg{
-        .too = ACTOR_FS, .from = ACTOR_RPC, .id = id, .priority = priority, .data = data,
+        .too = ACTOR_FS, .from = ACTOR_RPC, .reliable = reliable,
+        .id = id, .priority = priority, .data = data,
     };
     return data;
 }
@@ -76,38 +78,45 @@ static void round_trip(Actor* actor, MsgBuffer* incoming, MsgBuffer* outgoing, C
 
 static void routed_round_trip(SZT* node) {
     ActorConfig config = default_actor_config(ACTOR_RPC, 8);
+    config.out_q_sizes.work = 2;
     Actor* rpc = new_actor(node, &config);
     assert(rpc);
     std::thread router([node] { assert(run(node) == 0); });
 
     EventBuffer* events = new_event_buffer(2);
     MsgBuffer* incoming = new_msg_buffer(2);
-    MsgBuffer* outgoing = new_msg_buffer(2);
+    MsgBuffer* outgoing = new_msg_buffer(3);
     assert(events && incoming && outgoing);
     poll_actor(rpc, events, incoming, outgoing, 0);
-    Vec* input = send_invalid(outgoing, 77, PRIORITY_WORK);
+    assert(msg_has_room(outgoing, PRIORITY_WORK));
+    Vec* inputs[] = {
+        send_invalid(outgoing, 77, PRIORITY_WORK, true),
+        send_invalid(outgoing, 78, PRIORITY_WORK, true),
+    };
+    // Message slots remain free even though the priority queue is full.
+    assert(outgoing->cursor_ < outgoing->size_ && !msg_has_room(outgoing, PRIORITY_WORK));
     update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
 
-    bool received = false, returned = false;
-    for (int i = 0; i < 5 && (!received || !returned); i++) {
+    size_t received = 0, returned = 0;
+    for (int i = 0; i < 8 && (received < 2 || returned < 2); i++) {
         poll_actor(rpc, events, incoming, outgoing, 1000);
         assert(events->size >= 0);
         while (Msg* msg = consume_msg(incoming)) {
             assert(msg->too == ACTOR_RPC && msg->data);
             if (msg->is_wiped) {
-                assert(!returned && msg->from == ACTOR_RPC && msg->data == input);
-                returned = true;
+                assert(returned < 2 && msg->from == ACTOR_RPC && msg->data == inputs[returned]);
+                returned++;
             } else {
-                assert(!received && msg->from == ACTOR_FS && msg->id == 77);
+                assert(received < 2 && msg->from == ACTOR_FS && msg->id == 77 + received);
                 assert(msg->code == E_MALFORMED);
-                received = true;
+                received++;
             }
             free_vec(msg->data);
             msg->data = nullptr;
         }
         update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
     }
-    assert(received && returned);
+    assert(received == 2 && returned == 2);
 
     stop(node);
     router.join();
