@@ -40,6 +40,7 @@ set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_ex
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
     ../src/feed/feed_post_save.c
+    ../src/package/node_package_fetch.c
     ../../common/src/requests/voucher_batch.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
     ../src/feed/recipient_save.c ../src/feed/invitation.c ../../common/src/codec/invitation.c
@@ -210,3 +211,6 @@ sz_add_test(client voucher_pages voucher_pages.c ${client_sources})
 target_link_libraries(sz_voucher_pages_test PRIVATE sodium blake3)
 target_compile_definitions(sz_voucher_pages_test PRIVATE
     malloc=voucher_test_malloc realloc=voucher_test_realloc)
+
+sz_add_test(client node_package_fetch node_package_fetch.c ${client_sources})
+target_link_libraries(sz_node_package_fetch_test PRIVATE sodium blake3)

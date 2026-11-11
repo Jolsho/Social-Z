@@ -111,7 +111,9 @@ Its reply maps each reference to STORED, PENDING, or DENIED; a stored copy or ex
 That response stays open and reports each pending index as STORED or FAILED as it finishes.
 The client can act on each completion immediately and closes the context once no pending items remain.
 No separate subscription is needed; a dropped connection stops updates while accepted node jobs continue.
-The client batch sender remains unwired; collect accepted voucher identifiers before releasing their source page.
+Call node_packages_fetch after saving references; collect accepted voucher identifiers before releasing their source page.
+Its item callbacks report progress immediately, while the final callback waits for the batch to settle.
+Automatic inbox-to-feed-to-fetch orchestration remains unwired.
 The node stages ciphertext from the authorized sender and persists it only after exact size/hash verification.
 Its destination label is the package ciphertext hash, scoped by the receiving client's public key.
 The post's originator remains its author; subsequent package reads use the recipient's storage namespace.

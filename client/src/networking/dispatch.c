@@ -19,8 +19,14 @@
 #include "inbox/inbox_requests.h"
 #include "inbox/voucher_page_requests.h"
 #include "feed/feed_post_save.h"
+#include "package/node_package_fetch.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_NODE_PACKAGE_FETCH] = {
+        .parse_response = node_packages_fetch_handle_response,
+        .cleanup = node_packages_fetch_cleanup,
+        .sender = node_packages_fetch_send,
+    },
     [HANDLER_ID_FEED_POST] = {
         .parse_response = feed_post_handle_response,
         .cleanup = feed_post_cleanup,

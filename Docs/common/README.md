@@ -241,7 +241,8 @@ Ending the response while anything is pending is a connection failure; FAILED do
 Failure leaves saved feed references available for retry; storing a package may trigger client download/decryption before the rest finish.
 Disconnecting stops reporting, while accepted durable node jobs continue.
 Lost replies can follow accepted work; repeating references must reuse stored copies or pending jobs.
-Only shared protocol helpers are implemented; the client stream parser/sender and node jobs remain unwired.
+Client [node_packages_fetch](../client/package.md#fetching-onto-our-node) implements signed sending and streamed item callbacks.
+Node jobs and automatic client orchestration remain unwired.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

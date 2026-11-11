@@ -542,7 +542,9 @@ AGREED: INCOMING FEED DELIVERY
     Pending indices finish exactly once as STORED or FAILED; no separate subscription or end marker is needed.
     The client handles each completion immediately and finishes when no indices remain pending; premature EOF fails the attempt.
     Disconnect stops reporting, not accepted durable jobs; FAILED preserves feed references for retry.
-    Shared wire/signature helpers are implemented; client sending and node jobs remain unwired.
+    Shared helpers and client node_packages_fetch sending/stream parsing are implemented; node jobs remain unwired.
+    Item callbacks report initial statuses and completions; the final callback runs once no items remain pending.
+    Retry retains exact signed bytes for failed/mixed attempts; automatic inbox/feed/fetch orchestration remains unwired.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
     Batch acknowledgement means queued; report stored, pending, or failure for each package independently.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
