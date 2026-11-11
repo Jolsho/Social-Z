@@ -7,14 +7,10 @@
 #pragma once
 #include "sz_node/actor.h"
 #include "sz_common/hash.h"
-#include "sz_common/requests/requests.h"
 #include <array>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <string>
-#include <sys/stat.h>
 #include <vector>
 
 
@@ -22,22 +18,6 @@ struct PendingPermBucket {
     time_t              expires;
     std::vector<HashT>  hashes;
 };
-
-struct BlobSession {
-    RequestKind kind;
-    int fd = -1;
-    std::array<char, 2 * HASH_SIZE + 1> locator;
-    std::string staging_path;
-    HashT hash;
-    Hasher hasher;
-    uint64_t size, transferred = 0;
-    dev_t device;
-    ino_t inode;
-    std::chrono::steady_clock::time_point deadline;
-
-    ~BlobSession();
-};
-
 
 struct FileHandle {
     HashT       hash;

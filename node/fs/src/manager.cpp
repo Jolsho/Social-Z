@@ -40,8 +40,7 @@ FS::FS(Actor* chans, FSConfig* conf) :
     allotted_space(conf->allotted_space),
     fs_root_(cpy_apnd(conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir,
                      "/fs/f_tree")),
-    chans_(chans),
-    blob_session_cap_(conf->concurrent_sessions)
+    chans_(chans)
 {
     std::string database = cpy_apnd(
         conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir, "/fs/lmdb"
@@ -62,7 +61,8 @@ FS::FS(Actor* chans, FSConfig* conf) :
     for (size_t i = 0; i < conf->local_owner_count; i++) {
         locals_.insert(conf->local_owners[i]);
     }
-    if (!open_blob_store()) {
+    if (!open_blob_store(blobs_, fs_root_ + "/blobs",
+                         conf->concurrent_sessions, conf->allotted_space)) {
         return;
     }
 
@@ -75,10 +75,6 @@ FS::FS(Actor* chans, FSConfig* conf) :
 }
 
 FS::~FS() {
-    blob_sessions_.clear();
-    if (blob_dir_ >= 0) {
-        close(blob_dir_);
-    }
     for (const auto& [hash, file] : open_files_) {
         close(file.fd);
     }
@@ -101,7 +97,7 @@ void FS::poll_loop() {
         }
 
         handle_internal_msgs();
-        expire_blobs();
+        expire_blobs(blobs_);
 
         time_t now = time(nullptr);
         while (!pending_perms_.empty() && pending_perms_.front().expires <= now) {

@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "manager.h"
+#include "blob_store.h"
+#include <sodium/utils.h>
 #include <algorithm>
 #include <cerrno>
 #include <filesystem>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 static constexpr uint64_t MAX_BLOB_SIZE = 64 * 1024 * 1024;
@@ -22,8 +25,18 @@ BlobSession::~BlobSession() {
     }
 }
 
-bool FS::open_blob_store() {
-    const std::string root = fs_root_ + "/blobs";
+BlobStore::~BlobStore() {
+    if (dir_fd >= 0) {
+        close(dir_fd);
+    }
+}
+
+bool open_blob_store(BlobStore& store, const std::string& root,
+                     size_t session_limit, uint64_t byte_limit) {
+    store.root = root;
+    store.session_limit = session_limit;
+    store.byte_limit = byte_limit;
+
     std::filesystem::create_directories(root);
     for (const auto& entry : std::filesystem::directory_iterator(root)) {
         if (!std::filesystem::is_regular_file(entry.symlink_status())) {
@@ -36,14 +49,14 @@ bool FS::open_blob_store() {
         } else if (name.size() == 2 * HASH_SIZE &&
                    name.find_first_not_of("0123456789abcdef") == std::string::npos) {
             auto size = entry.file_size();
-            if (size > UINT64_MAX - blob_bytes_) {
+            if (size > UINT64_MAX - store.stored_bytes) {
                 return false;
             }
-            blob_bytes_ += size;
+            store.stored_bytes += size;
         }
     }
-    blob_dir_ = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    return blob_dir_ >= 0;
+    store.dir_fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    return store.dir_fd >= 0;
 }
 
 static bool read_all(int fd, uint8_t* bytes, size_t size) {
@@ -84,28 +97,18 @@ static int stat_blob(int dir, const char* name, struct stat& file) {
     return S_ISREG(file.st_mode) ? 1 : -1;
 }
 
-void FS::reply_blob(ConnID id, FSBlobMessage code, Vec* body) {
-    Msg* reply = consume_msg(free_out_msgs_);
-    if (!reply) {
-        put_buff(buffers_, body);
-        return;
-    }
-    *reply = Msg{.too = ACTOR_RPC, .from = ACTOR_FS, .id = id, .code = code,
-                 .priority = PRIORITY_WORK, .data = body};
-}
-
-void FS::reply_blob_put(ConnID id, BlobPutStatus status) {
-    Vec* body = grab_buff(buffers_, BLOB_PUT_RESPONSE_SIZE);
+static BlobReply blob_put_reply(BufferStore* buffers, BlobPutStatus status) {
+    Vec* body = grab_buff(buffers, BLOB_PUT_RESPONSE_SIZE);
     if (!body) {
-        reply_blob(id, FS_BLOB_FAILED);
-        return;
+        return {FS_BLOB_FAILED};
     }
     vec_grow_by(body, marshal_blob_put_response(body->b, status));
-    reply_blob(id, FS_BLOB_REPLY, body);
+    return {FS_BLOB_REPLY, body};
 }
 
-bool FS::has_blob_reader(const struct stat& file, const BlobSession* except) const {
-    for (const auto& [id, session] : blob_sessions_) {
+static bool has_blob_reader(const BlobStore& store, const struct stat& file,
+                            const BlobSession* except = nullptr) {
+    for (const auto& [id, session] : store.sessions) {
         if (&session != except && session.kind == REQUEST_BLOB_GET &&
             session.device == file.st_dev && session.inode == file.st_ino) {
             return true;
@@ -114,133 +117,35 @@ bool FS::has_blob_reader(const struct stat& file, const BlobSession* except) con
     return false;
 }
 
-void FS::close_blob(ConnID id) {
-    auto it = blob_sessions_.find(id);
-    if (it == blob_sessions_.end()) {
+static void close_blob(BlobStore& store, ConnID id) {
+    auto it = store.sessions.find(id);
+    if (it == store.sessions.end()) {
         return;
     }
     const BlobSession& session = it->second;
     if (session.kind == REQUEST_BLOB_PUT) {
-        blob_reserved_ -= HASH_SIZE + session.size;
+        store.reserved_bytes -= HASH_SIZE + session.size;
     } else {
         // A replacement leaves the old file readable through existing descriptors.
         struct stat file;
-        if (fstat(session.fd, &file) == 0 && !file.st_nlink && !has_blob_reader(file, &session)) {
-            blob_bytes_ -= file.st_size;
+        if (fstat(session.fd, &file) == 0 && !file.st_nlink &&
+            !has_blob_reader(store, file, &session)) {
+            store.stored_bytes -= file.st_size;
         }
     }
-    blob_sessions_.erase(it);
+    store.sessions.erase(it);
 }
 
-void FS::begin_blob(const Msg& msg) {
-    Request request{};
-    if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
-        !msg.id || blob_sessions_.contains(msg.id) ||
-        parse_request(&request, msg.data->b, msg.data->len) != 0 ||
-        (request.kind != REQUEST_BLOB_PUT && request.kind != REQUEST_BLOB_GET &&
-         request.kind != REQUEST_BLOB_DELETE)) {
-        reply_blob(msg.id, FS_BLOB_FAILED);
-        return;
-    }
-
-    const BlobRequest& blob = request.data.blob;
-    if (!locals_.contains(blob.owner) ||
-        (request.kind != REQUEST_BLOB_GET && !verify_blob_request_signature(&request))) {
-        if (request.kind == REQUEST_BLOB_PUT) {
-            reply_blob_put(msg.id, BLOB_PUT_REJECTED);
-        } else {
-            reply_blob(msg.id, FS_BLOB_FAILED);
-        }
-        return;
-    }
-    HashT hash;
-    blob_locator(&hash, &blob.label, &blob.owner);
-    std::array<char, 2 * HASH_SIZE + 1> locator;
-    sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
-
-    if (request.kind == REQUEST_BLOB_DELETE) {
-        struct stat file;
-        int found = stat_blob(blob_dir_, locator.data(), file);
-        if (found < 0 || (found && unlinkat(blob_dir_, locator.data(), 0) != 0)) {
-            reply_blob(msg.id, FS_BLOB_FAILED);
-            return;
-        }
-        if (found && !has_blob_reader(file)) {
-            blob_bytes_ -= file.st_size;
-        }
-        reply_blob(msg.id, !found || fsync(blob_dir_) == 0 ? FS_BLOB_REPLY : FS_BLOB_FAILED);
-        return;
-    }
-
-    if (request.kind == REQUEST_BLOB_PUT) {
-        uint64_t size = blob.ciphertext_size;
-        if (size > MAX_BLOB_SIZE || blob_sessions_.size() >= blob_session_cap_ ||
-            blob_bytes_ > allotted_space || blob_reserved_ > allotted_space - blob_bytes_ ||
-            HASH_SIZE + size > allotted_space - blob_bytes_ - blob_reserved_) {
-            reply_blob_put(msg.id, BLOB_PUT_REJECTED);
-            return;
-        }
-        std::string stage = fs_root_ + "/blobs/.upload-XXXXXX";
-        BlobSession& session = blob_sessions_.try_emplace(msg.id).first->second;
-        session.kind = REQUEST_BLOB_PUT;
-        session.size = size;
-        session.locator = locator;
-        session.hash = blob.ciphertext_hash;
-        session.hasher = new_hasher();
-        session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
-        blob_reserved_ += HASH_SIZE + size;
-        session.fd = mkostemp(stage.data(), O_CLOEXEC);
-        if (session.fd >= 0) {
-            session.staging_path = std::move(stage);
-            if (write_all(session.fd, session.hash.b, HASH_SIZE)) {
-                return;
-            }
-        }
-        close_blob(msg.id);
-        reply_blob_put(msg.id, BLOB_PUT_REJECTED);
-        return;
-    }
-
-    if (blob_sessions_.size() >= blob_session_cap_) {
-        reply_blob(msg.id, FS_BLOB_FAILED);
-        return;
-    }
-    BlobSession& session = blob_sessions_.try_emplace(msg.id).first->second;
-    session.kind = REQUEST_BLOB_GET;
-    session.fd = openat(blob_dir_, locator.data(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (session.fd < 0) {
-        int error = errno;
-        blob_sessions_.erase(msg.id);
-        Vec* body = error == ENOENT ? grab_buff(buffers_, BLOB_GET_RESPONSE_SIZE) : nullptr;
-        if (body) {
-            vec_grow_by(body, marshal_blob_get_response(body->b, BLOB_GET_NOT_FOUND));
-        }
-        reply_blob(msg.id, body ? FS_BLOB_REPLY : FS_BLOB_FAILED, body);
-        return;
-    }
-    struct stat file;
-    if (fstat(session.fd, &file) != 0 || !S_ISREG(file.st_mode) ||
-        file.st_size <= HASH_SIZE || !read_all(session.fd, session.hash.b, HASH_SIZE)) {
-        blob_sessions_.erase(msg.id);
-        reply_blob(msg.id, FS_BLOB_FAILED);
-        return;
-    }
-    session.size = file.st_size - HASH_SIZE;
-    session.device = file.st_dev;
-    session.inode = file.st_ino;
-    send_blob_chunk(msg.id, session);
-}
-
-void FS::send_blob_chunk(ConnID id, BlobSession& session) {
+static BlobReply send_blob_chunk(BlobStore& store, BufferStore* buffers,
+                                 ConnID id, BlobSession& session) {
     const bool first = session.transferred == 0;
     const size_t prefix = HASH_SIZE + (first ? sizeof(uint64_t) : 0);
     const size_t size = std::min<uint64_t>(BUFF_XL - prefix, session.size - session.transferred);
-    Vec* body = grab_buff(buffers_, static_cast<uint16_t>(prefix + size));
+    Vec* body = grab_buff(buffers, static_cast<uint16_t>(prefix + size));
     if (!body || !read_all(session.fd, body->b + prefix, size)) {
-        put_buff(buffers_, body);
-        close_blob(id);
-        reply_blob(id, FS_BLOB_FAILED);
-        return;
+        put_buff(buffers, body);
+        close_blob(store, id);
+        return BlobReply{FS_BLOB_FAILED};
     }
     vec_write(body, session.hash.b, HASH_SIZE);
     if (first) {
@@ -250,83 +155,179 @@ void FS::send_blob_chunk(ConnID id, BlobSession& session) {
     session.transferred += size;
     bool done = session.transferred == session.size;
     if (done) {
-        close_blob(id);
+        close_blob(store, id);
     } else {
         session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
     }
-    reply_blob(id, done ? FS_BLOB_REPLY : FS_BLOB_MORE, body);
+    return {done ? FS_BLOB_REPLY : FS_BLOB_MORE, body};
 }
 
-void FS::finish_blob_put(ConnID id, BlobSession& session) {
+static std::optional<BlobReply> begin_blob(
+    BlobStore& store, const std::set<Key, KeyCompare>& owners,
+    BufferStore* buffers, const Msg& msg) {
+    Request request{};
+    if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
+        !msg.id || store.sessions.contains(msg.id) ||
+        parse_request(&request, msg.data->b, msg.data->len) != 0 ||
+        (request.kind != REQUEST_BLOB_PUT && request.kind != REQUEST_BLOB_GET &&
+         request.kind != REQUEST_BLOB_DELETE)) {
+        return BlobReply{FS_BLOB_FAILED};
+    }
+
+    const BlobRequest& blob = request.data.blob;
+    if (!owners.contains(blob.owner) ||
+        (request.kind != REQUEST_BLOB_GET && !verify_blob_request_signature(&request))) {
+        if (request.kind == REQUEST_BLOB_PUT) {
+            return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+        }
+        return BlobReply{FS_BLOB_FAILED};
+    }
+    HashT hash;
+    blob_locator(&hash, &blob.label, &blob.owner);
+    std::array<char, 2 * HASH_SIZE + 1> locator;
+    sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
+
+    if (request.kind == REQUEST_BLOB_DELETE) {
+        struct stat file;
+        int found = stat_blob(store.dir_fd, locator.data(), file);
+        if (found < 0 || (found && unlinkat(store.dir_fd, locator.data(), 0) != 0)) {
+            return BlobReply{FS_BLOB_FAILED};
+        }
+        if (found && !has_blob_reader(store, file)) {
+            store.stored_bytes -= file.st_size;
+        }
+        return BlobReply{!found || fsync(store.dir_fd) == 0 ? FS_BLOB_REPLY : FS_BLOB_FAILED};
+    }
+
+    if (request.kind == REQUEST_BLOB_PUT) {
+        uint64_t size = blob.ciphertext_size;
+        if (size > MAX_BLOB_SIZE || store.sessions.size() >= store.session_limit ||
+            store.stored_bytes > store.byte_limit ||
+            store.reserved_bytes > store.byte_limit - store.stored_bytes ||
+            HASH_SIZE + size > store.byte_limit - store.stored_bytes - store.reserved_bytes) {
+            return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+        }
+
+        std::string stage = store.root + "/.upload-XXXXXX";
+        BlobSession& session = store.sessions.try_emplace(msg.id).first->second;
+        session.kind = REQUEST_BLOB_PUT;
+        session.size = size;
+        session.locator = locator;
+        session.hash = blob.ciphertext_hash;
+        session.hasher = new_hasher();
+        session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+        store.reserved_bytes += HASH_SIZE + size;
+
+        session.fd = mkostemp(stage.data(), O_CLOEXEC);
+        if (session.fd >= 0) {
+            session.staging_path = std::move(stage);
+            if (write_all(session.fd, session.hash.b, HASH_SIZE)) {
+                return std::nullopt;
+            }
+        }
+        close_blob(store, msg.id);
+        return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+    }
+
+    if (store.sessions.size() >= store.session_limit) {
+        return BlobReply{FS_BLOB_FAILED};
+    }
+    BlobSession& session = store.sessions.try_emplace(msg.id).first->second;
+    session.kind = REQUEST_BLOB_GET;
+    session.fd = openat(store.dir_fd, locator.data(),
+                        O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (session.fd < 0) {
+        int error = errno;
+        store.sessions.erase(msg.id);
+        Vec* body = error == ENOENT ? grab_buff(buffers, BLOB_GET_RESPONSE_SIZE) : nullptr;
+        if (body) {
+            vec_grow_by(body, marshal_blob_get_response(body->b, BLOB_GET_NOT_FOUND));
+        }
+        return BlobReply{body ? FS_BLOB_REPLY : FS_BLOB_FAILED, body};
+    }
+    struct stat file;
+    if (fstat(session.fd, &file) != 0 || !S_ISREG(file.st_mode) ||
+        file.st_size <= HASH_SIZE || !read_all(session.fd, session.hash.b, HASH_SIZE)) {
+        store.sessions.erase(msg.id);
+        return BlobReply{FS_BLOB_FAILED};
+    }
+    session.size = file.st_size - HASH_SIZE;
+    session.device = file.st_dev;
+    session.inode = file.st_ino;
+    return send_blob_chunk(store, buffers, msg.id, session);
+}
+
+static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
+                                 ConnID id, BlobSession& session) {
     HashT hash = hash_finalize(&session.hasher);
     struct stat previous;
-    int found = stat_blob(blob_dir_, session.locator.data(), previous);
+    int found = stat_blob(store.dir_fd, session.locator.data(), previous);
     if (session.transferred != session.size || !hash_is_equal(&hash, &session.hash) ||
         found < 0 || fsync(session.fd) != 0 ||
-        renameat(AT_FDCWD, session.staging_path.c_str(), blob_dir_, session.locator.data()) != 0) {
-        close_blob(id);
-        reply_blob_put(id, BLOB_PUT_REJECTED);
-        return;
+        renameat(AT_FDCWD, session.staging_path.c_str(), store.dir_fd, session.locator.data()) != 0) {
+        close_blob(store, id);
+        return blob_put_reply(buffers, BLOB_PUT_REJECTED);
     }
 
     session.staging_path.clear();
-    blob_bytes_ += HASH_SIZE + session.size;
-    if (found && !has_blob_reader(previous)) {
-        blob_bytes_ -= previous.st_size;
+    store.stored_bytes += HASH_SIZE + session.size;
+    if (found && !has_blob_reader(store, previous)) {
+        store.stored_bytes -= previous.st_size;
     }
-    close_blob(id);
+    close_blob(store, id);
     // Rename already published the file. A failed directory sync cannot promise rejection.
-    if (fsync(blob_dir_) == 0) {
-        reply_blob_put(id, BLOB_PUT_STORED);
-    } else {
-        reply_blob(id, FS_BLOB_FAILED);
+    if (fsync(store.dir_fd) == 0) {
+        return blob_put_reply(buffers, BLOB_PUT_STORED);
     }
+    return {FS_BLOB_FAILED};
 }
 
-void FS::handle_blob_message(const Msg& msg) {
+std::optional<BlobReply> handle_blob_message(
+    BlobStore& store, const std::set<Key, KeyCompare>& owners,
+    BufferStore* buffers, const Msg& msg) {
     if (msg.code == FS_BLOB_REQUEST) {
-        begin_blob(msg);
-        return;
+        return begin_blob(store, owners, buffers, msg);
     }
     if (msg.code == FS_BLOB_ABORT) {
-        close_blob(msg.id);
-        return;
+        close_blob(store, msg.id);
+        return std::nullopt;
     }
 
-    auto it = blob_sessions_.find(msg.id);
-    if (it == blob_sessions_.end()) {
-        reply_blob(msg.id, FS_BLOB_FAILED);
-        return;
+    auto it = store.sessions.find(msg.id);
+    if (it == store.sessions.end()) {
+        return BlobReply{FS_BLOB_FAILED};
     }
     BlobSession& session = it->second;
     if (msg.code == FS_BLOB_NEXT && session.kind == REQUEST_BLOB_GET) {
-        send_blob_chunk(msg.id, session);
-    } else if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
-        finish_blob_put(msg.id, session);
-    } else if (msg.code == FS_BLOB_DATA && session.kind == REQUEST_BLOB_PUT) {
+        return send_blob_chunk(store, buffers, msg.id, session);
+    }
+    if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
+        return finish_blob_put(store, buffers, msg.id, session);
+    }
+    if (msg.code == FS_BLOB_DATA && session.kind == REQUEST_BLOB_PUT) {
         const Vec* data = msg.data;
         if (!data || !data->b || !data->len || data->len > data->cap ||
             data->len > session.size - session.transferred ||
             !write_all(session.fd, data->b, data->len)) {
-            close_blob(msg.id);
-            reply_blob_put(msg.id, BLOB_PUT_REJECTED);
-            return;
+            close_blob(store, msg.id);
+            return blob_put_reply(buffers, BLOB_PUT_REJECTED);
         }
         hash_update(&session.hasher, data->b, data->len);
         session.transferred += data->len;
         session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
-    } else {
-        close_blob(msg.id);
-        reply_blob(msg.id, FS_BLOB_FAILED);
+        return std::nullopt;
     }
+
+    close_blob(store, msg.id);
+    return BlobReply{FS_BLOB_FAILED};
 }
 
-void FS::expire_blobs() {
+void expire_blobs(BlobStore& store) {
     auto now = std::chrono::steady_clock::now();
-    for (auto it = blob_sessions_.begin(); it != blob_sessions_.end();) {
+    for (auto it = store.sessions.begin(); it != store.sessions.end();) {
         const auto& [id, session] = *it++;
         if (session.deadline <= now) {
-            close_blob(id);
+            close_blob(store, id);
         }
     }
 }

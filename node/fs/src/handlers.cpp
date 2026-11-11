@@ -22,7 +22,14 @@ void FS::handle_internal_msgs() {
         }
         if (!msg->is_wiped && msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) {
             if (msg->from == ACTOR_RPC) {
-                handle_blob_message(*msg);
+                auto reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
+                if (reply) {
+                    // This request reserved room for both the reply and the input return.
+                    *consume_msg(free_out_msgs_) = Msg{
+                        .too = msg->from, .from = ACTOR_FS, .id = msg->id,
+                        .code = reply->code, .priority = PRIORITY_WORK, .data = reply->body,
+                    };
+                }
             }
         } else if (
             !msg->is_wiped && 
