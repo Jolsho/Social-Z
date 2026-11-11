@@ -41,6 +41,7 @@ typedef enum RequestKind {
     REQUEST_INBOX_GET = 9,
     REQUEST_INBOX_SET_READ = 10,
     REQUEST_VOUCHER_INBOX_GET = 11,
+    REQUEST_VOUCHER_INBOX_ACK = 12,
 } RequestKind;
 
 typedef struct Request {
@@ -69,6 +70,8 @@ typedef struct Request {
  * This queues outgoing packets on the sender's node; PUBLISH_VOUCHERS only publishes hashes.
  * INBOX_GET: owner:32, before_block_id:u64, signature:64.
  * VOUCHER_INBOX_GET uses the same fields for the separate voucher inbox.
+ * VOUCHER_INBOX_ACK: owner:32, count:u32, voucher hashes:32 each, signature:64.
+ * ACK removes only ready vouchers in that owner's queue; it neither redeems nor deletes packages.
  * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
  */
 typedef struct AccountResponseMetadata {
@@ -112,6 +115,8 @@ typedef enum HashBatchStatus {
 // Reply: version:u16=1, original request kind:u16, status:u16, all big-endian.
 // APPLIED confirms the whole batch; REJECTED means no changes were applied.
 // Duplicate registrations and revocations of absent hashes are successful no-ops.
+// VOUCHER_INBOX_ACK uses hash_voucher() IDs; absent/expired/already acknowledged IDs are no-ops.
+// The node checks the owner and removes only ready entries, durably, before APPLIED.
 size_t marshal_hash_batch_response(
     uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
 );

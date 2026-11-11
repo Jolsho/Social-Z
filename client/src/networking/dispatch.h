@@ -23,6 +23,7 @@
 #define HANDLER_ID_INBOX_READ_STATE 13
 #define HANDLER_ID_VOUCHER_PAGE 14
 #define HANDLER_ID_FEED_POST 15
-#define HANDLER_ID_CAP 16
+#define HANDLER_ID_VOUCHER_ACK 16
+#define HANDLER_ID_CAP 17
 
 extern const HandlerEntry handlers[HANDLER_ID_CAP];

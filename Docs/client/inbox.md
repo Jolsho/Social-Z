@@ -79,7 +79,8 @@ Packets contain CONTACT permission:138, FEED permission:309, and signed voucher:
 There is no outer message kind or read flag; the signed voucher keeps its existing format and wrapped key.
 The same packets are already used in outgoing voucher batches.
 
-voucher_inbox_get_page signs VOUCHER_INBOX_GET=11 with the owner key.
+voucher_inbox_get_page signs VOUCHER_INBOX_GET=11 with the owner key to pull ready deliveries.
+The node must include only vouchers whose packages are durably stored; node filtering remains unwired.
 Its cursor, byte limit, reply header, and block header follow the message fetch conventions above.
 The request kind distinguishes the queues and is covered by the signature.
 VoucherInbox.request serializes voucher-page changes independently of Inbox.request.
@@ -100,6 +101,20 @@ It leaves the packet and client state unchanged.
 Pass its destination/post output to feed_post_save to persist the reference with current-page duplicate checks.
 Automatic voucher iteration remains unwired.
 
+## Acknowledging ready vouchers
+
+voucher_inbox_acknowledge() submits hash_voucher() IDs after their feed entries have been saved.
+It copies the IDs before returning and signs VOUCHER_INBOX_ACK=12 using the shared hash-batch format.
+One pooled outgoing buffer holds the request; a small context retains the IDs and six-byte reply across callbacks.
+The request shares VoucherInbox.request with page pulls, so refreshes cannot race local removal.
+An APPLIED reply removes matching vouchers from every loaded page while preserving the other packets and block cursors.
+Missing or repeated IDs are harmless; failed, canceled, malformed, or rejected replies preserve loaded packets.
+The callback reports CLIENT_PARSE_DONE, CLIENT_DENIED, or CLIENT_ERR after operation cleanup.
+The caller can release input IDs immediately and retry them after failure; loaded page views can change after success.
+An outgoing buffer held by the host stays valid until returned, even after the callback.
+Acknowledgement never requests redemption or deletes packages; the node removes only ready entries owned by the signer.
+Node ready-list storage and acknowledgement handling remain to be implemented.
+
 ## Planned voucher processing
 
 The node will enforce a separate voucher quota so automatic deliveries cannot fill the interactive inbox.
@@ -114,7 +129,8 @@ Only after durable storage does the node put the voucher and required permission
 The logged-in client periodically pulls that list, validates current authorization, unwraps the key, and saves the feed entry.
 After the feed save succeeds, it acknowledges the voucher so the node can remove the ready entry.
 Reading the list does not consume it; signed acknowledgements must tolerate retries.
-The ready-list acknowledgement request and retention policy remain to be defined.
+The ready-list retention policy remains to be defined; the shared acknowledgement request and client handler are implemented.
+Signed voucher expiry limits node redemption; completed deliveries remain processable under separate ready-list retention.
 Client processing no longer needs to submit a fetch batch or monitor node transfer completions.
 The post's originator remains its author; subsequent package reads use the recipient's storage namespace.
 Client-requested relaying remains separate from this persistent voucher delivery.
@@ -140,5 +156,6 @@ No automatic inbox fetch, cache eviction, or read-state update is performed.
 - [inbox_pages.c](../../client/tests/inbox_pages.c) exercises fragmentation, pagination, refreshes, and failures.
 - [inbox_read_state.c tests](../../client/tests/inbox_read_state.c) cover acknowledgement order and ownership.
 - [voucher_pages.h](../../client/src/inbox/voucher_pages.h) defines separate voucher-page ownership.
+- [voucher_ack.c](../../client/src/inbox/voucher_ack.c) sends signed acknowledgements and prunes loaded copies after confirmation.
 - [voucher_page_requests.c](../../client/src/inbox/voucher_page_requests.c) streams fixed packets into staging.
 - [voucher_pages.c tests](../../client/tests/voucher_pages.c) cover fragmentation, queue independence, and failures.

@@ -216,20 +216,22 @@ The encrypted subsection contains only the 32-byte package key.
 Its additional data is "sz/voucher" without its terminator, followed by the canonical public voucher prefix.
 Changing public fields requires wrapping and signing again.
 
-open_voucher() takes expected sender and recipient keys, fresh UTC seconds, and the matching receive key.
-It checks identities, signature, and expiry before returning the authenticated package key.
-VOUCHER_DENIED means now >= expires_at; VOUCHER_ERROR means invalid input, signature, or ciphertext.
+open_voucher() takes expected sender and recipient keys and the matching receive key.
+It checks identities, signature, and key authentication before returning the package key.
+The signed expiry limits node redemption; it does not prevent opening a completed delivery later.
+VOUCHER_ERROR means invalid input, signature, or ciphertext.
 Both functions reject zero package size and leave outputs unchanged on failure.
 They allocate nothing, retain no pointers, and clear temporary key material.
 Permission registration, current contact-parent validity, and private feed routing remain caller checks.
 
-[voucher_prepare_post()](../../client/src/feed/voucher_receive.h) connects a decoded incoming packet to current client state.
+[voucher_prepare_post()](../../client/src/feed/voucher_receive.h) connects a decoded ready packet to current client state.
 It matches our issued CONTACT hash, the FEED parent and saved hash, and the voucher's permission hash.
 Both permission signatures are verified; hashes alone exclude those signatures.
 Our transmit key decrypts the returned FEED body; our receive key opens the sender's voucher.
 The destination must exist in our feed collection, but its pages need not be loaded.
 Success returns that feed ID and the packed originator/package-hash/package-key entry, without allocation or I/O.
-Failure leaves both outputs unchanged; expired or stale authorization and packages above the client size limit are denied.
+Failure leaves both outputs unchanged; stale authorization and packages above the client size limit are denied.
+Completed vouchers have separate ready-list retention, so preparation does not check the redemption deadline again.
 Local permission hashes do not prove node registration; node admission still enforces its registry.
 feed_post_save handles the prepared reference separately; automatic ready-voucher processing remains unwired.
 

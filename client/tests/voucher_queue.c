@@ -95,7 +95,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         Key rx, tx, recovered;
         assert(auth_session_keys(&rx, &tx, recipient, &cli->keys.pub, true) == 0);
         assert(open_voucher(&recovered, &packet.voucher, &cli->keys.pub,
-            &recipient->pub, 999, &rx) == VOUCHER_OK);
+            &recipient->pub, &rx) == VOUCHER_OK);
         assert(memcmp(recovered.b, package_key.b, KEY_SIZE) == 0);
         sodium_memzero(&rx, sizeof(rx));
         sodium_memzero(&tx, sizeof(tx));

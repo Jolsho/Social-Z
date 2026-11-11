@@ -103,7 +103,7 @@ typedef struct Voucher {
     Key recipient;
     HashT package_hash; // Ciphertext hash; also the post identity.
     uint64_t package_size; // Ciphertext bytes.
-    uint64_t expires_at; // UTC seconds; deny at now >= expires_at.
+    uint64_t expires_at; // UTC seconds; node redemption must finish before this deadline.
     HashT permission_hash; // FEED permission authorizing delivery to this recipient.
     uint8_t encrypted_key[VOUCHER_KEY_SIZE];
     Signature signature;

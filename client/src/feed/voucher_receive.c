@@ -14,7 +14,7 @@
 
 int voucher_prepare_post(
     struct Client* cli, HashT* destination_feed_id, uint8_t post[POST_SIZE],
-    const VoucherSubmission* packet, uint64_t now
+    const VoucherSubmission* packet
 ) {
     if (!cli || !cli->logged_in || !destination_feed_id || !post || !packet) {
         return CLIENT_ERR;
@@ -50,7 +50,7 @@ int voucher_prepare_post(
         permission_index++;
     }
     if (permission_index == contact->issued_feed_permission_count ||
-        now >= voucher->expires_at || voucher->package_size > SZ_PACKAGE_CIPHERTEXT_MAX) {
+        voucher->package_size > SZ_PACKAGE_CIPHERTEXT_MAX) {
         return CLIENT_DENIED;
     }
 
@@ -76,10 +76,9 @@ int voucher_prepare_post(
     }
 
     VoucherResult opened = open_voucher(
-        &package_key, voucher, &contact->public_key, &cli->keys.pub, now, &rx
+        &package_key, voucher, &contact->public_key, &cli->keys.pub, &rx
     );
     if (opened != VOUCHER_OK) {
-        result = opened == VOUCHER_DENIED ? CLIENT_DENIED : CLIENT_ERR;
         goto done;
     }
 

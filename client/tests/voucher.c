@@ -23,13 +23,13 @@ static Voucher voucher_fields(void) {
 
 static void expect_open_failure(
     const Voucher* voucher, const Key* sender, const Key* recipient,
-    uint64_t now, const Key* key, VoucherResult expected
+    const Key* key, VoucherResult expected
 ) {
     Key output = {{0xa5}}, before = output;
     uint8_t original[sizeof(*voucher)];
     memcpy(original, voucher, sizeof(original));
 
-    assert(open_voucher(&output, voucher, sender, recipient, now, key) == expected);
+    assert(open_voucher(&output, voucher, sender, recipient, key) == expected);
     assert(memcmp(&output, &before, sizeof(output)) == 0);
     assert(memcmp(voucher, original, sizeof(original)) == 0);
 }
@@ -47,7 +47,7 @@ static void voucher_round_trip(void) {
     assert(unmarshal_voucher(wire, sizeof(wire), &received) == sizeof(wire));
     memset(wire, 0, sizeof(wire));
     Key decoded;
-    assert(open_voucher(&decoded, &received, &alice.pub, &bob.pub, 999, &bob_rx) == VOUCHER_OK);
+    assert(open_voucher(&decoded, &received, &alice.pub, &bob.pub, &bob_rx) == VOUCHER_OK);
     assert(memcmp(decoded.b, package_key.b, KEY_SIZE) == 0);
 
     // Independently open the subsection: its only plaintext is the original 32-byte package key.
@@ -72,7 +72,7 @@ static void voucher_round_trip(void) {
     assert(memcmp(voucher.encrypted_key, received.encrypted_key, CRYPT_HEADER_SIZE) != 0);
     HashT fresh = hash_voucher(&voucher);
     assert(!hash_is_equal(&fresh, &hash));
-    assert(open_voucher(&decoded, &voucher, &alice.pub, &bob.pub, 999, &bob_rx) == VOUCHER_OK);
+    assert(open_voucher(&decoded, &voucher, &alice.pub, &bob.pub, &bob_rx) == VOUCHER_OK);
     assert(memcmp(decoded.b, package_key.b, KEY_SIZE) == 0);
 }
 
@@ -88,11 +88,11 @@ static void recipient_specific_wrapping(void) {
     assert(to_bob.package_size == to_carol.package_size);
 
     Key decoded;
-    assert(open_voucher(&decoded, &to_carol, &alice.pub, &carol.pub, 999, &carol_rx) == VOUCHER_OK);
+    assert(open_voucher(&decoded, &to_carol, &alice.pub, &carol.pub, &carol_rx) == VOUCHER_OK);
     assert(memcmp(decoded.b, package_key.b, KEY_SIZE) == 0);
-    expect_open_failure(&to_bob, &alice.pub, &carol.pub, 999, &carol_rx, VOUCHER_ERROR);
-    expect_open_failure(&to_carol, &alice.pub, &carol.pub, 999, &bob_rx, VOUCHER_ERROR);
-    expect_open_failure(&to_bob, &carol.pub, &bob.pub, 999, &bob_rx, VOUCHER_ERROR);
+    expect_open_failure(&to_bob, &alice.pub, &carol.pub, &carol_rx, VOUCHER_ERROR);
+    expect_open_failure(&to_carol, &alice.pub, &carol.pub, &bob_rx, VOUCHER_ERROR);
+    expect_open_failure(&to_bob, &carol.pub, &bob.pub, &bob_rx, VOUCHER_ERROR);
     sodium_memzero(&carol_rx, sizeof(carol_rx));
     sodium_memzero(&carol_tx, sizeof(carol_tx));
     sodium_memzero(&sender_rx, sizeof(sender_rx));
@@ -108,7 +108,7 @@ static void tampered_vouchers(void) {
         wire[i] ^= 1;
         Voucher changed;
         assert(unmarshal_voucher(wire, sizeof(wire), &changed) == sizeof(wire));
-        expect_open_failure(&changed, &alice.pub, &bob.pub, 0, &bob_rx, VOUCHER_ERROR);
+        expect_open_failure(&changed, &alice.pub, &bob.pub, &bob_rx, VOUCHER_ERROR);
         wire[i] ^= 1;
     }
 
@@ -146,7 +146,7 @@ static void tampered_vouchers(void) {
         HashT hash = hash_voucher(&changed);
         assert(sign_hash(&signer->priv, &changed.signature, &hash) == 0);
         assert(valid_signature(&signer->pub, &changed.signature, &hash));
-        expect_open_failure(&changed, &signer->pub, &changed.recipient, 999, &bob_rx, VOUCHER_ERROR);
+        expect_open_failure(&changed, &signer->pub, &changed.recipient, &bob_rx, VOUCHER_ERROR);
     }
 
     // A signed MESSAGE record still fails: the key subsection must be one complete FINAL record.
@@ -167,26 +167,21 @@ static void tampered_vouchers(void) {
     crypt_clear(&crypto);
     HashT hash = hash_voucher(&unfinished);
     assert(sign_hash(&alice.priv, &unfinished.signature, &hash) == 0);
-    expect_open_failure(&unfinished, &alice.pub, &bob.pub, 999, &bob_rx, VOUCHER_ERROR);
+    expect_open_failure(&unfinished, &alice.pub, &bob.pub, &bob_rx, VOUCHER_ERROR);
 }
 
-static void expiry_boundaries(void) {
-    const uint64_t deadlines[] = {0, 1000, UINT64_MAX};
+static void signed_redemption_deadlines(void) {
+    const uint64_t deadlines[] = {0, 1, UINT64_MAX};
     for (size_t i = 0; i < sizeof(deadlines) / sizeof(deadlines[0]); i++) {
         Voucher voucher = voucher_fields();
         voucher.expires_at = deadlines[i];
         assert(seal_voucher(&voucher, &alice, &package_key, &alice_tx) == VOUCHER_OK);
         Key decoded;
-        if (deadlines[i]) {
-            assert(open_voucher(&decoded, &voucher, &alice.pub, &bob.pub,
-                deadlines[i] - 1, &bob_rx) == VOUCHER_OK);
-            assert(memcmp(decoded.b, package_key.b, KEY_SIZE) == 0);
-        }
-        expect_open_failure(&voucher, &alice.pub, &bob.pub, deadlines[i], &bob_rx, VOUCHER_DENIED);
-        if (deadlines[i] < UINT64_MAX) {
-            expect_open_failure(&voucher, &alice.pub, &bob.pub,
-                deadlines[i] + 1, &bob_rx, VOUCHER_DENIED);
-        }
+        // Opening a completed delivery has no wall-clock check, but expiry remains authenticated.
+        assert(open_voucher(&decoded, &voucher, &alice.pub, &bob.pub, &bob_rx) == VOUCHER_OK);
+        assert(memcmp(decoded.b, package_key.b, KEY_SIZE) == 0);
+        voucher.expires_at ^= 1;
+        expect_open_failure(&voucher, &alice.pub, &bob.pub, &bob_rx, VOUCHER_ERROR);
     }
 }
 
@@ -207,14 +202,14 @@ static void invalid_inputs(void) {
     voucher = voucher_fields();
     assert(seal_voucher(&voucher, &alice, &package_key, &alice_tx) == VOUCHER_OK);
     Key output = {{0xa5}}, unchanged = output;
-    assert(open_voucher(NULL, &voucher, &alice.pub, &bob.pub, 999, &bob_rx) == VOUCHER_ERROR);
-    assert(open_voucher(&output, NULL, &alice.pub, &bob.pub, 999, &bob_rx) == VOUCHER_ERROR);
-    assert(open_voucher(&output, &voucher, NULL, &bob.pub, 999, &bob_rx) == VOUCHER_ERROR);
-    assert(open_voucher(&output, &voucher, &alice.pub, NULL, 999, &bob_rx) == VOUCHER_ERROR);
-    assert(open_voucher(&output, &voucher, &alice.pub, &bob.pub, 999, NULL) == VOUCHER_ERROR);
+    assert(open_voucher(NULL, &voucher, &alice.pub, &bob.pub, &bob_rx) == VOUCHER_ERROR);
+    assert(open_voucher(&output, NULL, &alice.pub, &bob.pub, &bob_rx) == VOUCHER_ERROR);
+    assert(open_voucher(&output, &voucher, NULL, &bob.pub, &bob_rx) == VOUCHER_ERROR);
+    assert(open_voucher(&output, &voucher, &alice.pub, NULL, &bob_rx) == VOUCHER_ERROR);
+    assert(open_voucher(&output, &voucher, &alice.pub, &bob.pub, NULL) == VOUCHER_ERROR);
     assert(memcmp(&output, &unchanged, sizeof(output)) == 0);
     voucher.package_size = 0;
-    expect_open_failure(&voucher, &alice.pub, &bob.pub, 999, &bob_rx, VOUCHER_ERROR);
+    expect_open_failure(&voucher, &alice.pub, &bob.pub, &bob_rx, VOUCHER_ERROR);
 }
 
 int main(void) {
@@ -224,7 +219,7 @@ int main(void) {
     voucher_round_trip();
     recipient_specific_wrapping();
     tampered_vouchers();
-    expiry_boundaries();
+    signed_redemption_deadlines();
     invalid_inputs();
     sodium_memzero(&alice, sizeof(alice));
     sodium_memzero(&bob, sizeof(bob));

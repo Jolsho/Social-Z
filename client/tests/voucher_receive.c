@@ -87,7 +87,7 @@ static VoucherSubmission setup(void) {
     return packet;
 }
 
-static void expect_result(const VoucherSubmission* packet, uint64_t now, int expected) {
+static void expect_result(const VoucherSubmission* packet, int expected) {
     HashT destination = {{0xa5}}, previous = destination;
     uint8_t post[POST_SIZE + 1];
     memset(post, 0xa5, sizeof(post));
@@ -96,7 +96,7 @@ static void expect_result(const VoucherSubmission* packet, uint64_t now, int exp
     before = cli;
     Contact contact_before = contact;
 
-    assert(voucher_prepare_post(&cli, &destination, post, packet, now) == expected);
+    assert(voucher_prepare_post(&cli, &destination, post, packet) == expected);
     assert(post[POST_SIZE] == 0xa5);
     assert(memcmp(&cli, &before, sizeof(cli)) == 0);
     assert(memcmp(&contact, &contact_before, sizeof(contact)) == 0);
@@ -133,8 +133,8 @@ static void packet_to_post(void) {
     memset(wire, 0xdd, sizeof(wire));
 
     // The original invitation has expired, but its issued FEED permission remains valid.
-    expect_result(&decoded, 99, CLIENT_OK);
-    expect_result(&decoded, 99, CLIENT_OK); // Preparation alone neither consumes nor appends a delivery.
+    expect_result(&decoded, CLIENT_OK);
+    expect_result(&decoded, CLIENT_OK); // Preparation alone neither consumes nor appends a delivery.
 }
 
 static void missing_or_stale_authorization(void) {
@@ -180,7 +180,7 @@ static void missing_or_stale_authorization(void) {
                 break;
             }
         }
-        expect_result(&packet, 99, CLIENT_DENIED);
+        expect_result(&packet, CLIENT_DENIED);
     }
 }
 
@@ -256,36 +256,38 @@ static void invalid_identities_and_crypto(void) {
                 break;
             }
         }
-        expect_result(&packet, 99, CLIENT_ERR);
+        expect_result(&packet, CLIENT_ERR);
     }
 }
 
 static void expiry_size_and_inputs(void) {
     VoucherSubmission packet = setup();
-    expect_result(&packet, 100, CLIENT_DENIED);
-    expect_result(&packet, 101, CLIENT_DENIED);
+    // A completed delivery remains usable after its redemption deadline.
+    packet.voucher.expires_at = 1;
+    assert(seal_voucher(&packet.voucher, &alice, &package_key, &alice_tx) == VOUCHER_OK);
+    expect_result(&packet, CLIENT_OK);
 
     packet.voucher.package_size = SZ_PACKAGE_CIPHERTEXT_MAX;
     assert(seal_voucher(&packet.voucher, &alice, &package_key, &alice_tx) == VOUCHER_OK);
-    expect_result(&packet, 99, CLIENT_OK);
+    expect_result(&packet, CLIENT_OK);
     packet.voucher.package_size++;
     assert(seal_voucher(&packet.voucher, &alice, &package_key, &alice_tx) == VOUCHER_OK);
-    expect_result(&packet, 99, CLIENT_DENIED);
+    expect_result(&packet, CLIENT_DENIED);
     packet.voucher.package_size = 0;
-    expect_result(&packet, 99, CLIENT_ERR);
+    expect_result(&packet, CLIENT_ERR);
 
     packet = setup();
     cli.logged_in = false;
-    expect_result(&packet, 99, CLIENT_ERR);
+    expect_result(&packet, CLIENT_ERR);
     cli.logged_in = true;
     HashT destination = {{0xa5}}, previous = destination;
     uint8_t post[POST_SIZE], previous_post[POST_SIZE];
     memset(post, 0xa5, sizeof(post));
     memcpy(previous_post, post, sizeof(post));
-    assert(voucher_prepare_post(NULL, &destination, post, &packet, 99) == CLIENT_ERR);
-    assert(voucher_prepare_post(&cli, NULL, post, &packet, 99) == CLIENT_ERR);
-    assert(voucher_prepare_post(&cli, &destination, NULL, &packet, 99) == CLIENT_ERR);
-    assert(voucher_prepare_post(&cli, &destination, post, NULL, 99) == CLIENT_ERR);
+    assert(voucher_prepare_post(NULL, &destination, post, &packet) == CLIENT_ERR);
+    assert(voucher_prepare_post(&cli, NULL, post, &packet) == CLIENT_ERR);
+    assert(voucher_prepare_post(&cli, &destination, NULL, &packet) == CLIENT_ERR);
+    assert(voucher_prepare_post(&cli, &destination, post, NULL) == CLIENT_ERR);
     assert(hash_is_equal(&destination, &previous));
     assert(memcmp(post, previous_post, sizeof(post)) == 0);
 }

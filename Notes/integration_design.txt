@@ -501,7 +501,8 @@ PERMISSIONS AND VOUCHERS
     Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
     Canonical permission and voucher encoding and client key wrapping are implemented.
     seal_voucher wraps the existing package key with a fresh stream header and signs the completed voucher.
-    open_voucher checks expected identities, signature, expiry, and key authentication before returning the key.
+    open_voucher checks expected identities, signature, and key authentication before returning the key.
+    Signed voucher expiry limits node redemption; completed ready deliveries have separate retention.
     Both helpers use caller-owned storage without allocation; permission/routing checks belong to their caller.
     Publication and inbox handling remain to be connected to these helpers.
     Legacy FS readers use the canonical voucher but still await owner-scoped registry and parent checks.
@@ -515,7 +516,7 @@ AGREED: INCOMING FEED DELIVERY
     Client VoucherInbox owns loaded VoucherPage values independently of the message inbox.
     Each page owns decoded VoucherSubmission packets, preserving full CONTACT, FEED permission, and signed voucher.
     Packets reuse the outgoing batch format: 138 + 309 + 285 = 732 bytes, with no outer kind or read byte.
-    VOUCHER_INBOX_GET=11 uses the existing signed GET fields and reply envelope, with its own signed operation kind.
+    VOUCHER_INBOX_GET=11 pulls only ready vouchers, using the existing signed GET fields and reply envelope.
     Reuse the 22-byte block header and newest-first block cursor; require complete packets within the declared payload.
     voucher_inbox_get_page accumulates one packet in a pooled buffer, allocates the exact decoded count, and installs only complete pages.
     VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
@@ -533,12 +534,18 @@ AGREED: INCOMING FEED DELIVERY
     Valid recipient-issued permissions authorize this fetching within the recipient's quota.
     After exact size/hash verification and durable storage, put the voucher on the recipient's ready list.
     Keep its wrapped package key and required permissions for later client processing.
+    The node must finish redemption before signed voucher expiry; a completed voucher can be processed after that deadline.
+    Ready-list retention is separate, with its duration still to be defined; client preparation does not reapply redemption expiry.
     Logged-in clients periodically pull ready vouchers; fetching the list does not consume them.
     Different senders may contribute to the same recipient feed through their granted permissions.
     Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
     The client validates current authorization, unwraps the package key, and persists the target feed entry.
     After the feed save succeeds, acknowledge the voucher so the node can remove its ready entry.
-    Acknowledgements must be owner-signed and idempotent; the exact request remains to be defined.
+    VOUCHER_INBOX_ACK=12 signs owner:32, count:u32, and hash_voucher() IDs after the common prefix.
+    Reuse the shared HashBatch encoding/signature and six-byte APPLIED/REJECTED reply.
+    The node removes only ready vouchers in the verified owner's queue before APPLIED; absent IDs are no-ops.
+    ACK never starts redemption, cancels queued transfers, or deletes stored packages.
+    Client voucher_inbox_acknowledge copies the IDs, shares the voucher pull's edit lock, and prunes loaded copies only after APPLIED.
     The recipient client owns these encrypted feed writes; senders cannot mutate its pages directly.
     Deduplicate sender public key plus package hash on the current page only; rollover permits a later repost.
     feed_post_save loads a missing current page, stages the append/rollover, and installs only after acknowledgement.
@@ -546,7 +553,7 @@ AGREED: INCOMING FEED DELIVERY
     A current-page duplicate succeeds without a PUT and preserves the existing key; its ready voucher can be acknowledged.
     Group changes to the same feed page when possible; batch orchestration remains unwired.
     Client voucher processing no longer submits a fetch batch or waits for transfer completions before saving a feed.
-    Existing voucher-page loading and preparation are implemented; ready filtering, acknowledgement, and orchestration remain unwired.
+    Voucher-page loading, preparation, and client acknowledgement are implemented; node ready filtering/ACK and client orchestration remain unwired.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
     Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.

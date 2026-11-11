@@ -103,7 +103,7 @@ static void check_batch(RequestKind kind, const KeyPair* keys) {
 
 static void batch_responses(void) {
     const RequestKind kinds[] = {REQUEST_NEW_PERMISSIONS, REQUEST_REVOKE_PERMISSIONS,
-                                 REQUEST_PUBLISH_VOUCHERS};
+                                 REQUEST_PUBLISH_VOUCHERS, REQUEST_VOUCHER_INBOX_ACK};
     for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
         for (int value = 0; value <= 1; value++) {
             uint8_t bytes[HASH_BATCH_RESPONSE_SIZE + 1] = {0};
@@ -140,6 +140,7 @@ int main(void) {
     check_batch(REQUEST_NEW_PERMISSIONS, &keys);
     check_batch(REQUEST_REVOKE_PERMISSIONS, &keys);
     check_batch(REQUEST_PUBLISH_VOUCHERS, &keys);
+    check_batch(REQUEST_VOUCHER_INBOX_ACK, &keys);
 
     Request request = {.kind = REQUEST_NEW_PERMISSIONS};
     request.data.hash_batch.owner = keys.pub;

@@ -96,7 +96,8 @@ size_t marshal_blob_request(uint8_t* out, const Request* request) {
 size_t marshal_hash_batch_request(uint8_t* out, const Request* request) {
     if (request->kind != REQUEST_NEW_PERMISSIONS &&
         request->kind != REQUEST_PUBLISH_VOUCHERS &&
-        request->kind != REQUEST_REVOKE_PERMISSIONS) {
+        request->kind != REQUEST_REVOKE_PERMISSIONS &&
+        request->kind != REQUEST_VOUCHER_INBOX_ACK) {
         return 0;
     }
 
@@ -223,7 +224,8 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
     }
     case REQUEST_NEW_PERMISSIONS:
     case REQUEST_PUBLISH_VOUCHERS:
-    case REQUEST_REVOKE_PERMISSIONS: {
+    case REQUEST_REVOKE_PERMISSIONS:
+    case REQUEST_VOUCHER_INBOX_ACK: {
         size_t expiry_size = kind == REQUEST_PUBLISH_VOUCHERS ? 8 : 0;
         if (size < HASH_BATCH_REQUEST_BASE_SIZE + expiry_size) {
             return -1;
@@ -385,7 +387,7 @@ size_t marshal_hash_batch_response(
     uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
 ) {
     if (!out || (kind != REQUEST_NEW_PERMISSIONS && kind != REQUEST_REVOKE_PERMISSIONS &&
-        kind != REQUEST_PUBLISH_VOUCHERS) ||
+        kind != REQUEST_PUBLISH_VOUCHERS && kind != REQUEST_VOUCHER_INBOX_ACK) ||
         (status != HASH_BATCH_APPLIED && status != HASH_BATCH_REJECTED)) {
         return 0;
     }
@@ -400,7 +402,7 @@ int parse_hash_batch_response(
 ) {
     if (!status || !bytes || size != HASH_BATCH_RESPONSE_SIZE ||
         (expected != REQUEST_NEW_PERMISSIONS && expected != REQUEST_REVOKE_PERMISSIONS &&
-         expected != REQUEST_PUBLISH_VOUCHERS) ||
+         expected != REQUEST_PUBLISH_VOUCHERS && expected != REQUEST_VOUCHER_INBOX_ACK) ||
         read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != expected) {
         return -1;
     }

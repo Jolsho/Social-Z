@@ -16,14 +16,14 @@ typedef struct HashBatch {
     HashT* hashes;
     uint32_t count;
     uint32_t capacity; // Caller-owned hash storage available to the parser.
-    uint64_t expires;  // UTC seconds for voucher-hash publication; unused for permissions.
+    uint64_t expires;  // UTC seconds for voucher-hash publication; unused for other kinds.
     Signature signature;
 } HashBatch;
 
 struct Request;
 
 // Sign the canonical request prefix, owner, count, expiry when present, and hashes.
-// Supports permission registration/revocation and voucher-hash publication.
+// Supports permission registration/revocation, voucher-hash publication, and ready-voucher acknowledgement.
 // The operation kind is signed, so a batch cannot be relabeled as another operation.
 // Failed calls leave outputs unchanged; hash storage must remain valid during the call.
 int hash_batch_signing_hash(HashT* out, const struct Request* request);

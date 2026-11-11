@@ -18,7 +18,8 @@ int hash_batch_signing_hash(HashT* out, const Request* request) {
     if (!out || !request ||
         (request->kind != REQUEST_NEW_PERMISSIONS &&
          request->kind != REQUEST_PUBLISH_VOUCHERS &&
-         request->kind != REQUEST_REVOKE_PERMISSIONS)) {
+         request->kind != REQUEST_REVOKE_PERMISSIONS &&
+         request->kind != REQUEST_VOUCHER_INBOX_ACK)) {
         return -1;
     }
 

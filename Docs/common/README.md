@@ -105,7 +105,7 @@ marshal_voucher_submission() and parse_voucher_submission() are reused from the 
 The recipient node must validate both permissions, their parent binding, and the signed voucher before admission.
 Voucher queues have their own quota; invitations and replies do not compete with automatic deliveries for space.
 Client VoucherPage values own decoded arrays sized from the block's exact packet count.
-Fetching only decodes structure; authorization, unwrapping, feed changes, and node package-fetch jobs are subsequent steps.
+Fetching ready vouchers only decodes structure; client authorization checks, unwrapping, feed changes, and acknowledgement follow.
 
 Shared codecs implement these representations only.
 Node block storage, rollover, timers, index serialization, and client message handling remain unfinished.
@@ -207,6 +207,14 @@ The shared codecs allocate nothing or retain input pointers.
 Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded pages; node handlers remain unwired.
 Client inbox_set_read waits for the SET_READ acknowledgement before changing a loaded message's flag.
 Client voucher_inbox_get_page independently stages voucher packets; it has no read-state operation.
+VOUCHER_INBOX_GET=11 is the ready-list pull; the node must filter out deliveries whose packages are not stored yet.
+
+VOUCHER_INBOX_ACK=12 uses the signed HashBatch request format with hash_voucher() IDs and no expiry field.
+The signature binds the owner, operation, count, and IDs; the node also checks local account eligibility.
+Apply acknowledgements only in that owner's ready list; absent, expired, or repeated IDs are successful no-ops.
+Only remove ready entries; pending transfers and stored packages are unaffected.
+Return the six-byte hash-batch APPLIED reply after durable removal, or REJECTED without changes.
+The client waits for APPLIED before pruning loaded vouchers; node handlers remain unwired.
 
 Voucher redemption belongs to the receiving node; clients send vouchers out and pull completed deliveries.
 The client-requested voucher-fetch protocol has been removed.

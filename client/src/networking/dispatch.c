@@ -21,6 +21,11 @@
 #include "feed/feed_post_save.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_VOUCHER_ACK] = {
+        .parse_response = voucher_ack_handle_response,
+        .cleanup = voucher_ack_cleanup,
+        .sender = inbox_send_request,
+    },
     [HANDLER_ID_FEED_POST] = {
         .parse_response = feed_post_handle_response,
         .cleanup = feed_post_cleanup,

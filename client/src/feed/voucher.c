@@ -52,16 +52,13 @@ VoucherResult seal_voucher(
 
 VoucherResult open_voucher(
     Key* package_key, const Voucher* voucher, const Key* expected_sender,
-    const Key* expected_recipient, uint64_t now, const Key* shared_key
+    const Key* expected_recipient, const Key* shared_key
 ) {
     if (!package_key || !voucher || !expected_sender || !expected_recipient || !shared_key ||
         !voucher->package_size || sodium_init() < 0 ||
         memcmp(voucher->sender.b, expected_sender->b, KEY_SIZE) != 0 ||
         memcmp(voucher->recipient.b, expected_recipient->b, KEY_SIZE) != 0) {
         return VOUCHER_ERROR;
-    }
-    if (now >= voucher->expires_at) {
-        return VOUCHER_DENIED;
     }
     HashT hash = hash_voucher(voucher);
     if (!valid_signature(expected_sender, &voucher->signature, &hash)) {
