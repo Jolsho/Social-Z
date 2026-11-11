@@ -524,30 +524,30 @@ AGREED: INCOMING FEED DELIVERY
     It returns a local feed ID and packed post without allocation or I/O; automatic inbox processing remains unwired.
     Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
     Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
-    Process available vouchers automatically; do not wait for the user to open a post.
+    The node automatically redeems admitted vouchers, including while the client is offline.
+    Redemption is node-managed, not necessarily immediate; queue work and choose when to start transfers.
+    The receiving node may defer for local capacity or coordinate with a busy source node, within voucher expiry.
+    OPEN: define any peer-busy/timing exchange; no particular scheduling protocol is required yet.
+    Clients only send vouchers out; they never submit vouchers or voucher hashes to request redemption.
+    Pulling ready vouchers and acknowledging saved feed entries are not redemption requests.
+    Valid recipient-issued permissions authorize this fetching within the recipient's quota.
+    After exact size/hash verification and durable storage, put the voucher on the recipient's ready list.
+    Keep its wrapped package key and required permissions for later client processing.
+    Logged-in clients periodically pull ready vouchers; fetching the list does not consume them.
     Different senders may contribute to the same recipient feed through their granted permissions.
     Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
-    Validate current authorization, unwrap the package key, and persist the target feed entry.
+    The client validates current authorization, unwraps the package key, and persists the target feed entry.
+    After the feed save succeeds, acknowledge the voucher so the node can remove its ready entry.
+    Acknowledgements must be owner-signed and idempotent; the exact request remains to be defined.
     The recipient client owns these encrypted feed writes; senders cannot mutate its pages directly.
     Deduplicate sender public key plus package hash on the current page only; rollover permits a later repost.
     feed_post_save loads a missing current page, stages the append/rollover, and installs only after acknowledgement.
     Failures retain exact staged writes for retry; an explicit missing page is reported rather than treated as empty.
-    A current-page duplicate succeeds without a PUT and preserves the existing key; package fetching remains independent.
+    A current-page duplicate succeeds without a PUT and preserves the existing key; its ready voucher can be acknowledged.
     Group changes to the same feed page when possible; batch orchestration remains unwired.
-    After feed-save acknowledgement, submit accepted vouchers to our node in an owner-signed fetch batch.
-    The batch grants recipient consent and scopes writes/quota to that verified local account.
-    FETCH_PACKAGES=12 reuses signed HashBatch requests with 1..64 hash_voucher() references, without an extra expiry field.
-    Resolve references only in that owner's inbox or accepted jobs; copy required authorization/reference before acknowledging durable work.
-    Replies return STORED, PENDING, or DENIED per reference in request order; whole-batch denial has no item results.
-    Keep that same response open; emit index:u16 + status:u16 for each pending item, in completion order.
-    Pending indices finish exactly once as STORED or FAILED; no separate subscription or end marker is needed.
-    The client handles each completion immediately and finishes when no indices remain pending; premature EOF fails the attempt.
-    Disconnect stops reporting, not accepted durable jobs; FAILED preserves feed references for retry.
-    Shared helpers and client node_packages_fetch sending/stream parsing are implemented; node jobs remain unwired.
-    Item callbacks report initial statuses and completions; the final callback runs once no items remain pending.
-    Retry retains exact signed bytes for failed/mixed attempts; automatic inbox/feed/fetch orchestration remains unwired.
+    Client voucher processing no longer submits a fetch batch or waits for transfer completions before saving a feed.
+    Existing voucher-page loading and preparation are implemented; ready filtering, acknowledgement, and orchestration remain unwired.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
-    Batch acknowledgement means queued; report stored, pending, or failure for each package independently.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
     Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.
     Hash matching establishes integrity, not account identity or permission to mutate another user's namespace.
@@ -566,14 +566,31 @@ AGREED: INCOMING FEED DELIVERY
     Client parsing reports CLIENT_PENDING; package loading reports STORAGE_PENDING after temporary-file cleanup.
     Existing complete destination blobs satisfy repeated fetch jobs without retransferring their contents.
     Reuse a pending job for the same package; neither a duplicate reference nor a repeated request requires another transfer.
+    Deduplicate stored packages and transfers separately from vouchers; several deliveries can reference the same bytes.
     Failure discards staging and preserves existing blobs; transport failures do not remove saved feed entries.
     An explicit package-unavailable response can allow later reference cleanup under the agreed rules.
     Node-job completion means durable, hash-verified ciphertext in the recipient namespace.
     Client download/decryption and verified plaintext-cache commit are separate; prefetch as soon as the node copy is available.
     Stored copies are independent of voucher/inbox expiry and remain subject to recipient storage/deletion policy.
-    PROPOSED: retire completed voucher work after the node copy is safely stored.
+    Retain completed vouchers until client acknowledgement, subject to a retention policy still to be defined.
     Relay-only transfers remain future work, separate from this voucher-backed persistent delivery.
     OPEN: specify voucher queue lifetime and node-owned package retention/deletion policy.
+
+
+AGREED: CLIENT-REQUESTED REMOTE RELAY
+    Keep batched remote fetching as a separate client-requested operation.
+    The client requests data from another node through its current node, which forwards the bytes to the client.
+    The current node does not persist a local copy; use bounded transfer buffers rather than durable blob storage.
+    The source data remains unchanged.
+    Authorization comes from the owner's identity, using a separate transfer request/permission structure still to be defined.
+    These requests are not vouchers for another user's posts and do not depend on the voucher inbox or ready list.
+    Identify the source node and requested blobs, and provide owner authorization that the source can verify.
+    The client receives the ciphertext and verifies/decrypts it through its normal loading path.
+    Relay and automatic voucher redemption may share transport code; only voucher redemption requires a stored node copy.
+    CURRENT CODE: FETCH_PACKAGES=12 and node_packages_fetch still accept up to 64 voucher hashes with streamed results.
+    That client-requested redemption API is superseded; remove or replace it when implementing this design.
+    Its voucher inputs and storage-status replies do not define the relay API.
+    OPEN: define relay authorization, source identification, batch data framing, backpressure, and cancellation.
 
 
 PROPOSED: PUBLICATION AND REDEMPTION

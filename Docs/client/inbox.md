@@ -98,33 +98,35 @@ voucher_prepare_post in [voucher_receive.h](../../client/src/feed/voucher_receiv
 It verifies permissions, decrypts the destination feed ID, and unwraps the package key into the existing packed post format.
 It leaves the packet and client state unchanged.
 Pass its destination/post output to feed_post_save to persist the reference with current-page duplicate checks.
-Automatic voucher iteration and package-fetch submission remain unwired.
+Automatic voucher iteration remains unwired.
 
 ## Planned voucher processing
 
 The node will enforce a separate voucher quota so automatic deliveries cannot fill the interactive inbox.
-Process available vouchers without waiting for the user to open a post.
-Validate the current contact/feed authorization, unwrap the package key, and save the feed entry.
-After feed-save acknowledgement, submit an owner-signed batch asking our node to fetch the accepted packages.
-The shared FETCH_PACKAGES format references up to 64 hash_voucher() identifiers instead of resending their full packets.
-Its reply maps each reference to STORED, PENDING, or DENIED; a stored copy or existing job requires no new peer transfer.
-That response stays open and reports each pending index as STORED or FAILED as it finishes.
-The client can act on each completion immediately and closes the context once no pending items remain.
-No separate subscription is needed; a dropped connection stops updates while accepted node jobs continue.
-Call node_packages_fetch after saving references; collect accepted voucher identifiers before releasing their source page.
-Its item callbacks report progress immediately, while the final callback waits for the batch to settle.
-Automatic inbox-to-feed-to-fetch orchestration remains unwired.
+The node automatically fetches packages using admitted vouchers, including while the client is offline.
+The receiving node chooses when to fetch; it can wait for capacity or coordinate timing with the source within voucher expiry.
+Any peer-busy exchange remains to be defined.
+Clients send vouchers out; they never submit vouchers or voucher hashes for redemption.
 The node stages ciphertext from the authorized sender and persists it only after exact size/hash verification.
 Its destination label is the package ciphertext hash, scoped by the receiving client's public key.
+An existing stored copy or active transfer is reused without discarding distinct voucher deliveries.
+Only after durable storage does the node put the voucher and required permissions on the user's ready list.
+The logged-in client periodically pulls that list, validates current authorization, unwraps the key, and saves the feed entry.
+After the feed save succeeds, it acknowledges the voucher so the node can remove the ready entry.
+Reading the list does not consume it; signed acknowledgements must tolerate retries.
+The ready-list acknowledgement request and retention policy remain to be defined.
+Client processing no longer needs to submit a fetch batch or monitor node transfer completions.
 The post's originator remains its author; subsequent package reads use the recipient's storage namespace.
-The node can finish this work while the client is offline; relay-only delivery remains future work.
+Client-requested relaying remains separate from this persistent voucher delivery.
 PENDING means a node fetch is already underway, rather than a definitive missing package.
 Once stored, the client can retrieve, decrypt, and commit plaintext to its local cache.
-Repeated vouchers reuse the existing feed entry and ensure the package is available rather than appending again.
+Current-page duplicate checks can reuse an existing feed entry before acknowledging its voucher.
 The user-facing inbox's read/unread state is independent of these actions.
-Package-fetch failure leaves the saved reference for retry, following the agreed explicit-unavailability handling.
+Client-requested remote relays remain a separate batch operation, using owner authorization rather than vouchers.
+The current node forwards ciphertext to the client without persisting a copy or adding a ready-list entry.
+The relay request and data framing remain undefined; the existing client redemption API, node_packages_fetch, is superseded.
 
-Node pagination/storage, fetch jobs, and automatic client message/voucher processing remain unfinished.
+Node pagination/storage, automatic redemption, ready-list handling, and client orchestration remain unfinished.
 Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
 No automatic inbox fetch, cache eviction, or read-state update is performed.
 

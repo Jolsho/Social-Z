@@ -212,7 +212,12 @@ Client voucher_inbox_get_page independently stages voucher packets; it has no re
 The recipient asks its own node to ensure packages are stored, using voucher references already held by that node.
 Each reference is hash_voucher(), not a package hash or a hash of the complete inbox packet.
 Use Request.data.hash_batch, marshal_hash_batch_request(), sign_hash_batch_request(), and parse_request().
-The signed wire layout is version:u16=1, kind:u16=12, owner:32, count:u32, count hashes:32 each, signature:64.
+This implemented request uses voucher references and reports node storage status.
+It is superseded: clients send vouchers out, but never request their redemption.
+The agreed client-requested batch operation instead relays remote data through the current node without persisting a copy.
+That relay uses owner authorization in a transfer structure and data framing still to be defined.
+Automatic voucher redemption will start on the receiving node without a client fetch request.
+The current signed wire layout is version:u16=1, kind:u16=12, owner:32, count:u32, count hashes:32 each, signature:64.
 Count is 1..64, for at most 2,152 bytes; there is no extra expiry or unwrapped key in this request.
 The signature binds the exact canonical prefix/owner/count/hashes, including the operation kind.
 The node resolves references only in that verified owner's voucher inbox or retained accepted-job metadata.

@@ -55,8 +55,13 @@ See the [file cache design](storage.md) for cancellation and rejected-close hand
 
 ## Fetching onto our node
 
+The agreed client-requested batch operation will relay remote data through the current node to the client using owner authorization.
+The current node forwards ciphertext without persisting a copy; automatic voucher redemption still stores its packages.
+The relay request/permission structure and data framing remain to be defined.
+The implementation described below is superseded: clients never request voucher redemption.
+It uses voucher references and storage-status replies; it does not implement the relay.
+
 [node_packages_fetch()](../../client/src/package/node_package_fetch.h) asks our node to store packages from accepted vouchers.
-Call it after their feed references have been saved, including successful current-page duplicate checks.
 Supply 1..64 hash_voucher() values; their full packets already live on the node.
 This is separate from package_get_file(), which downloads and decrypts a stored package into the client cache.
 The function does not iterate the voucher inbox, change feeds, or start client package downloads automatically.
@@ -81,7 +86,8 @@ The final callback may retry or destroy the operation, even while the host retai
 A fully stored batch releases the snapshot before ready; failed/mixed attempts retain it for node_packages_fetch_retry or destruction.
 Retry resends the exact signed batch, resets receive progress, and may report the same items again.
 The node must reuse stored copies/pending jobs; disconnecting this response does not cancel durable accepted jobs.
-Node job handling and automatic inbox-to-feed-to-fetch orchestration remain unwired.
+Node job handling remains unwired.
+The agreed voucher flow instead fetches automatically on the node and gives the client ready vouchers to process.
 
 ## Creating and uploading
 
