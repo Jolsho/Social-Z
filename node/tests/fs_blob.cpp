@@ -1,0 +1,217 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "sz_node/fs.h"
+#include "sz_node/sz.h"
+#include "sz_common/hash.h"
+#include "sz_common/requests/requests.h"
+#include <cassert>
+#include <cstdlib>
+#include <filesystem>
+#include <sodium.h>
+#include <span>
+#include <sys/wait.h>
+#include <thread>
+#include <vector>
+
+struct BlobActorTest {
+    SZT* node = new_sz();
+    Actor* rpc;
+    ActorThread* fs;
+    std::thread router;
+    EventBuffer* events = new_event_buffer(2);
+    MsgBuffer* incoming = new_msg_buffer(4);
+    MsgBuffer* outgoing = new_msg_buffer(4);
+
+    BlobActorTest(const char* root, std::span<const Key> owners) {
+        assert(node && events && incoming && outgoing);
+        ActorConfig fs_actor = default_actor_config(ACTOR_FS, 8);
+        ActorConfig rpc_actor = default_actor_config(ACTOR_RPC, 8);
+        rpc = new_actor(node, &rpc_actor);
+        Actor* actor = new_actor(node, &fs_actor);
+        assert(rpc && actor);
+
+        FSConfig config{
+            .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
+            .concurrent_sessions = 4, .allotted_space = 128 * 1024,
+            .data_dir = root, .local_owners = owners.data(), .local_owner_count = owners.size(),
+        };
+        fs = start_fs(actor, &config);
+        assert(fs);
+        router = std::thread([this] { assert(run(node) == 0); });
+    }
+
+    ~BlobActorTest() {
+        stop(node);
+        router.join();
+        wait_on_actor_thread(fs);
+        delete fs;
+        delete_sz(node);
+        delete_event_buffer(events);
+        delete_msg_buffer(incoming);
+        delete_msg_buffer(outgoing);
+    }
+
+    std::vector<uint8_t> exchange(int code, ConnID id, int expected = 0,
+                                  std::span<const uint8_t> bytes = {}) {
+        Vec* input = nullptr;
+        if (!bytes.empty()) {
+            input = new_vec(bytes.size());
+            assert(input && vec_write(input, bytes.data(), bytes.size()));
+        }
+        poll_actor(rpc, events, incoming, outgoing, 0);
+        assert(!incoming->size_);
+        Msg* msg = consume_msg(outgoing);
+        assert(msg);
+        *msg = Msg{.too = ACTOR_FS, .from = ACTOR_RPC, .id = id, .code = code,
+                   .priority = PRIORITY_WORK, .data = input};
+        update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
+
+        bool returned = false;
+        bool received = expected == 0;
+        std::vector<uint8_t> response;
+        for (int i = 0; i < 5 && (!returned || !received); i++) {
+            poll_actor(rpc, events, incoming, outgoing, 1000);
+            assert(events->size >= 0);
+            while (Msg* reply = consume_msg(incoming)) {
+                assert(reply->too == ACTOR_RPC);
+                if (reply->is_wiped) {
+                    assert(!returned && reply->from == ACTOR_RPC && reply->data == input);
+                    returned = true;
+                } else {
+                    assert(!received && reply->from == ACTOR_FS && reply->id == id);
+                    assert(reply->code == expected);
+                    received = true;
+                    if (reply->data) {
+                        response.assign(reply->data->b, reply->data->b + reply->data->len);
+                    }
+                }
+                free_vec(reply->data);
+                reply->data = nullptr;
+            }
+            update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
+        }
+        assert(returned && received);
+        return response;
+    }
+
+    std::vector<uint8_t> request(const Request& req, ConnID id, int expected = 0) {
+        uint8_t header[BLOB_PUT_REQUEST_SIZE];
+        size_t size = marshal_blob_request(header, &req);
+        assert(size);
+        return exchange(FS_BLOB_REQUEST, id, expected, {header, size});
+    }
+};
+
+static void expect_get(BlobActorTest& test, const Request& put, ConnID id,
+                       std::span<const uint8_t> bytes) {
+    Request get = put;
+    get.kind = REQUEST_BLOB_GET;
+    auto chunk = test.request(get, id, FS_BLOB_MORE);
+    uint64_t size;
+    assert(chunk.size() > HASH_SIZE + sizeof(size));
+    memcpy(&size, chunk.data() + HASH_SIZE, sizeof(size));
+    assert(size == bytes.size());
+
+    size_t offset = 0;
+    size_t prefix = HASH_SIZE + sizeof(size);
+    for (int i = 0; i < 3; i++) {
+        assert(chunk.size() > prefix);
+        assert(memcmp(chunk.data(), put.data.blob.ciphertext_hash.b, HASH_SIZE) == 0);
+        size_t len = chunk.size() - prefix;
+        assert(len <= bytes.size() - offset);
+        assert(memcmp(chunk.data() + prefix, bytes.data() + offset, len) == 0);
+        offset += len;
+        if (i < 2) {
+            chunk = test.exchange(FS_BLOB_NEXT, id, i == 0 ? FS_BLOB_MORE : FS_BLOB_REPLY);
+            prefix = HASH_SIZE;
+        }
+    }
+    assert(offset == size);
+}
+
+static void expect_put_status(const std::vector<uint8_t>& reply, BlobPutStatus expected) {
+    BlobPutStatus status;
+    assert(parse_blob_put_response(&status, reply.data(), reply.size()) == 0);
+    assert(status == expected);
+}
+
+int main() {
+    char root[] = "/tmp/sz-fs-blob-XXXXXX";
+    assert(mkdtemp(root));
+    assert(sodium_init() >= 0);
+    KeyPair keys{}, other{};
+    assert(crypto_sign_keypair(keys.pub.b, keys.priv.b) == 0);
+    assert(crypto_sign_keypair(other.pub.b, other.priv.b) == 0);
+    const Key owners[] = {keys.pub, other.pub};
+
+    std::vector<uint8_t> bytes(40 * 1024);
+    randombytes_buf(bytes.data(), bytes.size());
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, bytes.data(), bytes.size());
+    Request put{};
+    put.kind = REQUEST_BLOB_PUT;
+    put.data.blob = BlobRequest{.owner = keys.pub, .label = {{7}},
+                               .ciphertext_hash = hash_finalize(&hasher),
+                               .ciphertext_size = bytes.size()};
+    assert(sign_blob_request(&put, &keys.priv) == 0);
+
+    // Use a fresh process for the second startup and its shutdown state.
+    pid_t writer = fork();
+    assert(writer >= 0);
+    if (writer == 0) {
+        {
+            BlobActorTest test(root, owners);
+            auto chunks = std::span<const uint8_t>(bytes);
+            test.request(put, 1);
+            test.exchange(FS_BLOB_DATA, 1, 0, chunks.first(12 * 1024));
+            test.exchange(FS_BLOB_DATA, 1, 0, chunks.subspan(12 * 1024, 16 * 1024));
+            test.exchange(FS_BLOB_DATA, 1, 0, chunks.subspan(28 * 1024));
+            expect_put_status(test.exchange(FS_BLOB_END, 1, FS_BLOB_REPLY), BLOB_PUT_STORED);
+
+            Request bad = put;
+            bad.data.blob.signature.b[0] ^= 1;
+            expect_put_status(test.request(bad, 2, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
+            test.request(put, 3);
+            test.exchange(FS_BLOB_DATA, 3, 0, chunks.first(1024));
+            expect_put_status(test.exchange(FS_BLOB_END, 3, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
+
+            bad = put;
+            bad.data.blob.ciphertext_hash.b[0] ^= 1;
+            assert(sign_blob_request(&bad, &keys.priv) == 0);
+            test.request(bad, 4);
+            test.exchange(FS_BLOB_DATA, 4, 0, chunks.first(20 * 1024));
+            test.exchange(FS_BLOB_DATA, 4, 0, chunks.last(20 * 1024));
+            expect_put_status(test.exchange(FS_BLOB_END, 4, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
+
+            Request missing = put;
+            missing.kind = REQUEST_BLOB_GET;
+            missing.data.blob.owner = other.pub;
+            auto reply = test.request(missing, 5, FS_BLOB_REPLY);
+            BlobGetStatus status;
+            assert(parse_blob_get_response(&status, reply.data(), reply.size()) == 0);
+            assert(status == BLOB_GET_NOT_FOUND);
+        }
+        _exit(0);
+    }
+
+    int status;
+    assert(waitpid(writer, &status, 0) == writer && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    {
+        BlobActorTest test(root, owners);
+        expect_get(test, put, 6, bytes);
+
+        Request erase = put;
+        erase.kind = REQUEST_BLOB_DELETE;
+        assert(sign_blob_request(&erase, &keys.priv) == 0);
+        assert(test.request(erase, 7, FS_BLOB_REPLY).empty());
+        erase.kind = REQUEST_BLOB_GET;
+        auto reply = test.request(erase, 8, FS_BLOB_REPLY);
+        BlobGetStatus get_status;
+        assert(parse_blob_get_response(&get_status, reply.data(), reply.size()) == 0);
+        assert(get_status == BLOB_GET_NOT_FOUND);
+    }
+    std::filesystem::remove_all(root);
+}

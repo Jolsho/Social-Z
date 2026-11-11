@@ -9,6 +9,15 @@ Files are identified by their hashes.
 The hash is also used to derive the storage path.
 LMDB holds records used by the storage service.
 
+## Local blob requests
+
+The internal RPC route supports GET, PUT, and DELETE for configured local owners.
+FS derives the filename from the request label and the owner's public key.
+PUT and DELETE require an owner signature.
+PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.
+GET returns bounded chunks with the whole ciphertext hash on each chunk and the total size on the first.
+The RPC route is available to the actor harness. Proxy ingress and username lookup are still pending.
+
 ## Transfers
 
 A session tracks a file transfer.

@@ -37,6 +37,22 @@ private:
     std::set<Key, KeyCompare>   locals_;
     LMDB*                       db_ = nullptr;
 
+    int blob_dir_ = -1;
+    size_t blob_session_cap_;
+    uint64_t blob_bytes_ = 0, blob_reserved_ = 0;
+    std::unordered_map<ConnID, BlobSession> blob_sessions_;
+
+    bool open_blob_store();
+    void handle_blob_message(const Msg& msg);
+    void begin_blob(const Msg& msg);
+    void send_blob_chunk(ConnID id, BlobSession& session);
+    void finish_blob_put(ConnID id, BlobSession& session);
+    void reply_blob(ConnID id, FSBlobMessage code, Vec* body = nullptr);
+    void reply_blob_put(ConnID id, BlobPutStatus status);
+    bool has_blob_reader(const struct stat& file, const BlobSession* except = nullptr) const;
+    void close_blob(ConnID id);
+    void expire_blobs();
+
     std::unordered_map<HashT, FileHandle, HashFileHash>     open_files_;
     std::unordered_map<SessionID, Session, HashSessionID>   sessions_;
     std::priority_queue<std::tuple<time_t, SessionID>>       session_expires_;
@@ -125,6 +141,6 @@ private:
 public:
     FS(Actor* chans, FSConfig* conf);
     ~FS();
-    bool ready() const { return db_ && buffers_ && in_msgs_ && free_out_msgs_ && events_; }
+    bool ready() const { return db_ && buffers_ && in_msgs_ && free_out_msgs_ && events_ && blob_dir_ >= 0; }
     void poll_loop();
 };

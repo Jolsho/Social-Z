@@ -16,7 +16,8 @@ static void* start(void* context) {
 }
 
 ActorThread* start_fs(Actor* actor, FSConfig* conf) {
-    if (!actor || !conf || actor->events_size < 2 || conf->msgs_cap == 1) {
+    if (!actor || !conf || actor->events_size < 2 || conf->msgs_cap == 1 ||
+        (conf->local_owner_count && !conf->local_owners)) {
         return nullptr;
     }
     try {
@@ -39,7 +40,8 @@ FS::FS(Actor* chans, FSConfig* conf) :
     allotted_space(conf->allotted_space),
     fs_root_(cpy_apnd(conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir,
                      "/fs/f_tree")),
-    chans_(chans)
+    chans_(chans),
+    blob_session_cap_(conf->concurrent_sessions)
 {
     std::string database = cpy_apnd(
         conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir, "/fs/lmdb"
@@ -57,6 +59,12 @@ FS::FS(Actor* chans, FSConfig* conf) :
     path_.reserve(fs_root_.size() + HASH_SIZE * 2);
     open_files_.reserve(conf->concurrent_sessions);
     sessions_.reserve(conf->concurrent_sessions);
+    for (size_t i = 0; i < conf->local_owner_count; i++) {
+        locals_.insert(conf->local_owners[i]);
+    }
+    if (!open_blob_store()) {
+        return;
+    }
 
     size_t cap = conf->msgs_cap ? conf->msgs_cap : chans_->events_size;
     buffers_ = new_buffer_store(nullptr);
@@ -67,6 +75,10 @@ FS::FS(Actor* chans, FSConfig* conf) :
 }
 
 FS::~FS() {
+    blob_sessions_.clear();
+    if (blob_dir_ >= 0) {
+        close(blob_dir_);
+    }
     for (const auto& [hash, file] : open_files_) {
         close(file.fd);
     }
@@ -89,6 +101,7 @@ void FS::poll_loop() {
         }
 
         handle_internal_msgs();
+        expire_blobs();
 
         time_t now = time(nullptr);
         while (!pending_perms_.empty() && pending_perms_.front().expires <= now) {

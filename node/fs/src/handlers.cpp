@@ -20,7 +20,11 @@ void FS::handle_internal_msgs() {
             }
             returned = consume_msg(free_out_msgs_);
         }
-        if (
+        if (!msg->is_wiped && msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) {
+            if (msg->from == ACTOR_RPC) {
+                handle_blob_message(*msg);
+            }
+        } else if (
             !msg->is_wiped && 
             msg->data && 
             (msg->data->len > sizeof(FS_PATH))

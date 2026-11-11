@@ -20,7 +20,7 @@ struct KeyHash {
 
 struct KeyCompare {
     bool operator()(const Key& a, const Key& b) const {
-        return memcmp(a.b, b.b, KEY_SIZE) <= 0;
+        return memcmp(a.b, b.b, KEY_SIZE) < 0;
     }
 };
 
