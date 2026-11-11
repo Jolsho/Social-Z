@@ -587,9 +587,7 @@ AGREED: CLIENT-REQUESTED REMOTE RELAY
     Identify the source node and requested blobs, and provide owner authorization that the source can verify.
     The client receives the ciphertext and verifies/decrypts it through its normal loading path.
     Relay and automatic voucher redemption may share transport code; only voucher redemption requires a stored node copy.
-    CURRENT CODE: FETCH_PACKAGES=12 and node_packages_fetch still accept up to 64 voucher hashes with streamed results.
-    That client-requested redemption API is superseded; remove or replace it when implementing this design.
-    Its voucher inputs and storage-status replies do not define the relay API.
+    The former client-requested voucher redemption API and its storage-status replies have been removed.
     OPEN: define relay authorization, source identification, batch data framing, backpressure, and cancellation.
 
 
@@ -641,7 +639,7 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Node timeout cleanup remains to be wired with node storage integration.
     Avoid duplicate simultaneous transfer attempts for the same pending delivery.
     Failure releases reservations and permits an explicit retry unless expired or canceled.
-    Voucher-fetch completion follows hash-verified ciphertext storage in the recipient's node namespace; client cache commit is separate.
+    A voucher becomes ready after hash-verified ciphertext storage in the recipient's node namespace; client cache commit is separate.
     Persist enough pending-delivery and completion state to recover interrupted exchanges and lost replies.
     No separate receiver flow for reusing a completed voucher is planned.
     Already delivered bytes cannot be recalled.

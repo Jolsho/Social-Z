@@ -17,7 +17,7 @@
 // now is caller-supplied UTC seconds. No allocation, I/O, feed changes, or retained pointers.
 // Outputs stay unchanged on failure; keep them separate from each other, the packet, and live client data.
 // Node admission must still enforce actual permission registration; local hashes are not a node acknowledgement.
-// The caller handles feed deduplication/persistence and subsequent package-fetch submission.
+// The caller handles feed deduplication/persistence, then acknowledges the ready voucher.
 int voucher_prepare_post(
     struct Client* cli, HashT* destination_feed_id, uint8_t post[POST_SIZE],
     const VoucherSubmission* packet, uint64_t now

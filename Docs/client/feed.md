@@ -231,7 +231,7 @@ The destination must exist in our feed collection, but its pages need not be loa
 Success returns that feed ID and the packed originator/package-hash/package-key entry, without allocation or I/O.
 Failure leaves both outputs unchanged; expired or stale authorization and packages above the client size limit are denied.
 Local permission hashes do not prove node registration; node admission still enforces its registry.
-feed_post_save handles the prepared reference separately; automatic inbox processing and package-fetch submission remain unwired.
+feed_post_save handles the prepared reference separately; automatic ready-voucher processing remains unwired.
 
 After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
 Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,
@@ -290,8 +290,8 @@ feed_post_save_retry resumes the first unacknowledged phase with the exact stage
 Cancellation or failure preserves live posts; an acknowledged directory is not resent when retrying its page.
 Cleanup clears temporary reader keys; success releases staging before callback, and failures retain it for retry.
 feed_post_save_destroy wipes retained data after an attempt; host-held outgoing copies remain valid until returned.
-Successful duplicates and new saves can both proceed to the future node package-fetch batch.
-The node will reuse an existing stored copy or pending job instead of transferring it again.
+Successful duplicates and new saves can both acknowledge their ready voucher once that operation is implemented.
+The node has already stored the package before making its voucher ready.
 
 ## Creating a feed
 

@@ -208,48 +208,10 @@ Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded 
 Client inbox_set_read waits for the SET_READ acknowledgement before changing a loaded message's flag.
 Client voucher_inbox_get_page independently stages voucher packets; it has no read-state operation.
 
-[Package-fetch batches](../../common/include/sz_common/requests/package_fetch.h) use FETCH_PACKAGES=12 after saving received feed references.
-The recipient asks its own node to ensure packages are stored, using voucher references already held by that node.
-Each reference is hash_voucher(), not a package hash or a hash of the complete inbox packet.
-Use Request.data.hash_batch, marshal_hash_batch_request(), sign_hash_batch_request(), and parse_request().
-This implemented request uses voucher references and reports node storage status.
-It is superseded: clients send vouchers out, but never request their redemption.
-The agreed client-requested batch operation instead relays remote data through the current node without persisting a copy.
-That relay uses owner authorization in a transfer structure and data framing still to be defined.
-Automatic voucher redemption will start on the receiving node without a client fetch request.
-The current signed wire layout is version:u16=1, kind:u16=12, owner:32, count:u32, count hashes:32 each, signature:64.
-Count is 1..64, for at most 2,152 bytes; there is no extra expiry or unwrapped key in this request.
-The signature binds the exact canonical prefix/owner/count/hashes, including the operation kind.
-The node resolves references only in that verified owner's voucher inbox or retained accepted-job metadata.
-Unknown/expired references or failed per-item admission can be denied without preventing other items from succeeding.
-
-The original response stays open until every requested item has reached a terminal result.
-It begins with version:u16=1, kind:u16=12, batch status:u16, count:u32, then count item statuses:u16.
-All integers are big-endian; the initial header is 10 bytes and the initial snapshot is at most 138 bytes.
-BATCH_ACCEPTED=0 returns one result per request hash, in the same order, including repeated references.
-Initial results are STORED=0, PENDING=1, and DENIED=2; BATCH_DENIED=1 has zero items and admits no work.
-marshal_package_fetch_initial() encodes that frame; parse_package_fetch_initial() also checks the originating request count.
-The decoded response owns a fixed, bounded status array; codecs allocate nothing and retain no host pointers.
-PENDING confirms durable scheduling of a new or existing job, not completed transfer.
-Persist its required authorization/reference before acknowledging so inbox expiry does not erase an accepted job's inputs.
-Current authorization and signed expiry still govern transfers; coalesce jobs by recipient owner and package hash.
-STORED reuses a complete verified recipient copy without contacting the source again.
-
-Each initially pending index gets exactly one four-byte completion: index:u16, then status:u16.
-Indices are zero-based in the original request; completions may arrive in any order on the same response.
-The only completion outcomes are STORED=0 and FAILED=3; initially stored or denied items receive no updates.
-Repeated references can share one node job but each pending request index receives its own completion.
-No subscription, repeated hash/version/kind, or final marker is required.
-The largest full response is 394 bytes: a 138-byte initial snapshot and 64 four-byte completions.
-marshal_package_fetch_completion() encodes one frame; parse_package_fetch_completion() checks its index is still pending.
-The caller assembles complete frames, applies each decoded result to the response array, and finishes when none remain pending.
-A batch denial or initial snapshot with no pending entries finishes immediately.
-Ending the response while anything is pending is a connection failure; FAILED does not declare permanent package unavailability.
-Failure leaves saved feed references available for retry; storing a package may trigger client download/decryption before the rest finish.
-Disconnecting stops reporting, while accepted durable node jobs continue.
-Lost replies can follow accepted work; repeating references must reuse stored copies or pending jobs.
-Client [node_packages_fetch](../client/package.md#fetching-onto-our-node) implements signed sending and streamed item callbacks.
-Node jobs and automatic client orchestration remain unwired.
+Voucher redemption belongs to the receiving node; clients send vouchers out and pull completed deliveries.
+The client-requested voucher-fetch protocol has been removed.
+Client-requested remote relaying will use owner authorization and forward ciphertext without persisting a node copy.
+Its transfer structure and batch wire format remain to be defined.
 
 Feeds, packages, voucher lists, and permission lists do not need separate request types.
 The node handles opaque bytes and access rules; the client interprets decrypted contents.

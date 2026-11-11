@@ -53,41 +53,16 @@ Keep the buffer and its descriptor alive until the filesystem callback returns o
 package_file_close() frees the descriptors and closes the reader, unpinning on completion.
 See the [file cache design](storage.md) for cancellation and rejected-close handling.
 
-## Fetching onto our node
+## Remote transfers
 
-The agreed client-requested batch operation will relay remote data through the current node to the client using owner authorization.
-The current node forwards ciphertext without persisting a copy; automatic voucher redemption still stores its packages.
-The relay request/permission structure and data framing remain to be defined.
-The implementation described below is superseded: clients never request voucher redemption.
-It uses voucher references and storage-status replies; it does not implement the relay.
+Receiving nodes redeem vouchers and store verified packages before making vouchers ready for the client.
+The client pulls ready vouchers, saves their feed entries, and acknowledges them.
+There is no client request to redeem vouchers or monitor their node transfers.
 
-[node_packages_fetch()](../../client/src/package/node_package_fetch.h) asks our node to store packages from accepted vouchers.
-Supply 1..64 hash_voucher() values; their full packets already live on the node.
-This is separate from package_get_file(), which downloads and decrypts a stored package into the client cache.
-The function does not iterate the voucher inbox, change feeds, or start client package downloads automatically.
-
-The caller owns one zeroed NodePackageFetch and keeps its address stable through attempts and retries.
-Starting signs and copies the references into a pooled batch; caller input may be released afterward.
-Polling sends a separate pooled copy through begin/write/end, preserving the signed snapshot while the host owns its buffer.
-One context stays open for the initial results and out-of-order completions; pending work causes no further sends.
-The parser retains only one frame, at most 138 bytes, and immediately applies decoded results to response.items.
-Incoming host slices are never retained; the protocol allows fragments or several frames in one slice.
-
-The optional on_item callback reports each initial STORED/PENDING/DENIED status in request order.
-Pending items later report STORED or FAILED as their completion arrives.
-Indices always refer to the original reference order; keep any application mapping needed to download a completed package.
-Once none remain pending, ready reports CLIENT_PARSE_DONE, which means a complete response, not that every package was stored.
-Inspect individual results; a whole-batch denial instead reports CLIENT_DENIED, and transport/framing/cancellation failures report CLIENT_ERR.
-initial_received indicates whether response contains validated node results; partial progress remains available after an interrupted attempt.
-The host must report response EOF before completion through client_request_failed.
-
-An item callback may cancel its request; cleanup waits for that callback to return before invoking ready.
-The final callback may retry or destroy the operation, even while the host retains its separate outgoing buffer.
-A fully stored batch releases the snapshot before ready; failed/mixed attempts retain it for node_packages_fetch_retry or destruction.
-Retry resends the exact signed batch, resets receive progress, and may report the same items again.
-The node must reuse stored copies/pending jobs; disconnecting this response does not cancel durable accepted jobs.
-Node job handling remains unwired.
-The agreed voucher flow instead fetches automatically on the node and gives the client ready vouchers to process.
+Client-requested remote relaying is a separate planned operation using owner authorization.
+The current node forwards ciphertext from the source node to the client without persisting a copy.
+Its request/permission structure and batch data framing remain to be defined.
+Ordinary package_get_file() still retrieves stored packages into the client's plaintext cache.
 
 ## Creating and uploading
 

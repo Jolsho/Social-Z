@@ -124,7 +124,7 @@ Current-page duplicate checks can reuse an existing feed entry before acknowledg
 The user-facing inbox's read/unread state is independent of these actions.
 Client-requested remote relays remain a separate batch operation, using owner authorization rather than vouchers.
 The current node forwards ciphertext to the client without persisting a copy or adding a ready-list entry.
-The relay request and data framing remain undefined; the existing client redemption API, node_packages_fetch, is superseded.
+The relay request and data framing remain undefined; the former client redemption API has been removed.
 
 Node pagination/storage, automatic redemption, ready-list handling, and client orchestration remain unfinished.
 Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
