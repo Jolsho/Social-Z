@@ -522,7 +522,7 @@ AGREED: INCOMING FEED DELIVERY
     VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
     Fetching currently decodes structure only; it does not validate authorization, unwrap keys, or mutate feeds.
     voucher_prepare_post checks a packet against current contacts and issued-permission hashes, verifies signatures, and opens its destination/key.
-    It returns a local feed ID and packed post without allocation or I/O; automatic inbox processing remains unwired.
+    It returns a local feed ID and packed post without allocation or I/O.
     Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
     Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
     The node automatically redeems admitted vouchers, including while the client is offline.
@@ -551,9 +551,11 @@ AGREED: INCOMING FEED DELIVERY
     feed_post_save loads a missing current page, stages the append/rollover, and installs only after acknowledgement.
     Failures retain exact staged writes for retry; an explicit missing page is reported rather than treated as empty.
     A current-page duplicate succeeds without a PUT and preserves the existing key; its ready voucher can be acknowledged.
-    Group changes to the same feed page when possible; batch orchestration remains unwired.
+    voucher_page_pass_start pulls one ready page, groups prepared posts by feed, and preserves their order within each feed.
+    Fill the current feed page before rolling over, write each changed page once, and acknowledge confirmed saves as a batch.
+    A failed save stops the scan and retains staging. Retry pending acknowledgements before retrying that save.
     Client voucher processing no longer submits a fetch batch or waits for transfer completions before saving a feed.
-    Voucher-page loading, preparation, and client acknowledgement are implemented; node ready filtering/ACK and client orchestration remain unwired.
+    The callable client pass is implemented. Periodic pulls and node ready filtering/ACK remain unwired.
     Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
     Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.

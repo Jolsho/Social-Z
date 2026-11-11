@@ -99,7 +99,6 @@ voucher_prepare_post in [voucher_receive.h](../../client/src/feed/voucher_receiv
 It verifies permissions, decrypts the destination feed ID, and unwraps the package key into the existing packed post format.
 It leaves the packet and client state unchanged.
 Pass its destination/post output to feed_post_save to persist the reference with current-page duplicate checks.
-Automatic voucher iteration remains unwired.
 
 ## Acknowledging ready vouchers
 
@@ -114,6 +113,19 @@ The caller can release input IDs immediately and retry them after failure; loade
 An outgoing buffer held by the host stays valid until returned, even after the callback.
 Acknowledgement never requests redemption or deletes packages; the node removes only ready entries owned by the signer.
 Node ready-list storage and acknowledgement handling remain to be implemented.
+
+## Processing one ready page
+
+Start a caller-owned pass with `voucher_page_pass_start()` and drive it with `client_poll()`.
+The pass pulls one page and groups prepared vouchers by destination feed, preserving their order within each feed.
+It fills available space on the current feed page before rolling over and writes each changed page once.
+It acknowledges the vouchers covered by confirmed page saves as a batch.
+Preparation failures leave those vouchers queued and allow the scan to continue.
+A feed save failure stops the scan and retains the staged save while earlier successes are acknowledged.
+`voucher_page_pass_retry()` resends pending acknowledgement hashes first or retries the staged save once earlier acknowledgements have succeeded.
+The completion callback reports the page cursor and any error through the pass and its result.
+Serialize voucher page edits, permission edits, and feed writes until the pass and any staged save retry are finished.
+Periodic pulling remains to be implemented. [Page pass API](../../client/src/inbox/voucher_page_pass.h)
 
 ## Planned voucher processing
 
@@ -142,7 +154,7 @@ Client-requested remote relays remain a separate batch operation, using owner au
 The current node forwards ciphertext to the client without persisting a copy or adding a ready-list entry.
 The relay request and data framing remain undefined; the former client redemption API has been removed.
 
-Node pagination/storage, automatic redemption, ready-list handling, and client orchestration remain unfinished.
+Node pagination/storage, automatic redemption, and ready-list handling remain unfinished.
 Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
 No automatic inbox fetch, cache eviction, or read-state update is performed.
 

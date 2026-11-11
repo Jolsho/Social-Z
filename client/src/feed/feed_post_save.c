@@ -27,6 +27,8 @@ static void release_feed_post_staging(struct Client* cli, FeedPostSave* save) {
         }
     }
     sodium_memzero(save->post, sizeof(save->post));
+    save->posts = NULL;
+    save->post_view = NULL;
 }
 
 void feed_post_save_destroy(struct Client* cli, FeedPostSave* save) {
@@ -62,33 +64,60 @@ static void finish_feed_post_save(struct Client* cli, ContextID id) {
     networker_close_context(&cli->net, id);
 }
 
+static bool page_contains_post(const FeedPage* page, const uint8_t* post) {
+    // A repeated originator and hash keep the existing package key.
+    for (size_t i = 0; i < page->size; i++) {
+        if (memcmp(page->posts + i * POST_SIZE, post, POST_PACKAGE_KEY_OFFSET) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const FeedPage* current) {
     Feed* feed = &cli->feeds.items[save->feed_index];
-    // The package key is not part of delivery identity. Never replace an existing entry's key on a repeat.
-    for (size_t i = 0; i < current->size; i++) {
-        if (memcmp(current->posts + i * POST_SIZE, save->post, KEY_SIZE + HASH_SIZE) == 0) {
-            if (save->page.posts && feed_reserve_page(feed) != FEED_PAGE_OK) {
-                return CLIENT_ERR;
+    uint64_t number = current->page_number;
+    bool rollover = false;
+    FeedPage draft = {0};
+    int result = CLIENT_ERR;
+    size_t processed = 0;
+
+    for (; processed < save->post_count; processed++) {
+        const uint8_t* post = save->posts[processed];
+        if (page_contains_post(draft.posts ? &draft : current, post)) {
+            continue;
+        }
+        if (draft.size == FEED_PAGE_MAX_POSTS) {
+            break;
+        }
+        if (!draft.posts) {
+            rollover = current->size == FEED_PAGE_MAX_POSTS;
+            if (rollover) {
+                if (number == UINT64_MAX || feed_find_page(feed, number + 1)) {
+                    goto done;
+                }
+                number++;
             }
-            save->duplicate = true;
-            save->phase = FEED_POST_DONE;
-            return CLIENT_OK;
+            if (feed_page_init(&draft, number) != FEED_PAGE_OK ||
+                (!rollover && feed_page_append_posts(
+                    &draft, current->posts, current->size * POST_SIZE
+                ) != FEED_PAGE_OK)) {
+                goto done;
+            }
+        }
+        if (feed_page_append_posts(&draft, post, POST_SIZE) != FEED_PAGE_OK) {
+            goto done;
         }
     }
 
-    bool rollover = current->size == FEED_PAGE_MAX_POSTS;
-    if (rollover && (current->page_number == UINT64_MAX ||
-                     feed_find_page(feed, current->page_number + 1))) {
-        return CLIENT_ERR;
-    }
-    FeedPage draft = {0};
-    uint64_t number = current->page_number + (uint64_t)rollover;
-    int result = CLIENT_ERR;
-    if (feed_page_init(&draft, number) != FEED_PAGE_OK ||
-        (!rollover && feed_page_append_posts(&draft, current->posts, current->size * POST_SIZE)
-            != FEED_PAGE_OK) ||
-        feed_page_append_posts(&draft, save->post, POST_SIZE) != FEED_PAGE_OK) {
-        goto done;
+    if (!draft.posts) {
+        if (save->page.posts && feed_reserve_page(feed) != FEED_PAGE_OK) {
+            return CLIENT_ERR;
+        }
+        save->saved_count = processed;
+        save->duplicate = true;
+        save->phase = FEED_POST_DONE;
+        return CLIENT_OK;
     }
 
     size_t written;
@@ -139,6 +168,7 @@ static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const
     save->page = draft;
     draft = (FeedPage){0};
     save->page_number = number;
+    save->saved_count = processed;
     save->phase = rollover ? FEED_POST_DIRECTORY : FEED_POST_PAGE;
     result = CLIENT_OK;
 
@@ -165,12 +195,12 @@ int feed_post_save_retry(struct Client* cli, FeedPostSave* save) {
     return CLIENT_OK;
 }
 
-int feed_post_save(
-    struct Client* cli, FeedPostSave* save, const HashT* feed_id, const uint8_t post[POST_SIZE],
-    FeedPostCallback ready, void* context
+int feed_post_save_batch(
+    struct Client* cli, FeedPostSave* save, const HashT* feed_id,
+    const uint8_t* const* posts, size_t count, FeedPostCallback ready, void* context
 ) {
     if (!cli || !cli->logged_in || !save || save->phase != FEED_POST_EMPTY ||
-        !feed_id || !post || !ready || cli->feeds.directory.size >
+        !feed_id || !posts || !count || !ready || cli->feeds.directory.size >
             (CRYPT_RECORD_MAX - FEED_DIRECTORY_HEADER_SIZE) / FEED_DIRECTORY_ENTRY_SIZE) {
         return CLIENT_ERR;
     }
@@ -181,12 +211,30 @@ int feed_post_save(
     save->phase = FEED_POST_PREPARE;
     save->feed_index = (size_t)(feed - cli->feeds.items);
     save->page_number = cli->feeds.directory.entries[save->feed_index].current_page_number;
-    memcpy(save->post, post, POST_SIZE);
+    save->posts = posts;
+    save->post_count = count;
     save->ready = ready;
     save->context = context;
     int result = feed_post_save_retry(cli, save);
     if (result != CLIENT_OK) {
         feed_post_save_destroy(cli, save);
+    }
+    return result;
+}
+
+int feed_post_save(
+    struct Client* cli, FeedPostSave* save, const HashT* feed_id, const uint8_t post[POST_SIZE],
+    FeedPostCallback ready, void* context
+) {
+    if (!post) {
+        return CLIENT_ERR;
+    }
+    int result = feed_post_save_batch(cli, save, feed_id, &post, 1, ready, context);
+    if (result == CLIENT_OK) {
+        // The first sender runs on a later poll. Single-post callers can release their input now.
+        memcpy(save->post, post, POST_SIZE);
+        save->post_view = save->post;
+        save->posts = &save->post_view;
     }
     return result;
 }

@@ -49,6 +49,7 @@ struct Client {
     PendingContacts pending_contacts;
     Inbox           inbox;
     VoucherInbox    voucher_inbox;
+    struct VoucherPagePass* voucher_pass; // Borrowed while a page pass is active.
     Store           blob_store;
 
 

@@ -233,7 +233,7 @@ Success returns that feed ID and the packed originator/package-hash/package-key 
 Failure leaves both outputs unchanged; stale authorization and packages above the client size limit are denied.
 Completed vouchers have separate ready-list retention, so preparation does not check the redemption deadline again.
 Local permission hashes do not prove node registration; node admission still enforces its registry.
-feed_post_save handles the prepared reference separately; automatic ready-voucher processing remains unwired.
+The ready-page pass groups prepared references by feed and saves them one changed page at a time. [Ready-page processing](inbox.md#processing-one-ready-page)
 
 After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
 Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,

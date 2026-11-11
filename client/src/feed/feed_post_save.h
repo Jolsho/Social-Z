@@ -29,8 +29,12 @@ typedef struct FeedPostSave {
     ContextID request; // One network context for the load and all writes in an attempt.
     size_t feed_index;
     uint64_t page_number;
-    uint8_t post[POST_SIZE]; // Copied input; the caller may release its voucher page after starting.
-    bool duplicate; // Meaningful on success; the current page already contained this originator/hash.
+    uint8_t post[POST_SIZE]; // Owned input for the single-post entry point.
+    const uint8_t* post_view;
+    const uint8_t* const* posts;
+    size_t post_count;
+    size_t saved_count; // Input prefix confirmed on success, including duplicates.
+    bool duplicate; // On success, the entire confirmed prefix was already stored.
 
     EncryptedBlobLoad load; // Decoder state only, not a separate networking operation.
     FeedPage page; // Owned staging; never expose an unacknowledged append in the live feed.
@@ -54,10 +58,16 @@ typedef struct FeedPostSave {
 // Otherwise save optional directory rollover first, then the changed page; install only after OK.
 // CLIENT_OK queues work; ready reports DONE, ERR, or NOT_FOUND/PENDING for a terminal current-page lookup.
 // Failure/cancellation preserves live posts and retains staging for retry. Immediate errors queue no callback.
-// After success, the caller may ask the node to ensure the package is stored, including for duplicates.
 int feed_post_save(
     struct Client* cli, FeedPostSave* save, const HashT* feed_id, const uint8_t post[POST_SIZE],
     FeedPostCallback ready, void* context
+);
+// Save one page's worth of an ordered batch for the same feed. A full current page can roll over.
+// The remaining suffix is for a subsequent save. Keep the input views and bytes valid across retries.
+// The callback reports saved_count only on success. A save with only duplicates skips the PUT.
+int feed_post_save_batch(
+    struct Client* cli, FeedPostSave* save, const HashT* feed_id,
+    const uint8_t* const* posts, size_t count, FeedPostCallback ready, void* context
 );
 int feed_post_save_retry(struct Client* cli, FeedPostSave* save);
 int feed_post_save_cancel(struct Client* cli, FeedPostSave* save);
