@@ -27,6 +27,8 @@ typedef struct FSConfig {
 // REQUEST carries one complete shared request header. PUT then receives raw DATA and END.
 // GET sends its first framed chunk immediately, then one more for each NEXT.
 // ABORT releases a staged upload or open reader. Every input buffer is returned separately.
+// Reliable input returns preserve the id. Their code is the reply code if a reply follows,
+// or the original input code when the buffer return is the only acknowledgement.
 // REPLY ends the request. It contains the shared PUT or GET reply, or no body for DELETE.
 // MORE carries a nonfinal GET chunk. FAILED is a terminal actor error with no wire body.
 typedef enum FSBlobMessage {

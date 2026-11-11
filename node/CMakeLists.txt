@@ -21,6 +21,9 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake)
 
 if(HTTP)
+    if(NOT FS)
+        message(FATAL_ERROR "The HTTP actor requires FS")
+    endif()
     set(LLHTTP_BUILD_SHARED_LIBS OFF)
     set(LLHTTP_BUILD_STATIC_LIBS ON)
     FetchContent_Declare(llhttp
