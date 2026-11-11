@@ -97,15 +97,10 @@ typedef struct Actor {
 Actor* create_actor(ActorConfig* config);
 void delete_actor(Actor* a);
 
-typedef struct EventData {
-    int         fd;
-    void*       ptr;
-    uint32_t    u32;
-    uint64_t    u64;
-}EventData;
 typedef struct EpollEvent {
-    uint32_t        events;
-    EventData       data;
+    uint32_t    events;
+    int         fd;
+    uint32_t    tag;
 }EpollEvent;
 
 typedef struct EventBuffer {

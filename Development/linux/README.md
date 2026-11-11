@@ -37,6 +37,10 @@ Configure the node build with `-DBUILD_TESTING=ON` to enable `node.fs_actor`.
 Build `sz_fs_actor_test` and run `ctest --test-dir /build/node -R node.fs_actor --output-on-failure` in the same container.
 The test uses a temporary store and covers idle startup, actor message routing, and shutdown.
 
+Add `-DHTTP=ON` to build the loopback HTTP actor and `sz_http_actor_test`.
+Run `ctest --test-dir /build/node -R node.http_actor --output-on-failure` in the container.
+The test starts the HTTP actor on a temporary loopback port.
+
 After configuring the node, reuse its BLAKE3 checkout for the existing common/client tests.
 
 ```sh

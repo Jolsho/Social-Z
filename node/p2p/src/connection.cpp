@@ -25,15 +25,17 @@ void conn::clear(Connection& conn) {
 }
 
 bool conn::enable_epollout(Connection& conn, Actor* a) {
-    EpollEvent eev {.events = conn.events_ |= EPOLLOUT };
-    eev.data.fd = conn.fd_;
-    return ctl_epoll(a, &eev,EPOLL_CTL_MOD) == -1;
+    EpollEvent event{
+        .events = conn.events_ |= EPOLLOUT, .fd = conn.fd_, .tag = conn.id_,
+    };
+    return ctl_epoll(a, &event, EPOLL_CTL_MOD) == -1;
 }
 
 bool conn::disable_epollout(Connection& conn, Actor* a) {
-    EpollEvent eev {.events = conn.events_ &= ~EPOLLOUT };
-    eev.data.fd = conn.fd_;
-    return ctl_epoll(a, &eev, EPOLL_CTL_MOD) == -1;
+    EpollEvent event{
+        .events = conn.events_ &= ~EPOLLOUT, .fd = conn.fd_, .tag = conn.id_,
+    };
+    return ctl_epoll(a, &event, EPOLL_CTL_MOD) == -1;
 }
 
 Error conn::read_(

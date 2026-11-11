@@ -120,7 +120,7 @@ Actor* create_actor(ActorConfig* config) {
     a->in_event_fd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     a->epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
 
-    struct epoll_event ev = {.events = EPOLLIN, .data = {.fd = a->in_event_fd_}};
+    struct epoll_event ev = {.events = EPOLLIN, .data.u64 = (uint32_t)a->in_event_fd_};
     int r = epoll_ctl(a->epoll_fd_, EPOLL_CTL_ADD, a->in_event_fd_, &ev);
 
     if (
@@ -146,12 +146,12 @@ Actor* create_actor(ActorConfig* config) {
 
 
 int ctl_epoll(Actor* a, EpollEvent* eev, int op) {
-    struct epoll_event ev = { .events = eev->events };
-    ev.data.fd = eev->data.fd;
-    ev.data.ptr = eev->data.ptr;
-    ev.data.u64 = eev->data.u64;
-    ev.data.u32 = eev->data.u32;
-    return epoll_ctl(a->epoll_fd_, op, ev.data.fd, &ev);
+    // epoll returns one 64-bit value. Keep the fd low and the caller's tag high.
+    struct epoll_event ev = {
+        .events = eev->events,
+        .data.u64 = ((uint64_t)eev->tag << 32) | (uint32_t)eev->fd,
+    };
+    return epoll_ctl(a->epoll_fd_, op, eev->fd, &ev);
 }
 
 EventBuffer* new_event_buffer(size_t cap) {
@@ -189,13 +189,12 @@ void poll_actor(Actor* actor, EventBuffer* evs, MsgBuffer* in, MsgBuffer* out, i
     }
     for (int i = 0; i < n; i++) {
         struct epoll_event* e = &actor->events_[i];
-        if (e->data.fd == actor->in_event_fd_) {
+        int fd = (int)(uint32_t)e->data.u64;
+        if (fd == actor->in_event_fd_) {
             clear_in_event(actor);
         } else {
-            EpollEvent* ee = &evs->events[evs->size++];
-            ee->events = e->events;
-            ee->data = (EventData){
-                .fd = e->data.fd, .u32 = e->data.u32, .u64 = e->data.u64, .ptr = e->data.ptr,
+            evs->events[evs->size++] = (EpollEvent){
+                .events = e->events, .fd = fd, .tag = (uint32_t)(e->data.u64 >> 32),
             };
         }
     }

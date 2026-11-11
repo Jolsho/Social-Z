@@ -38,8 +38,8 @@ ConnID P2P::add_socket(int sock_fd, const Key pubkey, bool is_inbound) {
     ConnID id;
     next_id(&id);
     
-    ev.data.fd = sock_fd;
-    ev.data.u64 = id;
+    ev.fd = sock_fd;
+    ev.tag = id;
     if (ctl_epoll(chans_, &ev, EPOLL_CTL_ADD) < 0) {
         close(sock_fd);
         put_back_id(id);

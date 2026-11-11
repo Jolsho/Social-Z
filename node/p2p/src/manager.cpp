@@ -117,7 +117,7 @@ int P2P::start_server() {
 
     EpollEvent ev{};
     ev.events = EPOLLIN;
-    ev.data.fd = listen_fd_;
+    ev.fd = listen_fd_;
     r = ctl_epoll(chans_, &ev, EPOLL_CTL_ADD);
     if (r < 0) {
         log_msg(logr_, "EPOLL ADDING FAILED", r, 0);

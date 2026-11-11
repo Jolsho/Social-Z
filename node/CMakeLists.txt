@@ -7,6 +7,7 @@ option(LOG          "Add LOG Actor"     OFF)
 option(P2P          "Add P2P Actor"     OFF)
 option(LEDGER       "Add Ledger Actor"  OFF)
 option(PROXY        "Add PROXY Actor"   OFF)
+option(HTTP         "Add loopback HTTP actor" OFF)
 
 
 if(EXECUTABLE)
@@ -18,6 +19,15 @@ if(EXECUTABLE)
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake)
+
+if(HTTP)
+    set(LLHTTP_BUILD_SHARED_LIBS OFF)
+    set(LLHTTP_BUILD_STATIC_LIBS ON)
+    FetchContent_Declare(llhttp
+        URL https://codeload.github.com/nodejs/llhttp/tar.gz/refs/tags/release/v9.4.3
+    )
+    FetchContent_MakeAvailable(llhttp)
+endif()
 
 
 ## CORE ##################################
@@ -38,6 +48,13 @@ target_include_directories(node
 )
 
 target_link_libraries(node PRIVATE common liblmdb sqlite blst)
+
+if(HTTP)
+    find_package(Threads REQUIRED)
+    target_sources(node PRIVATE http/src/server.cpp)
+    target_include_directories(node PUBLIC http/include)
+    target_link_libraries(node PRIVATE llhttp_static Threads::Threads)
+endif()
 
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/sz_node/ DESTINATION include/sz_node)
 
@@ -131,6 +148,14 @@ install(
     DESTINATION lib/pkgconfig
 )
 
+
+if(BUILD_TESTING AND HTTP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(sz_http_actor_test tests/http_actor.cpp)
+    target_compile_options(sz_http_actor_test PRIVATE -UNDEBUG)
+    target_link_libraries(sz_http_actor_test PRIVATE node common)
+    add_test(NAME node.http_actor COMMAND sz_http_actor_test)
+    set_tests_properties(node.http_actor PROPERTIES LABELS node TIMEOUT 15)
+endif()
 
 if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Threads REQUIRED)

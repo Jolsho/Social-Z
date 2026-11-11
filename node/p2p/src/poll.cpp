@@ -36,7 +36,7 @@ void P2P::poll_loop() {
         for (int i = 0; i < events->size; i++) {
             EpollEvent& ev = events->events[i];
 
-            if (ev.data.fd == listen_fd_) {
+            if (ev.fd == listen_fd_) {
                 // NEW CONNECTION
                 while (true) {
                     sockaddr_storage client_addr{};
@@ -58,7 +58,7 @@ void P2P::poll_loop() {
             }
 
             // OPEN CONNECTIONS WITH WORK TO DO
-            ConnID id = ev.data.u64;
+            ConnID id = ev.tag;
             if (id > connections_.size()) continue;
 
             Connection& conn = connections_[id];
