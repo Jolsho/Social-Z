@@ -25,6 +25,7 @@ extern "C" {
 #define CLIENT_NOT_FOUND    -5 // Explicit terminal GET miss, distinct from request failure.
 #define CLIENT_DENIED       -6 // Explicit node denial, expired invitation, or invalid contact relationship.
 #define CLIENT_OUTBOX_FULL  -7 // Our node could not admit a complete outgoing voucher batch.
+#define CLIENT_PENDING      -8 // Terminal lookup: the node is still fetching this owner-scoped blob.
 
 
 /// THE ROOT OF ALL EVIL
@@ -101,7 +102,7 @@ extern void response_resume(struct Client* cli, ContextID id);
 // On CLIENT_OK, retain bytes[consumed..size) and redeliver them after response_resume.
 // Partial consumption requires the handler to pause before returning; full consumption may pause too.
 // On completion or error, discard any remainder and stop delivery for this request.
-// CLIENT_NOT_FOUND is an explicit terminal GET miss, not a transport failure.
+// CLIENT_NOT_FOUND and CLIENT_PENDING end a GET without data; they are not transport failures.
 // A later request_begin with the same ContextID starts a new delivery lifetime.
 // Cancel/failure remain valid while paused; abort discards retained response bytes.
 int client_parse_response(

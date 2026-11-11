@@ -126,7 +126,7 @@ int request_end(struct Client* cli, ContextID id) {
     if (host.reply) {
         uint64_t consumed;
         int parsed = client_parse_response(cli, id, host.reply, host.reply_size, &consumed);
-        assert(parsed == CLIENT_PARSE_DONE || parsed == CLIENT_NOT_FOUND);
+        assert(parsed == CLIENT_PARSE_DONE || parsed == CLIENT_NOT_FOUND || parsed == CLIENT_PENDING);
         assert(consumed == host.reply_size);
     }
     return CLIENT_OK;
@@ -793,13 +793,15 @@ static void package_failures(void) {
     }
 }
 
-static void missing_package(void) {
+static void unavailable_package(BlobGetStatus status) {
+    int terminal = status == BLOB_GET_NOT_FOUND ? CLIENT_NOT_FOUND : CLIENT_PENDING;
+    StorageResult completion = status == BLOB_GET_NOT_FOUND ? STORAGE_NOT_FOUND : STORAGE_PENDING;
     for (int scenario = 0; scenario < 9; scenario++) {
         struct Client* cli = setup(1024);
         Key key = {{9}};
         HashT hash = {{7}};
         uint8_t response[BLOB_GET_RESPONSE_SIZE + 1] = {0};
-        size_t length = marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        size_t length = marshal_blob_get_response(response, status);
         if (scenario == 1) {
             response[5] = 99;
         } else if (scenario == 2) {
@@ -809,7 +811,7 @@ static void missing_package(void) {
         } else if (scenario == 4) {
             length++;
         } else if (scenario == 8) {
-            host.reply = response; // The host may deliver a terminal miss from request_end().
+            host.reply = response; // A terminal status may arrive from request_end().
             host.reply_size = length;
         }
         ContextID id = start(cli, &key, &hash);
@@ -832,22 +834,22 @@ static void missing_package(void) {
             uint64_t consumed;
             int parsed = scenario == 6 ? client_request_failed(cli, id)
                 : client_parse_response(cli, id, response, length, &consumed);
-            bool missing = scenario == 0 || scenario == 7;
-            assert(parsed == (missing ? CLIENT_NOT_FOUND : CLIENT_ERR));
-            if (missing) {
+            bool unavailable = scenario == 0 || scenario == 7;
+            assert(parsed == (unavailable ? terminal : CLIENT_ERR));
+            if (unavailable) {
                 assert(consumed == length);
             }
-            assert(!completions); // The file owner waits for staging cleanup, even on a miss.
+            assert(!completions); // The file owner waits for staging cleanup on either status.
             drain(cli);
         }
 
-        bool missing = scenario == 0 || scenario == 7 || scenario == 8;
-        assert(completions == 1 && result == (missing ? STORAGE_NOT_FOUND : STORAGE_ERROR));
+        bool unavailable = scenario == 0 || scenario == 7 || scenario == 8;
+        assert(completions == 1 && result == (unavailable ? completion : STORAGE_ERROR));
         assert(!downloaded.file && !downloaded.blobs);
         assert(!host.commits && !host.cached.bytes && !cli->fs.cache.entries.size);
         assert(!host.reads && !host.pauses && !host.resumes);
         assert(cli->net.states[id].state == CON_DEAD);
-        if (missing) {
+        if (unavailable) {
             assert(!host.aborts);
         }
         if (host.reject_close) {
@@ -864,11 +866,58 @@ static void missing_package(void) {
     }
 }
 
+static void pending_then_stored(void) {
+    Key key = {{13}};
+    HashT hash;
+    size_t size;
+    uint8_t* bytes = ciphertext(&key, 87, &size, &hash);
+    struct Client* cli = setup(size);
+
+    uint8_t pending[BLOB_GET_RESPONSE_SIZE];
+    marshal_blob_get_response(pending, BLOB_GET_PENDING);
+    host.reply = pending;
+    host.reply_size = sizeof(pending);
+    ContextID id = start(cli, &key, &hash);
+    assert(completions == 1 && result == STORAGE_PENDING);
+    assert(cli->net.states[id].state == CON_DEAD && !cli->fs.active_count);
+    assert(!downloaded.file && !downloaded.blobs);
+    assert(!host.commits && !host.cached.bytes && !cli->fs.cache.entries.size);
+    assert(!host.aborts);
+
+    // A later lookup of the same owner/hash can download normally; pending caches nothing.
+    size_t prefix = HASH_SIZE + sizeof(uint64_t);
+    host.reply = malloc(prefix + size);
+    assert(host.reply);
+    host.reply_size = prefix + size;
+    memcpy(host.reply, hash.b, HASH_SIZE);
+    uint64_t total = size;
+    memcpy(host.reply + HASH_SIZE, &total, sizeof(total));
+    memcpy(host.reply + prefix, bytes, size);
+    start(cli, &key, &hash);
+    assert(completions == 2 && result == STORAGE_OK && host.requests == 2);
+    assert(downloaded.file && downloaded.blob_count == 1 && downloaded.created_at == 42);
+    assert(host.commits == 1 && file_cache_contains(&cli->fs.cache, &hash));
+    assert(host.cached.size == 87 && host.cached.bytes[86] == 86);
+
+    package_file_close(cli, &downloaded, ready, NULL);
+    drain(cli);
+    FileCacheEntry* entry = ht_lookup(&cli->fs.cache.entries, &hash);
+    assert(entry && !entry->pins);
+    for (size_t i = 0; i < BUFFER_BUCKETS; i++) {
+        assert(cli->pool.buckets[i].available == cli->pool.buckets[i].capacity);
+    }
+    free(host.reply);
+    free(bytes);
+    destroy(cli);
+}
+
 int main(void) {
     download(false);
     download(true);
     failures();
-    missing_package();
+    unavailable_package(BLOB_GET_NOT_FOUND);
+    unavailable_package(BLOB_GET_PENDING);
+    pending_then_stored();
     lost_cache_and_immediate_reply();
     package_access(true, 0);
     package_access(false, 0);

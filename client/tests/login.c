@@ -541,7 +541,7 @@ static void exhausted_resources(void) {
 }
 
 static void absent_directory(void) {
-    for (int failure = 0; failure < 7; failure++) {
+    for (int failure = 0; failure < 8; failure++) {
         Host host = new_host();
         host.retain = true;
         begin(&host, password, sizeof(password) - 1);
@@ -553,7 +553,9 @@ static void absent_directory(void) {
         assert(host.directory_request && host.calls == 2);
 
         uint8_t reply[BLOB_GET_RESPONSE_SIZE + 1] = {0};
-        size_t size = marshal_blob_get_response(reply, BLOB_GET_NOT_FOUND);
+        size_t size = marshal_blob_get_response(
+            reply, failure == 7 ? BLOB_GET_PENDING : BLOB_GET_NOT_FOUND
+        );
         if (failure == 1) {
             reply[5] = 99; // Unknown status cannot mean an empty directory.
         } else if (failure == 2) {
@@ -580,6 +582,9 @@ static void absent_directory(void) {
             assert(memcmp(&host.cli->keys, &identity, sizeof(identity)) == 0);
         } else {
             assert(result < 0);
+            if (failure == 7) {
+                assert(result == CLIENT_PENDING);
+            }
             assert_locked(host.cli);
         }
         assert(host.calls == (failure == 0 ? 6 : 2)); // Directory absence never queues a PUT.
@@ -722,7 +727,7 @@ static void contact_failures(void) {
 
 static void contact_range_boundaries(void) {
     AccountHeader original = account_header;
-    for (int scenario = 0; scenario < 6; scenario++) {
+    for (int scenario = 0; scenario < 7; scenario++) {
         account_header.first_contact_page = scenario == 2 ? UINT64_MAX : 0;
         account_header.current_contact_page = scenario == 2 ? UINT64_MAX : scenario == 4 ? 1 : 0;
         assert(encrypt_account_header(blob, "alice", password, sizeof(password) - 1,
@@ -730,16 +735,21 @@ static void contact_range_boundaries(void) {
         Host host = new_host();
         begin_contact_pages(&host);
         int result;
-        if (scenario == 0 || scenario == 4) {
+        if (scenario == 0 || scenario == 4 || scenario == 6) {
             uint8_t missing[BLOB_GET_RESPONSE_SIZE];
-            marshal_blob_get_response(missing, BLOB_GET_NOT_FOUND);
+            marshal_blob_get_response(
+                missing, scenario == 6 ? BLOB_GET_PENDING : BLOB_GET_NOT_FOUND
+            );
             result = test_parse_response(host.cli, host.id, missing, sizeof(missing));
         } else {
             int failure = scenario == 1 ? 6 : scenario == 3 ? 5 : scenario == 5 ? 2 : 0;
             result = deliver_contacts(&host, host.contact_page, failure);
         }
-        if (scenario == 4 || scenario == 5) {
+        if (scenario == 4 || scenario == 5 || scenario == 6) {
             assert(result < 0);
+            if (scenario == 6) {
+                assert(result == CLIENT_PENDING);
+            }
             assert_locked(host.cli);
         } else {
             assert(result == CLIENT_PARSE_DONE && !client_is_logged_in(host.cli));

@@ -455,7 +455,7 @@ static int reply_to_range(struct Client* cli, ContextID id) {
 }
 
 static void range_boundaries(void) {
-    for (int scenario = 0; scenario < 3; scenario++) {
+    for (int scenario = 0; scenario < 4; scenario++) {
         struct Client* cli = setup();
         RecipientList destination = {0};
         FeedDirectoryEntry metadata = {.id = feed_id};
@@ -468,11 +468,14 @@ static void range_boundaries(void) {
         assert(recipient_list_get(cli, &metadata, &destination, list_ready, &host, &id) == CLIENT_OK);
         host.expected_page = metadata.first_recipient_page;
         client_poll(cli);
-        if (scenario < 2) {
+        if (scenario != 2) {
             uint8_t missing[BLOB_GET_RESPONSE_SIZE];
-            marshal_blob_get_response(missing, BLOB_GET_NOT_FOUND);
+            marshal_blob_get_response(
+                missing, scenario == 3 ? BLOB_GET_PENDING : BLOB_GET_NOT_FOUND
+            );
             assert(test_parse_response(cli, id, missing, sizeof(missing)) ==
-                   (scenario == 0 ? CLIENT_PARSE_DONE : CLIENT_NOT_FOUND));
+                   (scenario == 0 ? CLIENT_PARSE_DONE :
+                    scenario == 3 ? CLIENT_PENDING : CLIENT_NOT_FOUND));
             assert(!destination.pages && !destination.size);
         } else {
             Buffer wire = range_page(cli, UINT64_MAX);
@@ -482,7 +485,9 @@ static void range_boundaries(void) {
             free(wire.b);
         }
         assert(host.callbacks == 1);
-        assert(host.completion == (scenario == 1 ? CLIENT_NOT_FOUND : CLIENT_PARSE_DONE));
+        int expected = scenario == 1 ? CLIENT_NOT_FOUND :
+                       scenario == 3 ? CLIENT_PENDING : CLIENT_PARSE_DONE;
+        assert(host.completion == expected);
         finish_request(cli, id);
         recipient_list_destroy(&destination);
         destroy_client(cli);

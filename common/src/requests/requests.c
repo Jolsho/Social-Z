@@ -340,7 +340,7 @@ int parse_account_response_metadata(
 size_t marshal_blob_get_response(
     uint8_t out[BLOB_GET_RESPONSE_SIZE], BlobGetStatus status
 ) {
-    if (!out || status != BLOB_GET_NOT_FOUND) {
+    if (!out || (status != BLOB_GET_NOT_FOUND && status != BLOB_GET_PENDING)) {
         return 0;
     }
 
@@ -352,12 +352,15 @@ size_t marshal_blob_get_response(
 
 int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t size) {
     if (!status || !bytes || size != BLOB_GET_RESPONSE_SIZE ||
-        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_BLOB_GET ||
-        read_uint(bytes + 4, 2) != BLOB_GET_NOT_FOUND) {
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_BLOB_GET) {
         return -1;
     }
 
-    *status = BLOB_GET_NOT_FOUND;
+    uint16_t value = read_uint(bytes + 4, 2);
+    if (value != BLOB_GET_NOT_FOUND && value != BLOB_GET_PENDING) {
+        return -1;
+    }
+    *status = (BlobGetStatus)value;
     return 0;
 }
 

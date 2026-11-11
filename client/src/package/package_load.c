@@ -270,12 +270,12 @@ int package_file_handle_response(
             goto failed;
         }
 
-        // Delivery ended normally. Discard staging before reporting absence to the file owner.
+        // End this lookup normally. Discard staging before reporting absence/pending to the file owner.
         *consumed = size;
-        load->result = STORAGE_NOT_FOUND;
+        load->result = status == BLOB_GET_PENDING ? STORAGE_PENDING : STORAGE_NOT_FOUND;
         cli->net.states[id].request_started = false;
         networker_close_context(&cli->net, id);
-        return CLIENT_NOT_FOUND;
+        return status == BLOB_GET_PENDING ? CLIENT_PENDING : CLIENT_NOT_FOUND;
     }
 
     if (!load->slice_remaining) {

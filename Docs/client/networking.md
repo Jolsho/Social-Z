@@ -62,10 +62,12 @@ Context reuse waits until any host-held request buffer is returned.
 
 client_parse_response() reports accepted bytes through its consumed output parameter.
 CLIENT_NOT_FOUND means an explicit terminal BLOB_GET_NOT_FOUND response before any blob data.
-It closes response delivery without treating absence as a transport failure.
+CLIENT_PENDING means the node is still fetching this owner-scoped blob.
+Both close this lookup without treating the reply as a transport failure.
+Pending does not keep a subscription open or start another peer fetch; retry retrieval later.
 Malformed replies and transport failures remain errors, not evidence that an object is absent.
-Package retrieval reports STORAGE_NOT_FOUND to its file callback after staging cleanup.
-Neither result removes feed entries or repairs missing pages automatically.
+Package retrieval reports STORAGE_NOT_FOUND or STORAGE_PENDING to its file callback after staging cleanup.
+Neither outcome removes feed entries or repairs missing pages automatically.
 On CLIENT_OK, the host retains any remainder and offers it again after response_resume().
 Handlers pause through networker_pause_response() before returning partial consumption.
 They may also pause after consuming a complete slice if their buffers are occupied.

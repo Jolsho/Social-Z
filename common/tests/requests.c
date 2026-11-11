@@ -85,30 +85,34 @@ static void account_responses(void) {
 }
 
 static void blob_get_responses(void) {
-    uint8_t bytes[BLOB_GET_RESPONSE_SIZE + 1];
-    const uint8_t expected[] = {0, 1, 0, REQUEST_BLOB_GET, 0, 1};
-    assert(marshal_blob_get_response(bytes, BLOB_GET_NOT_FOUND) == BLOB_GET_RESPONSE_SIZE);
-    assert(memcmp(bytes, expected, sizeof(expected)) == 0);
+    const BlobGetStatus statuses[] = {BLOB_GET_NOT_FOUND, BLOB_GET_PENDING};
+    for (size_t i = 0; i < 2; i++) {
+        uint8_t bytes[BLOB_GET_RESPONSE_SIZE + 1];
+        const uint8_t expected[] = {0, 1, 0, REQUEST_BLOB_GET, 0, (uint8_t)statuses[i]};
+        assert(marshal_blob_get_response(bytes, statuses[i]) == BLOB_GET_RESPONSE_SIZE);
+        assert(memcmp(bytes, expected, sizeof(expected)) == 0);
 
-    BlobGetStatus status = (BlobGetStatus)99;
-    assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == 0);
-    assert(status == BLOB_GET_NOT_FOUND);
-    for (size_t size = 0; size < sizeof(expected); size++) {
-        status = (BlobGetStatus)99;
-        assert(parse_blob_get_response(&status, bytes, size) == -1);
-        assert(status == (BlobGetStatus)99);
-    }
-    assert(parse_blob_get_response(&status, bytes, sizeof(bytes)) == -1);
+        BlobGetStatus status = (BlobGetStatus)99;
+        assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == 0);
+        assert(status == statuses[i]);
 
-    const size_t fields[] = {1, 3, 5};
-    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); i++) {
-        memcpy(bytes, expected, sizeof(expected));
-        bytes[fields[i]] = 0xff;
-        assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == -1);
-        assert(status == (BlobGetStatus)99);
+        for (size_t size = 0; size < sizeof(expected); size++) {
+            status = (BlobGetStatus)99;
+            assert(parse_blob_get_response(&status, bytes, size) == -1);
+            assert(status == (BlobGetStatus)99);
+        }
+        assert(parse_blob_get_response(&status, bytes, sizeof(bytes)) == -1);
+
+        const size_t fields[] = {1, 3, 5};
+        for (size_t field = 0; field < sizeof(fields) / sizeof(fields[0]); field++) {
+            memcpy(bytes, expected, sizeof(expected));
+            bytes[fields[field]] = 0xff;
+            assert(parse_blob_get_response(&status, bytes, sizeof(expected)) == -1);
+            assert(status == (BlobGetStatus)99);
+        }
+        assert(parse_blob_get_response(&status, NULL, sizeof(expected)) == -1);
+        assert(marshal_blob_get_response(bytes, (BlobGetStatus)3) == 0);
     }
-    assert(parse_blob_get_response(&status, NULL, sizeof(expected)) == -1);
-    assert(marshal_blob_get_response(bytes, (BlobGetStatus)2) == 0);
 }
 
 static void blob_put_responses(void) {

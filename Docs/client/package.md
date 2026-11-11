@@ -38,6 +38,8 @@ The same ContextID cancels either stage, waiting for pending file I/O before cle
 Destination remains empty until success; no intermediate operation callback hands it off.
 An explicit remote miss returns CLIENT_NOT_FOUND from response parsing.
 The file callback receives STORAGE_NOT_FOUND after temporary-file cleanup.
+A node fetch still in progress returns CLIENT_PENDING from parsing and STORAGE_PENDING through that callback.
+This lookup is finished with an empty destination and no cache commit; retry later when the node has stored the package.
 Transport failures and invalid replies report STORAGE_ERROR instead.
 An immediately rejected close leaves a session for the caller to close explicitly.
 No missing-content result removes the post from its feed automatically.

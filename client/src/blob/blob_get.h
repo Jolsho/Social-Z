@@ -11,7 +11,7 @@
 
 // Starts a GET using the owner's storage label. No decryption happens here.
 // Completed ciphertext stays in blob_store under the hash carried by the reply.
-// The response parser returns CLIENT_NOT_FOUND for an explicit miss; cached blobs remain intact.
+// Terminal statuses return CLIENT_NOT_FOUND or CLIENT_PENDING; cached blobs remain intact.
 int blob_get(struct Client* cli, const Key* owner, const HashT* label, ContextID* id);
 // Send GET after the caller installs its operation and parser on an allocated context.
 // Failure closes that context through its registered cleanup handler.

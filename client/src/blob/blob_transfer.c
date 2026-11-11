@@ -37,10 +37,10 @@ int parse_blob(
         return CLIENT_ERR;
     }
     if (!transfer->active && len == BLOB_GET_RESPONSE_SIZE) {
-        // A terminal miss is valid only before any blob chunks have arrived.
+        // These terminal lookup outcomes are valid only before any blob chunks have arrived.
         BlobGetStatus status;
         if (parse_blob_get_response(&status, b, (size_t)len) == 0) {
-            return CLIENT_NOT_FOUND;
+            return status == BLOB_GET_PENDING ? CLIENT_PENDING : CLIENT_NOT_FOUND;
         }
     }
     if (len < HASH_SIZE) {

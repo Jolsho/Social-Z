@@ -265,7 +265,8 @@ int feed_post_handle_response(
             return result;
         }
         if (result != CLIENT_PARSE_DONE) {
-            save->result = result == CLIENT_NOT_FOUND ? CLIENT_NOT_FOUND : CLIENT_ERR;
+            save->result = result == CLIENT_NOT_FOUND || result == CLIENT_PENDING
+                ? result : CLIENT_ERR;
             goto failed;
         }
         Feed* feed = &cli->feeds.items[save->feed_index];

@@ -16,6 +16,7 @@ void contact_page_label(HashT* label, uint64_t page_number);
 // Append verified contacts to destination; duplicate keys fail rather than replacing contacts.
 // Keep destination stable until completion/cancellation. Failure leaves it unchanged.
 // Missing pages report CLIENT_NOT_FOUND; callers decide whether absence is expected.
+// Pending fetches report CLIENT_PENDING without changing the destination list.
 int contact_page_get(
     struct Client* cli, uint64_t page_number, ContactList* destination, ContextID* id
 );

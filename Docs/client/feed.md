@@ -271,6 +271,7 @@ Serialize collection, directory, and feed edits until success or until abandonin
 The first poll finds the current page or fetches it with the account's data key.
 A fetched page must match the feed ID/page number and pass encryption and whole-ciphertext hash checks.
 An explicit missing page reports CLIENT_NOT_FOUND; it is not silently replaced with an empty page.
+A pending page reports CLIENT_PENDING and preserves the live feed; retry loading later.
 Staging stays outside the live feed until the save succeeds.
 Check originator public key plus package hash on the current page only.
 A duplicate succeeds with save.duplicate=true and sends no PUT, even when the page is full.
@@ -284,7 +285,7 @@ The encrypted reader and byte uploader are reused; no additional host API or pac
 Pooled bytes hold plaintext while loading, then the encrypted page snapshot for upload/retry.
 Typed FeedPage post storage follows the existing page allocator.
 
-CLIENT_OK queues work; the callback reports CLIENT_PARSE_DONE, CLIENT_ERR, or CLIENT_NOT_FOUND.
+CLIENT_OK queues work; the callback reports CLIENT_PARSE_DONE, CLIENT_ERR, CLIENT_NOT_FOUND, or CLIENT_PENDING.
 feed_post_save_retry resumes the first unacknowledged phase with the exact staged bytes once writes have begun.
 Cancellation or failure preserves live posts; an acknowledged directory is not resent when retrying its page.
 Cleanup clears temporary reader keys; success releases staging before callback, and failures retain it for retry.
@@ -375,7 +376,8 @@ PostView contains only byte arrays, so entries need no integer conversion during
 Replaced and destroyed packed data is wiped before freeing it, including the package keys.
 Malformed input or allocation failure leaves the old page unchanged.
 An explicit GET miss returns CLIENT_NOT_FOUND and also preserves any loaded page.
-A miss after blob delivery begins is invalid, rather than evidence that the page is absent.
+CLIENT_PENDING also preserves loaded pages and never creates an empty replacement.
+Either terminal status after blob delivery begins is invalid.
 The destination must be zero-initialized or initialized with feed_page_init().
 Initialize a fresh page and release it with feed_page_destroy().
 Appending copies native packed posts into the page.

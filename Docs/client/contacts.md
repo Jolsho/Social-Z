@@ -52,6 +52,7 @@ The existing ciphertext cache budget still bounds the download.
 Only after hash and final-tag verification does the operation check the requested page number and append parsed contacts.
 Failed, canceled, malformed, or missing responses leave the destination list unchanged.
 A missing page reports CLIENT_NOT_FOUND; it is not silently treated as an empty list.
+A pending lookup reports CLIENT_PENDING and preserves the destination list for a later retry.
 The caller keeps the destination list alive until completion and can release the host response bytes after each parser call.
 Decoded names and hashes remain owned by the destination list after the request finishes.
 

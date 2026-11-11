@@ -81,11 +81,14 @@ int main(void) {
     pending = NULL;
     assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
 
-    // Absence is distinct from malformed replies and transport failure, and keeps cached data.
-    for (int scenario = 0; scenario < 9; scenario++) {
+    // Both terminal statuses preserve cached data and wait for the host's send buffer.
+    for (int test = 0; test < 18; test++) {
+        int scenario = test % 9;
+        BlobGetStatus status = test < 9 ? BLOB_GET_NOT_FOUND : BLOB_GET_PENDING;
+        int terminal = test < 9 ? CLIENT_NOT_FOUND : CLIENT_PENDING;
         assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);
         uint8_t response[BLOB_GET_RESPONSE_SIZE + 1] = {0};
-        size_t length = marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        size_t length = marshal_blob_get_response(response, status);
         HashT partial_hash = {{9}};
         if (scenario == 1) {
             response[1] = 2;
@@ -107,9 +110,9 @@ int main(void) {
         int result = scenario == 7 ? client_request_failed(cli, id)
             : test_parse_response(cli, id, scenario == 8 ? NULL : response, length);
         if (scenario == 0) {
-            assert(result == CLIENT_NOT_FOUND);
+            assert(result == terminal);
         } else {
-            assert(result < 0 && result != CLIENT_NOT_FOUND);
+            assert(result < 0 && result != CLIENT_NOT_FOUND && result != CLIENT_PENDING);
         }
         assert(!ht_lookup(&cli->blob_store.table, &partial_hash));
         assert(store_get_item(&cli->blob_store, &hash) == item);

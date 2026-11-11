@@ -32,12 +32,16 @@ typedef enum StorageResult {
     STORAGE_NOT_FOUND,
     STORAGE_FULL,
     STORAGE_ERROR,
+    // Core package-load outcome: the remote fetch is pending.
+    // This lookup attempt is finished; no local I/O is outstanding.
+    STORAGE_PENDING,
 } StorageResult;
 
 /* The host implements these hooks. Return CLIENT_OK when accepted, CLIENT_ERR otherwise.
  * An accepted call completes exactly once, later on the client thread, through callbacks below.
  * Rejected calls retain nothing and produce no callback. Only one call may be pending per ID.
  * Names are borrowed during submission; copy them if retained. Buffers follow separate rules.
+ * Host completions use OK/NOT_FOUND/FULL/ERROR; PENDING is supplied only by the core package loader.
  */
 int storage_open(
     struct Client* cli, StorageID id, StorageMode mode, const HashT* name

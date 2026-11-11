@@ -131,7 +131,9 @@ parse_request() dispatches account, blob, hash-batch, outgoing voucher-batch, an
 Blob kinds are get=2, put=3, and delete=4; account remains 1.
 Get carries an owner public key and a client-chosen label.
 A missing blob returns a six-byte GET reply with version:u16=1, kind:u16=2, status:u16=NOT_FOUND(1).
-Found blobs keep the existing hash-prefixed chunk format; NOT_FOUND cannot follow partial blob delivery.
+A blob with an accepted fetch still in progress returns the same reply with PENDING(2).
+Both end this lookup before any blob data; NOT_FOUND means neither stored nor pending.
+Found blobs keep the existing hash-prefixed chunk format.
 Delete adds a signature; put adds a ciphertext hash, nonzero size:u64, and signature.
 The size is big-endian and includes the complete encrypted envelope.
 Pass the fixed PUT header to parse_request(), then receive exactly that many raw ciphertext bytes.

@@ -16,6 +16,8 @@
 // Cancel through client_cancel_request(); ready runs after pending I/O and cleanup finish.
 // Destination remains empty until the complete package index is validated.
 // An explicit remote miss reports STORAGE_NOT_FOUND through ready, after staging cleanup.
+// A pending node fetch reports STORAGE_PENDING after the same cleanup; destination stays empty.
+// That lookup is finished. Retry package_get_file after a stored update or later status check.
 // Transport or invalid-response failures report STORAGE_ERROR, never absence.
 // A rejected close leaves its session open; ready receives its ID for retry.
 int package_get_file(

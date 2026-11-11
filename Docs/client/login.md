@@ -44,6 +44,7 @@ This response is accepted only before any directory bytes arrive.
 Login does not save an empty directory; first-feed creation will do that.
 For the contact range [0, 0], an explicit missing page 0 means no contacts yet.
 Missing pages elsewhere in the range fail login.
+A PENDING blob lookup returns CLIENT_PENDING and discards staged login state; it never supplies an empty default.
 Wrong page numbers, duplicate contacts, invalid grants, decryption failure, or cancellation discard all staged state and leave the client locked.
 Cancellation and completion reserve a context until its host-held buffer is returned.
 

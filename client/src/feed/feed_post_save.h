@@ -52,7 +52,7 @@ typedef struct FeedPostSave {
 // Fetch the current page if absent. Deduplicate originator + package hash on that page only.
 // A duplicate succeeds without a PUT; a match on an older page does not prevent a new append.
 // Otherwise save optional directory rollover first, then the changed page; install only after OK.
-// CLIENT_OK queues work; ready reports DONE, ERR, or NOT_FOUND for an explicit current-page miss.
+// CLIENT_OK queues work; ready reports DONE, ERR, or NOT_FOUND/PENDING for a terminal current-page lookup.
 // Failure/cancellation preserves live posts and retains staging for retry. Immediate errors queue no callback.
 // After success, the caller may ask the node to ensure the package is stored, including for duplicates.
 int feed_post_save(

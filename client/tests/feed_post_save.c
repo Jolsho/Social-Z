@@ -396,7 +396,7 @@ static void failed_write_retry(bool full, bool directory_failure, int failure) {
 static void failed_load_retry(int failure) {
     struct Client* cli = setup(false, false, false);
     FeedPage source = {0};
-    if (failure >= 4) {
+    if (failure == 4 || failure == 5) {
         assert(feed_page_init(&source, failure == 4 ? 9 : 8) == FEED_PAGE_OK);
         uint8_t existing[POST_SIZE] = {7};
         assert(feed_page_append_posts(&source, existing, POST_SIZE) == FEED_PAGE_OK);
@@ -407,10 +407,11 @@ static void failed_load_retry(int failure) {
     assert(feed_post_save(cli, &save, &feed_id, host.post, saved, &host) == CLIENT_OK);
     drive_request(cli, &save);
     ContextID id = save.request;
-    if (failure == 0) {
+    if (failure == 0 || failure == 6) {
         uint8_t reply[BLOB_GET_RESPONSE_SIZE];
-        marshal_blob_get_response(reply, BLOB_GET_NOT_FOUND);
-        assert(test_parse_response(cli, id, reply, sizeof(reply)) == CLIENT_NOT_FOUND);
+        marshal_blob_get_response(reply, failure == 0 ? BLOB_GET_NOT_FOUND : BLOB_GET_PENDING);
+        assert(test_parse_response(cli, id, reply, sizeof(reply)) ==
+               (failure == 0 ? CLIENT_NOT_FOUND : CLIENT_PENDING));
     } else if (failure == 1) {
         host.source_hash.b[0] ^= 1;
         assert(deliver_page(cli, id, 17) == CLIENT_ERR);
@@ -435,7 +436,8 @@ static void failed_load_retry(int failure) {
         set_source_page(cli, &source, &feed_id);
         feed_page_destroy(&source);
     }
-    assert(host.callbacks == 1 && host.result == (failure == 0 ? CLIENT_NOT_FOUND : CLIENT_ERR));
+    int expected = failure == 0 ? CLIENT_NOT_FOUND : failure == 6 ? CLIENT_PENDING : CLIENT_ERR;
+    assert(host.callbacks == 1 && host.result == expected);
     assert(!host.pages && !host.directories && save.phase == FEED_POST_LOAD);
     reference_state(cli, false, false);
     assert(feed_post_save_retry(cli, &save) == CLIENT_OK);
@@ -546,7 +548,7 @@ int main(void) {
         failed_write_retry(true, false, failure);
         failed_write_retry(true, true, failure);
     }
-    for (int failure = 0; failure < 6; failure++) {
+    for (int failure = 0; failure < 7; failure++) {
         failed_load_retry(failure);
     }
     older_page_and_other_originator();

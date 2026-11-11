@@ -16,6 +16,7 @@ void recipient_page_label(HashT* label, const HashT* feed_id, uint64_t page_numb
 // Keep the zeroed or previously parsed destination alive until completion/cancellation.
 // Hash, final-tag, feed, page number, and record validation all precede replacement.
 // Explicit misses report CLIENT_NOT_FOUND and leave destination unchanged, even for page 0.
+// Pending fetches report CLIENT_PENDING and preserve the destination for a later retry.
 int recipient_page_get(
     struct Client* cli, const HashT* feed_id, uint64_t page_number,
     RecipientPage* destination, ContextID* id
@@ -32,6 +33,7 @@ typedef void (*RecipientListCallback)(
 // Missing page 0 means empty only for [0, 0]. Every other missing page fails the load.
 // Intermediate responses end with CLIENT_PARSE_DONE; ready runs once after the entire operation.
 // Immediate errors queue no callback. Cancellation reports CLIENT_ERR; explicit misses CLIENT_NOT_FOUND.
+// A pending fetch reports CLIENT_PENDING; it never supplies an empty initial list.
 int recipient_list_get(
     struct Client* cli, const FeedDirectoryEntry* feed, RecipientList* destination,
     RecipientListCallback ready, void* context, ContextID* id

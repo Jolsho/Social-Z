@@ -74,7 +74,8 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     Reply is version:u16, kind:u16, status:u16; status is STORED=0 or REJECTED=1.
     STORED confirms storage, while request_end only completes the outgoing body.
     An absent GET returns version:u16=1, kind:u16=BLOB_GET, status:u16=NOT_FOUND(1).
-    This six-byte terminal reply precedes any blob data; successful GET chunk framing stays unchanged.
+    An accepted fetch still in progress returns the same frame with PENDING(2); neither status follows blob data.
+    Both end this lookup; successful GET chunk framing stays unchanged.
 
 
 AGREED: HOST BOUNDARY AND OWNERSHIP
@@ -562,6 +563,7 @@ AGREED: INCOMING FEED DELIVERY
 
     A lookup for a package already being fetched returns PENDING, distinct from definitive NOT_FOUND.
     PENDING preserves the feed entry and existing transfer; wait for notification or retry lookup without another peer fetch.
+    Client parsing reports CLIENT_PENDING; package loading reports STORAGE_PENDING after temporary-file cleanup.
     Existing complete destination blobs satisfy repeated fetch jobs without retransferring their contents.
     Reuse a pending job for the same package; neither a duplicate reference nor a repeated request requires another transfer.
     Failure discards staging and preserves existing blobs; transport failures do not remove saved feed entries.

@@ -88,12 +88,15 @@ typedef enum BlobPutStatus {
 
 typedef enum BlobGetStatus {
     BLOB_GET_NOT_FOUND = 1,
+    BLOB_GET_PENDING = 2,
 } BlobGetStatus;
 
-// An absent blob replies with version:u16=1, kind:u16=BLOB_GET, status:u16.
+// An absent or pending blob replies with version:u16=1, kind:u16=BLOB_GET, status:u16.
 // A found blob keeps the existing hash-prefixed transfer format, without this status frame.
-// NOT_FOUND is terminal and must precede any blob bytes. Unknown statuses are rejected.
-// Report absence only; authorization and transport failures must not use NOT_FOUND.
+// Both statuses end this lookup and must precede any blob bytes. Unknown statuses are rejected.
+// PENDING means an accepted node fetch exists for this owner/label; retry retrieval later.
+// NOT_FOUND means neither a stored blob nor a pending fetch exists.
+// Transport and authorization errors are separate.
 size_t marshal_blob_get_response(uint8_t out[BLOB_GET_RESPONSE_SIZE], BlobGetStatus status);
 int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t size);
 

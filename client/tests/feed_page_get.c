@@ -220,7 +220,7 @@ static void failed_loads(void) {
 }
 
 static void missing_page(void) {
-    for (int scenario = 0; scenario < 5; scenario++) {
+    for (int scenario = 0; scenario < 6; scenario++) {
         struct Client* cli = init_client(0);
         assert(cli);
         test_load_feed(cli, &feed_id, 7);
@@ -235,7 +235,7 @@ static void missing_page(void) {
         ContextID id;
         assert(feed_page_get(cli, &owner, &key, 7, feed, &id) == CLIENT_OK);
         uint8_t response[BLOB_GET_RESPONSE_SIZE];
-        marshal_blob_get_response(response, BLOB_GET_NOT_FOUND);
+        marshal_blob_get_response(response, scenario == 5 ? BLOB_GET_PENDING : BLOB_GET_NOT_FOUND);
         if (scenario == 3) {
             Buffer wire = encrypted_feed(&feed_id, 7, false, false);
             HashT hash = ciphertext_hash(&wire);
@@ -248,8 +248,10 @@ static void missing_page(void) {
             : test_parse_response(cli, id, response, sizeof(response));
         if (scenario < 2) {
             assert(result == CLIENT_NOT_FOUND);
+        } else if (scenario == 5) {
+            assert(result == CLIENT_PENDING);
         } else {
-            assert(result < 0 && result != CLIENT_NOT_FOUND);
+            assert(result < 0 && result != CLIENT_NOT_FOUND && result != CLIENT_PENDING);
         }
         assert(memcmp(feed, &before, sizeof(before)) == 0);
         if (old_posts) {
