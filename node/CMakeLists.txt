@@ -132,6 +132,16 @@ install(
 )
 
 
+if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Threads REQUIRED)
+    add_executable(sz_fs_actor_test tests/fs_actor.cpp)
+    target_include_directories(sz_fs_actor_test PRIVATE utils/include)
+    target_compile_options(sz_fs_actor_test PRIVATE -UNDEBUG)
+    target_link_libraries(sz_fs_actor_test PRIVATE node common Threads::Threads)
+    add_test(NAME node.fs_actor COMMAND sz_fs_actor_test)
+    set_tests_properties(node.fs_actor PROPERTIES LABELS node TIMEOUT 15)
+endif()
+
 # TESTING
 # option(NODE_BUILD_TESTS "Build node tests" ON)
 # if(NODE_BUILD_TESTS)

@@ -110,7 +110,7 @@ typedef struct EpollEvent {
 
 typedef struct EventBuffer {
     EpollEvent* events;
-    size_t      size;
+    int         size;
     size_t      cap;
 }EventBuffer;
 

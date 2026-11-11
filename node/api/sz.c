@@ -1,147 +1,138 @@
 /*
  * Copyright (c) 2026 Jolsho
- *
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
 #include "sz_node/sz.h"
-#include "sz_node/msgT.h"
 #include "sz_node/utils/shutdown.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
+#include <unistd.h>
 
 typedef struct ActorMainView {
-    Actor*      a;
-    int         out_event_fd;
-
-    MsgBuffer*  out;
-    size_t      out_processed;
-
-    MsgBuffer*  free_in;
-    size_t      in_pending;
-
-    bool        has_work;
+    Actor* actor;
+    MsgBuffer* out;
+    MsgBuffer* free_in;
 } ActorMainView;
 
-typedef struct SZT {
-    int             epoll_fd_;
-    ActorMainView   actors_[ACTOR_COUNT];
-} SZT;
+struct SZT {
+    int epoll_fd_;
+    ActorMainView actors_[ACTOR_COUNT];
+};
 
-    
-SZT* new_sz() {
-    SZT* sz = (SZT*)malloc(sizeof(SZT));
-    sz->epoll_fd_ = epoll_create(0);
+SZT* new_sz(void) {
+    SZT* sz = calloc(1, sizeof(*sz));
+    if (!sz) {
+        return NULL;
+    }
+    sz->epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
+    if (sz->epoll_fd_ < 0) {
+        free(sz);
+        return NULL;
+    }
     return sz;
 }
 
-void stop(SZT* sz) { sz_shutdown(); }
+void delete_sz(SZT* sz) {
+    if (!sz) {
+        return;
+    }
+    for (size_t i = 0; i < ACTOR_COUNT; i++) {
+        ActorMainView* view = &sz->actors_[i];
+        delete_msg_buffer(view->out);
+        delete_msg_buffer(view->free_in);
+        delete_actor(view->actor);
+    }
+    close(sz->epoll_fd_);
+    free(sz);
+}
+
+void stop(SZT* sz) {
+    sz_shutdown();
+    if (!sz) {
+        return;
+    }
+    for (size_t i = 0; i < ACTOR_COUNT; i++) {
+        Actor* actor = sz->actors_[i].actor;
+        if (actor) {
+            const uint64_t wake = 1;
+            write(actor->out_event_fd_, &wake, sizeof(wake));
+            break;
+        }
+    }
+}
 
 Actor* new_actor(SZT* sz, ActorConfig* conf) {
+    if (!sz || !conf || conf->id >= ACTOR_COUNT || sz->actors_[conf->id].actor) {
+        return NULL;
+    }
     Actor* actor = create_actor(conf);
-    if (!actor) return NULL;
-
-    if (conf->id >= ACTOR_COUNT) {
+    if (!actor) {
+        return NULL;
+    }
+    MsgBuffer* out = new_msg_buffer(conf->event_cap);
+    MsgBuffer* free_in = new_msg_buffer(conf->event_cap);
+    struct epoll_event event = {.events = EPOLLIN, .data.fd = actor->out_event_fd_};
+    if (!out || !free_in ||
+        epoll_ctl(sz->epoll_fd_, EPOLL_CTL_ADD, actor->out_event_fd_, &event) != 0) {
+        delete_msg_buffer(out);
+        delete_msg_buffer(free_in);
         delete_actor(actor);
         return NULL;
     }
-    ActorMainView* av = & sz->actors_[conf->id];
-    av->a = actor;
-    av->out_event_fd = actor->out_event_fd_;
-    av->out = new_msg_buffer(512);
-    av->free_in = new_msg_buffer(512);
+    sz->actors_[conf->id] = (ActorMainView){.actor = actor, .out = out, .free_in = free_in};
     return actor;
 }
 
 int run(SZT* sz) {
-
-    // ENSURE EVERY ACTOR IS BEING HANDLED
-    // AND REGISTER THEIR OUT WITH EPOLL
-    for (int i = 0; i < ACTOR_COUNT; i++) { 
-        ActorMainView* a = &sz->actors_[i];
-
-        if (!a->a) return -1;
-
-        struct epoll_event ev = {
-            .events = EPOLLIN, .data = { .fd = a->out_event_fd }
-        };
-        int r = epoll_ctl(sz->epoll_fd_, EPOLL_CTL_ADD, a->out_event_fd, &ev);
-        if (r < 0) return r;
+    if (!sz) {
+        return -1;
     }
-
-
-    const size_t MAX_EVENTS = 128;
-    struct epoll_event events[MAX_EVENTS];
-
-    while (true) {
-        if (should_shutdown()) { return 0; }
-
-        int n = epoll_wait(sz->epoll_fd_, events, MAX_EVENTS, 3000);
-        for (int i = 0; i < n; ++i) {
-            int fd = events[i].data.fd;
-
-            // POLL ACTORS WHICH HAVE NEW EVENTS
-            for (int k = 0; k < ACTOR_COUNT; k++) {
-                ActorMainView* from = &sz->actors_[k];
-                if (fd == from->out_event_fd) {
-                    from->has_work = poll_actor_main_loop(from->a, from->free_in, from->out);
-                }
-            }
+    struct epoll_event events[ACTOR_COUNT];
+    while (!should_shutdown()) {
+        int count = epoll_wait(sz->epoll_fd_, events, ACTOR_COUNT, 3000);
+        if (count < 0 && errno != EINTR) {
+            return -1;
+        }
+        if (should_shutdown()) {
+            break;
         }
 
-
-        // DISPATCH MESSAGES AMONG ACTORS
-        for (int k = 0; k < ACTOR_COUNT; k++) {
-            ActorMainView* from = &sz->actors_[k];
-
-            if (!from->has_work) continue;
-            from->has_work = false;
-
-            Msg* msg = consume_msg(from->out);
-            while (msg) {
-
-                from->out_processed++;
-
-                if (msg->too >= ACTOR_COUNT) {
-                    if (msg->data) {
-                        free(msg->data->b);
-                        free(msg->data);
-                    }
+        // Refresh destination capacity before moving any messages.
+        for (size_t i = 0; i < ACTOR_COUNT; i++) {
+            ActorMainView* view = &sz->actors_[i];
+            if (view->actor) {
+                poll_actor_main_loop(view->actor, view->free_in, view->out);
+            }
+        }
+        for (size_t i = 0; i < ACTOR_COUNT; i++) {
+            ActorMainView* from = &sz->actors_[i];
+            if (!from->actor) {
+                continue;
+            }
+            Msg* msg;
+            while ((msg = consume_msg(from->out))) {
+                if (msg->too >= ACTOR_COUNT || !sz->actors_[msg->too].actor) {
+                    free_vec(msg->data);
+                    msg->data = NULL;
                     continue;
                 }
-
-                ActorMainView* to = &sz->actors_[msg->too];
-                Msg* to_msg = consume_msg(to->free_in);
-                if (to_msg) {
-                    to->in_pending++;
-                    *to_msg = *msg;
-
-                } else {
-                    Msg* return_msg = consume_msg(from->free_in);
-                    if (return_msg) {
-                    
-                        // TRY TO RETURN TO SENDER
-                        from->in_pending++;
-                        *return_msg = *msg;
-                        return_msg->priority = PRIORITY_CONT;
-                        msg_wipe(return_msg);
-                    } else {
-                        if (msg->data) {
-                            free(msg->data->b);
-                            free(msg->data);
-                        }
-                    }
+                Msg* destination = consume_msg(sz->actors_[msg->too].free_in);
+                if (!destination) {
+                    // Leave the payload owned by the sender until a destination slot opens.
+                    unconsume_msg(from->out);
+                    break;
                 }
-
-                msg = consume_msg(from->out);
+                *destination = *msg;
+                msg->data = NULL;
             }
         }
-
-        // UPDATE ACTOR INTERNAL STATE FLUSHING MSGS
-        for (int k = 0; k < ACTOR_COUNT; k++) {
-            ActorMainView* from = &sz->actors_[k];
-            if (from->in_pending == 0 && from->out_processed == 0) continue;
-            update_actor_main_loop(from->a, &from->in_pending, &from->out_processed);
+        for (size_t i = 0; i < ACTOR_COUNT; i++) {
+            ActorMainView* view = &sz->actors_[i];
+            if (view->actor && (view->free_in->cursor_ || view->out->cursor_)) {
+                update_actor_main_loop(view->actor, &view->free_in->cursor_, &view->out->cursor_);
+            }
         }
     }
     return 0;

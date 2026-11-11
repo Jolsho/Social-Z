@@ -17,16 +17,16 @@ typedef struct Channel {
 
     size_t      budgets_    [PRIORITY_COUNT];
     Msg*        msgs_;
+    size_t      msg_cap_;
+    Actors      parent_;
 
     SPSCQueue   q_          [PRIORITY_COUNT];
     SPSCQueue   free_;
     SPSCQueue   in_use_;
 
     size_t      current_;
-    int         counts_     [PRIORITY_COUNT];
-
-    uint64_t    accepted_          [PRIORITY_COUNT];
-    uint64_t    dropped_           [PRIORITY_COUNT];
+    atomic_uint_fast64_t accepted_ [PRIORITY_COUNT];
+    atomic_uint_fast64_t dropped_  [PRIORITY_COUNT];
     uint64_t    dropped_last_log_  [PRIORITY_COUNT];
     uint64_t    accepted_last_log_ [PRIORITY_COUNT];
 
@@ -47,7 +47,7 @@ Channel* new_channel(
 void delete_channel(Channel* c);
 bool has_space(Channel* c, Priority p);
 void change_budget(Channel* c, size_t idx, size_t bud);
-void poll(Channel* c, MsgBuffer* msgs);
+void poll_channel(Channel* c, MsgBuffer* msgs);
 void get_free_msgs(Channel* c, MsgBuffer* msgs);
 
 void free_msgs(Channel* c, size_t size);

@@ -6,9 +6,10 @@
 
 #include "sz_node/actor.h"
 #include "sz_node/utils/chans.h"
+#include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <pthread.h>
-#include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -55,7 +56,7 @@ void wait_on_actor_thread(ActorThread* at) {
 
 ChanStatsPair* poll_telemetry(Actor* a) {
     time_t now = time(NULL);
-    if (now < a->next_snapshot) {
+    if (now >= a->next_snapshot) {
         a->next_snapshot = now + 10;
 
         a->stats_.timestamp = now;
@@ -87,17 +88,37 @@ bool clear_out_event(Actor* a) {
 }
 
 void delete_actor(Actor* a) {
+    if (!a) {
+        return;
+    }
     delete_channel(a->in_);
     delete_channel(a->out_);
+    if (a->out_event_fd_ >= 0) {
+        close(a->out_event_fd_);
+    }
+    if (a->in_event_fd_ >= 0) {
+        close(a->in_event_fd_);
+    }
+    if (a->epoll_fd_ >= 0) {
+        close(a->epoll_fd_);
+    }
+    free(a->events_);
     free(a);
 }
 
 Actor* create_actor(ActorConfig* config) {
-    Actor* a = (Actor*)malloc(sizeof(Actor));
+    if (!config || !config->event_cap || config->event_cap >= INT_MAX) {
+        return NULL;
+    }
+    Actor* a = calloc(1, sizeof(*a));
+    if (!a) {
+        return NULL;
+    }
     a->id_ = config->id;
-    a->out_event_fd_ = eventfd(0, EFD_NONBLOCK);
-    a->in_event_fd_ = eventfd(0, EFD_NONBLOCK);
-    a->epoll_fd_ = epoll_create1(0);
+    a->events_size = config->event_cap;
+    a->out_event_fd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    a->in_event_fd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    a->epoll_fd_ = epoll_create1(EPOLL_CLOEXEC);
 
     struct epoll_event ev = {.events = EPOLLIN, .data = {.fd = a->in_event_fd_}};
     int r = epoll_ctl(a->epoll_fd_, EPOLL_CTL_ADD, a->in_event_fd_, &ev);
@@ -112,10 +133,13 @@ Actor* create_actor(ActorConfig* config) {
         return NULL;
     }
 
-    a->in_ = new_channel(config->event_cap, a->id_, &config->in_q_sizes, &config->in_budgets);
-    a->events_ = (struct epoll_event*)malloc(sizeof(struct epoll_event) * config->event_cap);
-
-    a->out_ = new_channel(config->event_cap, a->id_, &config->out_q_sizes, &config->out_budgets);
+    a->in_ = new_channel(a->events_size, a->id_, &config->in_q_sizes, &config->in_budgets);
+    a->out_ = new_channel(a->events_size, a->id_, &config->out_q_sizes, &config->out_budgets);
+    a->events_ = calloc(a->events_size, sizeof(*a->events_));
+    if (!a->in_ || !a->out_ || !a->events_) {
+        delete_actor(a);
+        return NULL;
+    }
     return a;
 }
 
@@ -131,50 +155,54 @@ int ctl_epoll(Actor* a, EpollEvent* eev, int op) {
 }
 
 EventBuffer* new_event_buffer(size_t cap) {
-    EventBuffer* b = (EventBuffer*)malloc(sizeof(EventBuffer));
+    if (!cap || cap > INT_MAX) {
+        return NULL;
+    }
+    EventBuffer* b = calloc(1, sizeof(*b));
+    if (!b) {
+        return NULL;
+    }
     b->cap = cap;
-    b->events = (EpollEvent*)malloc(sizeof(EpollEvent*) * cap);
+    b->events = calloc(cap, sizeof(*b->events));
+    if (!b->events) {
+        free(b);
+        return NULL;
+    }
     return b;
 }
 
 void delete_event_buffer(EventBuffer* b) {
+    if (!b) {
+        return;
+    }
     free(b->events);
     free(b);
 }
 
 void poll_actor(Actor* actor, EventBuffer* evs, MsgBuffer* in, MsgBuffer* out, int timeout_ms) {
-
-    int msg_fd = actor->in_event_fd_;
-    int max = actor->events_size;
-    if (max < evs->cap) max = evs->cap;
-
+    int max = actor->events_size < evs->cap ? actor->events_size : evs->cap;
     int n = epoll_wait(actor->epoll_fd_, actor->events_, max, timeout_ms);
-
     evs->size = 0;
-
-    if (n > 0) {
-        bool is_polled = false;
-        for (int i = 0; i < n; i++) {
-            struct epoll_event* e = &actor->events_[i];
-
-            if (e->data.fd == msg_fd) {
-                if (is_polled) continue;
-                is_polled = true;
-                poll(actor->in_, in);
-                get_free_msgs(actor->out_, out);
-                clear_in_event(actor);
-
-            } else {
-                EpollEvent* ee = evs->events + i;
-                ee->events  =   e->events;
-                ee->data.fd =   e->data.fd;
-                ee->data.u32 =  e->data.u32;
-                ee->data.u64 =  e->data.u64;
-                ee->data.ptr =  e->data.ptr;
-                evs->size++;
-            }
+    if (n < 0 && errno != EINTR) {
+        evs->size = -1;
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        struct epoll_event* e = &actor->events_[i];
+        if (e->data.fd == actor->in_event_fd_) {
+            clear_in_event(actor);
+        } else {
+            EpollEvent* ee = &evs->events[evs->size++];
+            ee->events = e->events;
+            ee->data = (EventData){
+                .fd = e->data.fd, .u32 = e->data.u32, .u64 = e->data.u64, .ptr = e->data.ptr,
+            };
         }
     }
+
+    // Build fresh views even on timeout so work left by an earlier poll can advance.
+    poll_channel(actor->in_, in);
+    get_free_msgs(actor->out_, out);
 }
 
 void update_actor(Actor* actor, size_t* in_processed, size_t* out_pending) {
@@ -206,10 +234,9 @@ void update_actor_main_loop(Actor* actor, size_t* in_pending, size_t* out_proces
 }
 
 bool poll_actor_main_loop(Actor* actor, MsgBuffer* in, MsgBuffer* out) {
-    get_free_msgs(actor->in_, in);
-    size_t o = out->size_ - out->cursor_;
-    poll(actor->out_, out);
     clear_out_event(actor);
-    return o < (out->size_ - out->cursor_);
+    get_free_msgs(actor->in_, in);
+    poll_channel(actor->out_, out);
+    return out->size_ != 0;
 }
 

@@ -24,12 +24,10 @@ int marshal_error(
     }
     Vec* d = msg->data;
 
-    vec_write(d, e->key.b, KEY_SIZE);
-    vec_write(d, &e->r, sizeof(int));
-    vec_write(d, &msg_size, sizeof(size_t));
-    vec_write(d, e->msg, msg_size);
-
-    return 0;
+    return vec_write(d, e->key.b, KEY_SIZE) &&
+           vec_write(d, &e->r, sizeof(e->r)) &&
+           vec_write(d, &msg_size, sizeof(msg_size)) &&
+           vec_write(d, e->msg, msg_size) ? 0 : -1;
 }
 
 void unmarshal_error(Error* e, Msg* m) {

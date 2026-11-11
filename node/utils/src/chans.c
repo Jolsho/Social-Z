@@ -1,45 +1,68 @@
 /*
  * Copyright (c) 2026 Jolsho
- *
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
 #include "sz_node/utils/chans.h"
-#include <memory.h>
+#include <assert.h>
 #include <stdlib.h>
 
 Channel* new_channel(
-    size_t msg_cap, Actors parent, 
-    const ChannelSizes* sizes,
-    const ChannelSizes* budgets
-) 
-{ 
-    Channel* c = (Channel*)malloc(sizeof(Channel));
+    size_t msg_cap, Actors parent,
+    const ChannelSizes* sizes, const ChannelSizes* budgets
+) {
+    Channel* c = calloc(1, sizeof(*c));
+    if (!c) {
+        return NULL;
+    }
+    c->msgs_ = calloc(msg_cap, sizeof(*c->msgs_));
+    c->msg_cap_ = msg_cap;
+    c->parent_ = parent;
+    if (!c->msgs_ || !q_init(&c->free_, sizeof(size_t), msg_cap) ||
+        !q_init(&c->in_use_, sizeof(size_t), msg_cap)) {
+        delete_channel(c);
+        return NULL;
+    }
 
-    c->q_[PRIORITY_CRIT] = *new_queue(sizeof(size_t), sizes->critical, parent);
-    c->q_[PRIORITY_CONT] = *new_queue(sizeof(size_t), sizes->control, parent);
-    c->q_[PRIORITY_WORK] = *new_queue(sizeof(size_t), sizes->work, parent);
-    c->q_[PRIORITY_TELE] = *new_queue(sizeof(size_t), sizes->telemetry, parent);
-
-    c->free_ =  *new_queue(sizeof(size_t), msg_cap, parent);
-    c->in_use_ =  *new_queue(sizeof(size_t), msg_cap, parent);
-
-    c->msgs_ = (Msg*)malloc(sizeof(Msg) * msg_cap);
-    c->budgets_[PRIORITY_CRIT] = budgets->critical;
-    c->budgets_[PRIORITY_CONT] = budgets->control;
-    c->budgets_[PRIORITY_WORK] = budgets->work;
-    c->budgets_[PRIORITY_TELE] = budgets->telemetry;
-
+    const size_t capacities[] = {sizes->critical, sizes->control, sizes->work, sizes->telemetry};
+    const size_t limits[] = {budgets->critical, budgets->control, budgets->work, budgets->telemetry};
+    for (size_t i = 0; i < PRIORITY_COUNT; i++) {
+        if (!q_init(&c->q_[i], sizeof(size_t), capacities[i])) {
+            delete_channel(c);
+            return NULL;
+        }
+        c->budgets_[i] = limits[i];
+        atomic_init(&c->accepted_[i], 0);
+        atomic_init(&c->dropped_[i], 0);
+    }
+    for (size_t i = 0; i < msg_cap; i++) {
+        c->msgs_[i].from = parent;
+        *(size_t*)q_reserve(&c->free_) = i;
+        q_commit(&c->free_);
+    }
     return c;
 }
 
 void delete_channel(Channel* c) {
+    if (!c) {
+        return;
+    }
+    for (size_t i = 0; i < PRIORITY_COUNT; i++) {
+        q_destroy(&c->q_[i]);
+    }
+    q_destroy(&c->free_);
+    q_destroy(&c->in_use_);
+    if (c->msgs_) {
+        for (size_t i = 0; i < c->msg_cap_; i++) {
+            free_vec(c->msgs_[i].data);
+        }
+    }
     free(c->msgs_);
     free(c);
 }
 
-bool has_space(Channel* c, Priority p) { 
-    return q_has_space(&c->q_[p]); 
+bool has_space(Channel* c, Priority p) {
+    return q_has_space(&c->q_[p]);
 }
 
 void change_budget(Channel* c, size_t idx, size_t bud) {
@@ -48,113 +71,100 @@ void change_budget(Channel* c, size_t idx, size_t bud) {
 
 QueueStats stats(Channel* c, Priority p) {
     QueueStats s = {
-        .accepted = c->accepted_[p],
-        .dropped = c->dropped_[p],
-        .delta_accepted = c->accepted_[p] - c->accepted_last_log_[p],
-        .delta_dropped = c->dropped_[p] - c->dropped_last_log_[p]
+        .accepted = atomic_load(&c->accepted_[p]),
+        .dropped = atomic_load(&c->dropped_[p]),
     };
-    s.drop_rate = (float)(s.delta_accepted + s.delta_dropped) / s.delta_dropped;
-
-    c->accepted_last_log_[p] = c->accepted_[p];
-    c->dropped_last_log_[p] = c->dropped_[p];
-
+    s.delta_accepted = s.accepted - c->accepted_last_log_[p];
+    s.delta_dropped = s.dropped - c->dropped_last_log_[p];
+    uint64_t total = s.delta_accepted + s.delta_dropped;
+    s.drop_rate = total ? (float)s.delta_dropped / total : 0.0f;
+    c->accepted_last_log_[p] = s.accepted;
+    c->dropped_last_log_[p] = s.dropped;
     return s;
 }
+
 ChanSetStats snapshot(Channel* c) {
-    ChanSetStats v = {
+    return (ChanSetStats){
         .critical = stats(c, PRIORITY_CRIT),
         .control = stats(c, PRIORITY_CONT),
         .work = stats(c, PRIORITY_WORK),
-        .telemetry = stats(c, PRIORITY_TELE)
+        .telemetry = stats(c, PRIORITY_TELE),
     };
-    return v;
 }
 
+void poll_channel(Channel* c, MsgBuffer* msgs) {
+    msgs->cursor_ = msgs->size_ = 0;
 
-
-void poll(Channel* c, MsgBuffer* msgs) {
-
-    memmove(msgs->msgs_, (msgs->msgs_ + msgs->cursor_), msgs->size_ - msgs->cursor_);
-    msgs->size_ -= msgs->cursor_;
-    msgs->cursor_ = 0;
-
-    size_t free_slots = msgs->cap_ - msgs->size_;
-
-    size_t laps = 0;
-
-    size_t* cc = q_front(&c->in_use_);
-    while (laps < PRIORITY_COUNT && 0 < free_slots) {
-
-        size_t min = c->budgets_[c->current_];
-        if (min > free_slots) min = free_slots;
-
-        size_t loaded = q_take_elements(&c->q_[c->current_], &c->in_use_, min);
-        free_slots -= loaded;
-
-        for (;0 < loaded && cc != NULL; loaded--) {
-            *(msgs->msgs_ + msgs->size_) = &c->msgs_[*cc];
-            msgs->size_++;
-            cc = q_step(&c->in_use_, cc, 1);
-        }
-
-        if (c->counts_[c->current_] >= c->budgets_[c->current_]) {
-            c->counts_[c->current_] = 0;
-            c->current_ = ++c->current_ % PRIORITY_COUNT;
-            ++laps;
+    // Unconsumed slots stay in the consumer's FIFO and lead the next view.
+    for (size_t* slot = q_front(&c->in_use_); slot && msgs->size_ < msgs->cap_;
+         slot = q_step(&c->in_use_, slot, 1)) {
+        msgs->msgs_[msgs->size_++] = &c->msgs_[*slot];
+    }
+    for (size_t i = 0; i < PRIORITY_COUNT && msgs->size_ < msgs->cap_; i++) {
+        size_t priority = c->current_;
+        c->current_ = (priority + 1) % PRIORITY_COUNT;
+        SPSCQueue* pending = &c->q_[priority];
+        for (size_t n = 0; n < c->budgets_[priority] && msgs->size_ < msgs->cap_; n++) {
+            const size_t* slot = q_front(pending);
+            if (!slot) {
+                break;
+            }
+            size_t* used = q_reserve(&c->in_use_);
+            assert(used);
+            *used = *slot;
+            msgs->msgs_[msgs->size_++] = &c->msgs_[*slot];
+            q_commit(&c->in_use_);
+            q_pop_front(pending);
         }
     }
 }
 
 void free_msgs(Channel* c, size_t size) {
-    while (0 < size) {
+    for (size_t i = 0; i < size; i++) {
         size_t idx = *(size_t*)q_front(&c->in_use_);
         q_pop_front(&c->in_use_);
 
-        msg_wipe(&c->msgs_[idx]);
-
+        // The consumer has already transferred or released the payload.
+        c->msgs_[idx] = (Msg){.from = c->parent_};
         *(size_t*)q_reserve(&c->free_) = idx;
         q_commit(&c->free_);
-        size--;
     }
 }
 
 void get_free_msgs(Channel* c, MsgBuffer* msgs) {
-    memmove(msgs->msgs_, (msgs->msgs_ + msgs->cursor_), msgs->size_ - msgs->cursor_);
-    msgs->size_ -= msgs->cursor_;
-    msgs->cursor_ = 0;
-
-    size_t remaining = msgs->cap_ - msgs->size_;
-
-    size_t* cc = q_back(&c->free_);
-
-    while (0 < remaining && cc != NULL) {
-        *(msgs->msgs_ + msgs->size_) = &c->msgs_[*cc];
-        msgs->size_++;
-        cc = q_step(&c->free_, cc, 1);
+    msgs->cursor_ = msgs->size_ = 0;
+    for (size_t* slot = q_front(&c->free_); slot && msgs->size_ < msgs->cap_;
+         slot = q_step(&c->free_, slot, 1)) {
+        msgs->msgs_[msgs->size_++] = &c->msgs_[*slot];
     }
 }
 
 void use_free_msgs(Channel* c, size_t size) {
-    for (int i = 0; i < size; i++) {
-
-        size_t idx = *(size_t*)q_back(&c->free_);
-        q_pop_back(&c->free_);
-
-        Priority p = c->msgs_[idx].priority;
-
-        size_t* q_idx = q_reserve(&c->q_[p]);
-        size_t* u_idx = q_reserve(&c->in_use_);
-        if (!q_idx || !u_idx) {
-            c->dropped_[p]++;
+    size_t* source = q_front(&c->free_);
+    for (size_t i = 0; i < size; i++) {
+        size_t idx = *source;
+        source = q_step(&c->free_, source, 1);
+        Msg* msg = &c->msgs_[idx];
+        Priority p = msg->priority;
+        size_t* queued = p < PRIORITY_COUNT ? q_reserve(&c->q_[p]) : NULL;
+        if (!queued) {
+            if (p < PRIORITY_COUNT) {
+                atomic_fetch_add(&c->dropped_[p], 1);
+            }
+            free_vec(msg->data);
+            *msg = (Msg){.from = c->parent_};
             continue;
         }
 
-        *q_idx = idx;
+        // A dropped message leaves its slot free. Move the next accepted message there.
+        size_t target = *(size_t*)q_front(&c->free_);
+        if (target != idx) {
+            c->msgs_[target] = *msg;
+            *msg = (Msg){.from = c->parent_};
+        }
+        q_pop_front(&c->free_);
+        *queued = target;
         q_commit(&c->q_[p]);
-
-        *u_idx = idx;
-        q_commit(&c->in_use_);
-
-        c->accepted_[p]++;
+        atomic_fetch_add(&c->accepted_[p], 1);
     }
 }

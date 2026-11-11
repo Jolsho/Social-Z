@@ -33,8 +33,11 @@ A successful compilation does not establish that node runtime behavior is correc
 
 ## Tests
 
+Configure the node build with `-DBUILD_TESTING=ON` to enable `node.fs_actor`.
+Build `sz_fs_actor_test` and run `ctest --test-dir /build/node -R node.fs_actor --output-on-failure` in the same container.
+The test uses a temporary store and covers idle startup, actor message routing, and shutdown.
+
 After configuring the node, reuse its BLAKE3 checkout for the existing common/client tests.
-These tests do not yet exercise node actor integration.
 
 ```sh
 docker run --rm \

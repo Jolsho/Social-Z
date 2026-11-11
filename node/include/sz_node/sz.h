@@ -12,7 +12,9 @@ extern "C" {
 #endif
 
 typedef struct SZT SZT;
-SZT* new_sz();
+SZT* new_sz(void);
+// Stop and join the router and actor threads before releasing registered actors.
+void delete_sz(SZT* sz);
 int run(SZT* sz);
 void stop(SZT* sz);
 Actor* new_actor(SZT* sz, ActorConfig* conf);

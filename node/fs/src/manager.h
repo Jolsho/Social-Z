@@ -7,13 +7,11 @@
 #pragma once
 #include <queue>
 #include <sodium/utils.h>
-#include "sz_node/utils/accumulator.h"
 #include "sz_node/utils/key.hpp"
 #include "sz_common/buffers.h"
 #include "sz_node/fs.h"
 #include "sz_node/utils/db.h"
 #include "fs_types.h"
-#include "sz_node/utils/accumulator.h"
 #include <cstdio>
 #include <deque>
 #include <set>
@@ -26,20 +24,18 @@
 class FS {
 private:
 
-    size_t                      total_fs_size;
-    size_t                      allotted_space;
+    size_t                      total_fs_size = 0;
+    size_t                      allotted_space = 0;
 
     const std::string           fs_root_;
     static constexpr size_t     PATH_PARTS = 4;
     std::string                 path_;
     std::string                 tmp_path_;
-    LogAccumulator*             logr_;
-
     Actor*                      chans_;
-    BufferStore*                buffers_;
+    BufferStore*                buffers_ = nullptr;
 
     std::set<Key, KeyCompare>   locals_;
-    LMDB*                       db_;
+    LMDB*                       db_ = nullptr;
 
     std::unordered_map<HashT, FileHandle, HashFileHash>     open_files_;
     std::unordered_map<SessionID, Session, HashSessionID>   sessions_;
@@ -48,8 +44,9 @@ private:
 
     std::deque<PendingPermBucket>  pending_perms_;
 
-    MsgBuffer*  free_out_msgs_;
-    MsgBuffer*  in_msgs_;
+    MsgBuffer*  free_out_msgs_ = nullptr;
+    MsgBuffer*  in_msgs_ = nullptr;
+    EventBuffer* events_ = nullptr;
 
     void voucher        (const Msg* msg, Error& e);
     void redeem_remote  (const Msg* msg, Error& e);
@@ -90,38 +87,23 @@ private:
         return path_;
     }
 
-    void shutdown() {
-        for (auto& [i, s]: sessions_) {
-            if (--s.file->ref_count == 0) close(s.file->fd);
-
-            if (s.is_inbound && s.file->size > (s.byte_count)) {
-                remove(derive_path(s.file->hash).data());
-            }
-        }
-
-        for (auto& s: outbound_) {
-            if (--s.file->ref_count == 0) close(s.file->fd);
-
-            if (s.is_inbound && s.file->size > s.byte_count) {
-                remove(derive_path(s.file->hash).data());
-            }
-        }
-
-        sessions_.clear();
-        outbound_.clear();
-        open_files_.clear();
-
-
-        log_msg(logr_, "File System Shutdown Successful.", -1, -1);
-        flush(logr_, this->free_out_msgs_);
-    }
-
     bool handle_err(Error  e, Actors too) {
         Msg* m = consume_msg(free_out_msgs_);
-        if (!m) return false;
-        m->priority = PRIORITY_CRIT;
-        m->data = grab_buff(buffers_, error_size(&e));
-        marshal_error(&e, m, too);
+        if (!m) {
+            return false;
+        }
+        Vec* data = grab_buff(buffers_, error_size(&e));
+        if (!data) {
+            unconsume_msg(free_out_msgs_);
+            return false;
+        }
+        *m = Msg{.from = ACTOR_FS, .priority = PRIORITY_CRIT, .data = data};
+        if (marshal_error(&e, m, too) != 0) {
+            put_buff(buffers_, data);
+            m->data = nullptr;
+            unconsume_msg(free_out_msgs_);
+            return false;
+        }
         return true;
     }
 
@@ -142,5 +124,7 @@ private:
 
 public:
     FS(Actor* chans, FSConfig* conf);
+    ~FS();
+    bool ready() const { return db_ && buffers_ && in_msgs_ && free_out_msgs_ && events_; }
     void poll_loop();
 };

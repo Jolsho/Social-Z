@@ -32,7 +32,10 @@ void msg_wipe(Msg* m) {
     m->too = 0;
     m->id = 0;
     m->code = -1;
-    if (m->data) m->data->len = 0;
+    if (m->data) {
+        m->data->len = 0;
+        m->data->c = m->data->b;
+    }
     m->priority = PRIORITY_COUNT;
 }
 
@@ -60,14 +63,27 @@ int msg_resize(Msg* m, size_t new_cap) {
 
 
 MsgBuffer* new_msg_buffer(size_t cap) {
-    MsgBuffer* buff = (MsgBuffer*)malloc(sizeof(MsgBuffer));
+    if (!cap || cap > SIZE_MAX / sizeof(Msg*)) {
+        return NULL;
+    }
+    MsgBuffer* buff = calloc(1, sizeof(*buff));
+    if (!buff) {
+        return NULL;
+    }
     buff->cap_ = cap;
-    buff->msgs_ = (Msg**)malloc(sizeof(Msg*) * cap);
+    buff->msgs_ = malloc(sizeof(*buff->msgs_) * cap);
+    if (!buff->msgs_) {
+        free(buff);
+        return NULL;
+    }
     return buff;
 }
 
 void delete_msg_buffer(MsgBuffer* buff) {
-    if (buff->msgs_) free(buff->msgs_);
+    if (!buff) {
+        return;
+    }
+    free(buff->msgs_);
     free(buff);
 }
 

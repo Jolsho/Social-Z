@@ -46,6 +46,7 @@ typedef struct MsgBuffer {
     size_t  cap_;
 } MsgBuffer;
 MsgBuffer* new_msg_buffer(size_t cap);
+void delete_msg_buffer(MsgBuffer* buff);
 Msg* consume_msg(MsgBuffer* buff);
 void unconsume_msg(MsgBuffer* buff);
 

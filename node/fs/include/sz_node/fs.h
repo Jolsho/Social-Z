@@ -18,6 +18,7 @@ typedef struct FSConfig {
     size_t      map_size;
     size_t      concurrent_sessions;
     size_t      allotted_space;
+    const char* data_dir; // Optional base directory. NULL uses the node's normal data path.
 } FSConfig;
 
 ActorThread* start_fs(Actor* actor, FSConfig* conf);

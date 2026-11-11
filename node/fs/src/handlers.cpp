@@ -10,16 +10,26 @@
 
 void FS::handle_internal_msgs() {
     while (Msg* msg = consume_msg(in_msgs_)) {
+        Msg* returned = nullptr;
+        if (msg->from != ACTOR_FS) {
+            // A live request may need an error reply as well as its input buffer back.
+            size_t needed = msg->is_wiped ? 1 : 2;
+            if (free_out_msgs_->size_ - free_out_msgs_->cursor_ < needed) {
+                unconsume_msg(in_msgs_);
+                break;
+            }
+            returned = consume_msg(free_out_msgs_);
+        }
         if (
             !msg->is_wiped && 
             msg->data && 
             (msg->data->len > sizeof(FS_PATH))
         ) {
 
-            // If no space just silently drop
             Error e { .id = msg->id };
 
             FS_PATH path;
+            msg->data->c = msg->data->b;
             vec_read(msg->data, &path, sizeof(FS_PATH));
             if (msg->from == ACTOR_P2P) {
                 switch (path) {
@@ -58,23 +68,22 @@ void FS::handle_internal_msgs() {
             if (is_err(&e)) handle_err(e, (Actors)msg->from);
         }
         
-        if (!msg->is_wiped) msg_wipe(msg);
-
-        if (msg->from == ACTOR_FS) {
-            put_buff(buffers_, msg->data);
+        if (returned) {
+            *returned = *msg;
+            msg_wipe(returned);
+            returned->too = msg->from;
+            returned->priority = PRIORITY_CONT;
         } else {
-            // Return message
-            Msg* m = consume_msg(free_out_msgs_);
-            *m = *msg;
-            m->priority = PRIORITY_WORK;
+            put_buff(buffers_, msg->data);
         }
+        msg->data = nullptr;
 
     }
 }
 
 void FS::handle_outbound() {
     const int MAX_OUTS_PER_ROUND = 8;
-    for (int i = 0; i < MAX_OUTS_PER_ROUND; i++) {
+    for (int i = 0; i < MAX_OUTS_PER_ROUND && !outbound_.empty(); i++) {
         Session& s = outbound_.front();
 
         Msg* m = consume_msg(free_out_msgs_);

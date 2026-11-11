@@ -23,6 +23,8 @@ typedef struct SPSCQueue {
 } SPSCQueue;
 
 SPSCQueue* new_queue(size_t item_size, size_t capacity, uint8_t parent);
+bool q_init(SPSCQueue* q, size_t item_size, size_t capacity);
+void q_destroy(SPSCQueue* q);
 bool q_has_space(SPSCQueue* q);
 void* q_reserve(SPSCQueue* q);
 void q_commit(SPSCQueue* q);

@@ -46,7 +46,7 @@ static Error ESUCCESS = {
 typedef Vec*GetBuff(size_t);
 
 inline size_t error_size(Error* e) {
-    return sizeof(int) + sizeof(ConnID) + sizeof(int) + KEY_SIZE + strlen(e->msg);
+    return KEY_SIZE + sizeof(e->r) + sizeof(size_t) + strlen(e->msg);
 }
 
 int marshal_error(

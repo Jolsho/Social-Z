@@ -46,6 +46,7 @@ typedef struct {
 } BufferStore;
 BufferCaps* default_caps();
 BufferStore* new_buffer_store(BufferCaps*);
+void delete_buffer_store(BufferStore* bs);
 Vec* grab_buff(BufferStore* bs, uint16_t size);
 void put_buff(BufferStore* bs, Vec* v);
 

@@ -28,7 +28,10 @@ static inline size_t vec_raw_len(Vec* v) { return v->len; };
 static inline size_t vec_remaining(Vec* v) { return v->len - (v->c - v->b); }
 
 static inline bool vec_read(Vec* src, void* dst, size_t n) {
-    if (((src->c - src->b) - src->len) < n) return false;
+    size_t offset = src->c - src->b;
+    if (offset > src->len || n > src->len - offset) {
+        return false;
+    }
     memcpy(dst, src->c, n);
     src->c += n;
     return true;

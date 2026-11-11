@@ -13,6 +13,9 @@
 
 BufferCaps* default_caps() {
     BufferCaps* caps = malloc(sizeof(BufferCaps));
+    if (!caps) {
+        return NULL;
+    }
 
     caps->xxs = 16;
     caps->xs  = 16;
@@ -27,23 +30,17 @@ BufferCaps* default_caps() {
 }
 
 
-static void buffer_store_init_bucket(
-    BufferStore* bs,
-    int idx,
-    size_t capacity
-) {
-    bs->buffers_[idx] = malloc(sizeof(Vec*) * capacity);
-    bs->sizes[idx] = 0;
-    bs->capacities[idx] = capacity;
-}
-
-
 BufferStore* new_buffer_store(BufferCaps* caps)
 {
     BufferStore* bs = calloc(1, sizeof(BufferStore));
 
     if (!caps) {
         caps = default_caps();
+    }
+    if (!bs || !caps) {
+        free(bs);
+        free(caps);
+        return NULL;
     }
 
     bs->sizes_[0] = BUFF_XXS;
@@ -56,24 +53,25 @@ BufferStore* new_buffer_store(BufferCaps* caps)
     bs->sizes_[7] = BUFF_SU;
 
 
-    bs->buffers_ = calloc(
-        BUFFER_SIZE_CNT,
-        sizeof(Vec**)
-    );
-
-
-    buffer_store_init_bucket(bs, 0, caps->xxs);
-    buffer_store_init_bucket(bs, 1, caps->xs);
-    buffer_store_init_bucket(bs, 2, caps->s);
-    buffer_store_init_bucket(bs, 3, caps->m);
-    buffer_store_init_bucket(bs, 4, caps->l);
-    buffer_store_init_bucket(bs, 5, caps->xl);
-    buffer_store_init_bucket(bs, 6, caps->xxl);
-    buffer_store_init_bucket(bs, 7, caps->su);
-
-
+    const size_t capacities[] = {
+        caps->xxs, caps->xs, caps->s, caps->m, caps->l, caps->xl, caps->xxl, caps->su,
+    };
     free(caps);
-
+    bs->buffers_ = calloc(BUFFER_SIZE_CNT, sizeof(*bs->buffers_));
+    if (!bs->buffers_) {
+        free(bs);
+        return NULL;
+    }
+    for (size_t i = 0; i < BUFFER_SIZE_CNT; i++) {
+        bs->capacities[i] = capacities[i];
+        if (capacities[i]) {
+            bs->buffers_[i] = calloc(capacities[i], sizeof(Vec*));
+            if (!bs->buffers_[i]) {
+                delete_buffer_store(bs);
+                return NULL;
+            }
+        }
+    }
     return bs;
 }
 
@@ -90,8 +88,15 @@ Vec* grab_buff(BufferStore* bs, uint16_t size)
 
             if (bs->sizes[i] == 0) {
                 Vec* v = calloc(1, sizeof(Vec));
+                if (!v) {
+                    return NULL;
+                }
 
                 v->b = malloc(size);
+                if (!v->b) {
+                    free(v);
+                    return NULL;
+                }
                 v->cap = size;
                 v->len = 0;
                 v->c = v->b;
@@ -108,6 +113,20 @@ Vec* grab_buff(BufferStore* bs, uint16_t size)
     }
 
     return NULL;
+}
+
+void delete_buffer_store(BufferStore* bs) {
+    if (!bs) {
+        return;
+    }
+    for (size_t i = 0; i < BUFFER_SIZE_CNT; i++) {
+        for (size_t j = 0; j < bs->sizes[i]; j++) {
+            free_vec(bs->buffers_[i][j]);
+        }
+        free(bs->buffers_[i]);
+    }
+    free(bs->buffers_);
+    free(bs);
 }
 
 

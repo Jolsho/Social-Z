@@ -10,22 +10,43 @@
 #include <memory.h>
 
 LMDB* new_lmdb(const char* path, size_t map_size) {
-    LMDB* db = (LMDB*)malloc(sizeof(LMDB));
+    LMDB* db = calloc(1, sizeof(*db));
+    if (!db) {
+        return NULL;
+    }
+    if (mdb_env_create(&db->env_) != 0 ||
+        (map_size && mdb_env_set_mapsize(db->env_, map_size) != 0) ||
+        mdb_env_open(db->env_, path, 0, 0600) != 0) {
+        goto failed;
+    }
 
-    assert(mdb_env_create(&db->env_) == 0);
-    assert(mdb_env_set_mapsize(db->env_, map_size) == 0);
-    assert(mdb_env_open(db->env_, path, 0, 0600) == 0);
+    MDB_txn* txn;
+    if (mdb_txn_begin(db->env_, NULL, 0, &txn) != 0) {
+        goto failed;
+    }
+    if (mdb_dbi_open(txn, NULL, 0, &db->dbi_) != 0) {
+        mdb_txn_abort(txn);
+        goto failed;
+    }
+    if (mdb_txn_commit(txn) == 0) {
+        return db;
+    }
 
-    MDB_txn* trx = start_txn(db);
-    assert(mdb_dbi_open(trx, NULL, 0, &db->dbi_) == 0);
-    end_txn(db, trx, 0);
-
-    return db;
+failed:
+    if (db->env_) {
+        mdb_env_close(db->env_);
+    }
+    free(db);
+    return NULL;
 }
 
 void close_lmdb(LMDB* db) {
+    if (!db) {
+        return;
+    }
     mdb_dbi_close(db->env_, db->dbi_);
     mdb_env_close(db->env_);
+    free(db);
 }
 
 MDB_txn* start_txn(LMDB* db) { 
