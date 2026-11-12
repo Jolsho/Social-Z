@@ -41,6 +41,7 @@ struct BlobStore {
     int dir_fd = -1;
     size_t session_limit = 0;
     uint64_t byte_limit = 0;
+    uint64_t max_put_bytes = 8ULL * 1024 * 1024 * 1024;
     uint64_t stored_bytes = 0;
     uint64_t reserved_bytes = 0;
     std::unordered_map<ConnID, BlobSession> sessions;
@@ -58,7 +59,7 @@ struct BlobReply {
 };
 
 bool open_blob_store(BlobStore& store, const std::string& root,
-                     size_t session_limit, uint64_t byte_limit);
+                     size_t session_limit, uint64_t byte_limit, uint64_t max_put_bytes);
 void expire_blobs(BlobStore& store);
 
 // The actor takes ownership of the reply buffer and descriptor.

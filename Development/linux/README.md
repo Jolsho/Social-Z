@@ -41,6 +41,10 @@ owner_public_key = OWNER_PUBLIC_KEY_HEX
 ```
 
 Use a 64-character hex public key and stop the process with SIGINT or SIGTERM.
+Optional `max_put_bytes` and `disk_quota_bytes` settings take decimal byte counts.
+They default to 8 GiB per PUT and 512 MiB of total storage, respectively.
+Set the disk quota high enough for stored bodies and uploads in progress.
+A replacement needs space for both bodies until the new one is committed.
 
 ## Tests
 

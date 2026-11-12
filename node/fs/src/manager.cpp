@@ -62,7 +62,7 @@ FS::FS(Actor* chans, FSConfig* conf) :
         locals_.insert(conf->local_owners[i]);
     }
     if (!open_blob_store(blobs_, fs_root_ + "/blobs",
-                         conf->concurrent_sessions, conf->allotted_space)) {
+                         conf->concurrent_sessions, conf->allotted_space, conf->max_put_bytes)) {
         return;
     }
 

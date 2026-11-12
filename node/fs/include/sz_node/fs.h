@@ -17,10 +17,11 @@ typedef struct FSConfig {
     size_t      msgs_cap;
     size_t      map_size;
     size_t      concurrent_sessions;
-    size_t      allotted_space;
+    uint64_t    allotted_space;
     const char* data_dir; // Optional base directory. NULL uses the node's normal data path.
     const Key*  local_owners; // Copied at startup.
     size_t      local_owner_count;
+    uint64_t    max_put_bytes; // Zero uses the 8 GiB default.
 } FSConfig;
 
 // Internal RPC actor messages. One active blob request per nonzero Msg.id.

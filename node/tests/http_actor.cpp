@@ -268,7 +268,8 @@ static void check_executable(const char* executable, const char* data_dir, const
     auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
     std::ofstream config(config_path);
     config << "http_port = 0\ndata_dir = " << data_dir
-           << "\nowner_public_key = " << owner_hex << '\n';
+           << "\nowner_public_key = " << owner_hex
+           << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n";
     config.close();
     assert(config);
 

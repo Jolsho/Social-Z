@@ -39,6 +39,7 @@ struct BlobActorTest {
             .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
             .concurrent_sessions = 4, .allotted_space = 128 * 1024,
             .data_dir = root, .local_owners = owners.data(), .local_owner_count = owners.size(),
+            .max_put_bytes = 64 * 1024,
         };
         fs = start_fs(actor, &config);
         assert(fs);
@@ -193,6 +194,11 @@ static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPa
     test.exchange(FS_BLOB_RELEASE, 9);
     test.request(large, 11);
     test.exchange(FS_BLOB_ABORT, 11);
+
+    // The PUT ceiling is independent of the space available for staging.
+    large.data.blob.ciphertext_size++;
+    assert(sign_blob_request(&large, &keys.priv) == 0);
+    expect_put_status(test.request(large, 11, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
     expect_get(test, update, 9, replacement);
 }
 

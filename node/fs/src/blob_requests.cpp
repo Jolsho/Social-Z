@@ -9,11 +9,11 @@
 #include <cerrno>
 #include <filesystem>
 #include <fcntl.h>
+#include <limits>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
-static constexpr uint64_t MAX_BLOB_SIZE = 64 * 1024 * 1024;
 static constexpr auto BLOB_IDLE_TIMEOUT = std::chrono::seconds(60);
 
 BlobSession::~BlobSession() {
@@ -32,10 +32,13 @@ BlobStore::~BlobStore() {
 }
 
 bool open_blob_store(BlobStore& store, const std::string& root,
-                     size_t session_limit, uint64_t byte_limit) {
+                     size_t session_limit, uint64_t byte_limit, uint64_t max_put_bytes) {
     store.root = root;
     store.session_limit = session_limit;
     store.byte_limit = byte_limit;
+    if (max_put_bytes) {
+        store.max_put_bytes = max_put_bytes;
+    }
 
     std::filesystem::create_directories(root);
     for (const auto& entry : std::filesystem::directory_iterator(root)) {
@@ -202,7 +205,10 @@ static std::optional<BlobReply> begin_blob(
 
     if (request.kind == REQUEST_BLOB_PUT) {
         uint64_t size = blob.ciphertext_size;
-        if (size > MAX_BLOB_SIZE || store.sessions.size() >= store.session_limit ||
+        // The stored file includes its hash prefix. Keep the total representable by off_t.
+        if (size > store.max_put_bytes ||
+            size > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - HASH_SIZE ||
+            store.sessions.size() >= store.session_limit ||
             store.stored_bytes > store.byte_limit ||
             store.reserved_bytes > store.byte_limit - store.stored_bytes ||
             HASH_SIZE + size > store.byte_limit - store.stored_bytes - store.reserved_bytes) {

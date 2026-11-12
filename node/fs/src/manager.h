@@ -26,7 +26,7 @@ class FS {
 private:
 
     size_t                      total_fs_size = 0;
-    size_t                      allotted_space = 0;
+    uint64_t                    allotted_space = 0;
 
     const std::string           fs_root_;
     static constexpr size_t     PATH_PARTS = 4;

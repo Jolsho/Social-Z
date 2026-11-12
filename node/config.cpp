@@ -19,6 +19,15 @@ static std::string_view trim(std::string_view value) {
     return value.substr(first, value.find_last_not_of(whitespace) - first + 1);
 }
 
+static bool read_byte_limit(std::string_view value, uint64_t& limit) {
+    if (limit || value.empty()) {
+        return false;
+    }
+    const char* end = value.data() + value.size();
+    auto result = std::from_chars(value.data(), end, limit);
+    return result.ec == std::errc{} && result.ptr == end && limit;
+}
+
 bool load_node_config(const char* path, NodeConfig& config) {
     std::ifstream file(path);
     if (!file) {
@@ -28,6 +37,8 @@ bool load_node_config(const char* path, NodeConfig& config) {
 
     bool has_port = false;
     bool has_owner = false;
+    uint64_t disk_quota = 0;
+    uint64_t max_put_bytes = 0;
     size_t line_number = 0;
     for (std::string line; std::getline(file, line);) {
         line_number++;
@@ -55,6 +66,10 @@ bool load_node_config(const char* path, NodeConfig& config) {
                                       nullptr, nullptr, nullptr) == 0) {
                 has_owner = true;
                 continue;
+            } else if (key == "disk_quota_bytes" && read_byte_limit(value, disk_quota)) {
+                continue;
+            } else if (key == "max_put_bytes" && read_byte_limit(value, max_put_bytes)) {
+                continue;
             }
         }
 
@@ -70,8 +85,9 @@ bool load_node_config(const char* path, NodeConfig& config) {
     config.http_enabled = true;
     config.fs = FSConfig{
         .msgs_cap = 64, .map_size = 16 * 1024 * 1024,
-        .concurrent_sessions = 16, .allotted_space = 512 * 1024 * 1024,
+        .concurrent_sessions = 16, .allotted_space = disk_quota ? disk_quota : 512 * 1024 * 1024,
         .data_dir = config.data_dir.c_str(), .local_owners = &config.owner, .local_owner_count = 1,
+        .max_put_bytes = max_put_bytes,
     };
     return true;
 #else
