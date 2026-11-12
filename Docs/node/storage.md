@@ -22,6 +22,10 @@ The ciphertext follows as a continuous stream.
 An absent blob returns the shared GET status as the entire response body.
 PUT replies carry the shared PUT status directly.
 
+In a Linux Debug loopback benchmark, 16 simultaneous PUTs filled all 16 FS sessions and nearly all small GET lookups were rejected.
+At eight PUTs, GET lookup p95 was at most 2 ms, with occasional waits of up to 76 ms.
+The HTTP health check stayed below 0.4 ms at p95 across all runs.
+
 ## Transfers
 
 A session tracks a file transfer.

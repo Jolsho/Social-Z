@@ -49,7 +49,7 @@ struct BlobRequestState {
     size_t header_limit = REQUEST_HEADER_SIZE;
     RequestKind kind{};
     uint64_t remaining = 0;
-    Vec* chunk = nullptr;
+    Vec* upload_buffer = nullptr;
     bool started = false;
     bool ended = false; // FS rejected the request or the final operation has been sent.
     bool in_flight = false;
@@ -92,7 +92,7 @@ struct HttpServer {
             if (connection.fd >= 0) {
                 close(connection.fd);
             }
-            put_buff(buffers, connection.blob.chunk);
+            put_buff(buffers, connection.blob.upload_buffer);
         }
         if (listener >= 0) {
             close(listener);
@@ -108,6 +108,14 @@ static bool read_http_request(HttpConnection& connection) {
     char bytes[READ_SIZE];
     bool capped = !connection.headers_done || connection.blob.kind != REQUEST_BLOB_PUT;
     size_t available = capped ? MAX_REQUEST_BYTES - connection.received : sizeof(bytes);
+    if (const Vec* upload = connection.blob.upload_buffer) {
+        // Decoded body bytes cannot exceed the number of socket bytes read here.
+        available = std::min(available, upload->cap - upload->len);
+    }
+    if (!available) {
+        return true;
+    }
+
     ssize_t n = recv(connection.fd, bytes, std::min(available, sizeof(bytes)), 0);
     if (n <= 0) {
         return n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK);
@@ -179,10 +187,11 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
         vec_write(data, blob.header.data(), blob.header_size);
         code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
         blob.started = true;
-    } else if (blob.chunk) {
+    } else if (blob.upload_buffer && blob.upload_buffer->len &&
+               (connection.request_done || blob.upload_buffer->len == blob.upload_buffer->cap)) {
         code = FS_BLOB_DATA;
-        data = blob.chunk;
-        blob.chunk = nullptr;
+        data = blob.upload_buffer;
+        blob.upload_buffer = nullptr;
     } else if (connection.request_done) {
         code = FS_BLOB_END;
         blob.ended = true;
@@ -247,7 +256,13 @@ static void handle_blob_reply(HttpServer& server, Msg& msg) {
         // The buffer return and reply use separate queues and can arrive in either order.
         blob.waiting_reply = !blob.got_reply &&
             (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED || msg.code == FS_BLOB_OPENED);
-        put_buff(server.buffers, msg.data);
+        if (msg.code == FS_BLOB_DATA && connection.fd >= 0 &&
+            !connection.request_done && connection.response.empty()) {
+            // FS already reset the buffer cursor. Refill it on the next socket read.
+            blob.upload_buffer = msg.data;
+        } else {
+            put_buff(server.buffers, msg.data);
+        }
         msg.data = nullptr;
     } else if (msg.from == ACTOR_FS) {
         blob.got_reply = true;
@@ -262,11 +277,12 @@ static void handle_blob_reply(HttpServer& server, Msg& msg) {
 static bool update_socket_interest(HttpServer& server, ConnID id, HttpConnection& connection) {
     const BlobRequestState& blob = connection.blob;
     bool put_ready = blob.kind == REQUEST_BLOB_PUT && blob.header_size == blob.header_limit;
+    bool buffer_full = blob.upload_buffer && blob.upload_buffer->len == blob.upload_buffer->cap;
     uint32_t events = 0;
     if (!connection.response.empty() || connection.download.fd >= 0) {
         events = EPOLLOUT;
     } else if (!connection.request_done && !blob.in_flight && !blob.waiting_reply &&
-               !blob.chunk && (blob.started || !put_ready)) {
+               !buffer_full && (blob.started || !put_ready)) {
         events = READ_EVENTS;
     }
     if (events == connection.events) {
@@ -375,7 +391,7 @@ static void* poll_http(void* context) {
             const BlobRequestState& blob = connection.blob;
             if (connection.fd < 0 && !blob.in_flight && !blob.waiting_reply &&
                 (!blob.started || blob.ended)) {
-                put_buff(server->buffers, blob.chunk);
+                put_buff(server->buffers, blob.upload_buffer);
                 it = server->connections.erase(it);
             } else {
                 ++it;
@@ -500,10 +516,10 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
             return -1;
         }
         if (size) {
-            if (!blob.chunk) {
-                blob.chunk = grab_buff(connection.buffers, READ_SIZE);
+            if (!blob.upload_buffer) {
+                blob.upload_buffer = grab_buff(connection.buffers, BUFF_SU);
             }
-            if (!blob.chunk || !vec_write(blob.chunk, bytes, size)) {
+            if (!blob.upload_buffer || !vec_write(blob.upload_buffer, bytes, size)) {
                 connection.response = FAILED;
                 return -1;
             }

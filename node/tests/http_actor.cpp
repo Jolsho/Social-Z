@@ -6,6 +6,7 @@
 #include "sz_node/http.h"
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
+#include "sz_common/buffers.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <cassert>
@@ -50,6 +51,15 @@ static void send_request(int fd, std::string_view bytes) {
         assert(n > 0);
         bytes.remove_prefix(n);
     }
+}
+
+static void send_http_chunk(int fd, std::string_view bytes) {
+    char length[32];
+    int size = std::snprintf(length, sizeof(length), "%zx\r\n", bytes.size());
+    assert(size > 0 && static_cast<size_t>(size) < sizeof(length));
+    send_request(fd, {length, static_cast<size_t>(size)});
+    send_request(fd, bytes);
+    send_request(fd, "\r\n");
 }
 
 static std::string read_response(int fd) {
@@ -181,16 +191,28 @@ static void check_download(uint16_t port, const Key& owner, const HashT& label,
     assert(std::string_view(response).substr(HASH_SIZE + sizeof(size)) == original);
 }
 
-static void check_upload(uint16_t port, const std::filesystem::path& store, const KeyPair& owner) {
+static void check_upload(uint16_t port, const std::filesystem::path& store, const KeyPair& owner,
+                         Actor* rpc = nullptr) {
     const HashT label{{7}};
     std::string bytes(600 * 1024, '\0');
     randombytes_buf(bytes.data(), bytes.size());
     std::string header = put_header(owner, label, bytes);
     int fd = connect_http(port);
-    size_t split = header.size() - BLOB_PUT_REQUEST_SIZE / 2;
-    send_request(fd, std::string_view(header).substr(0, split));
-    send_request(fd, std::string_view(header).substr(split));
-    send_request(fd, bytes);
+    if (rpc) {
+        send_request(fd, "POST /social HTTP/1.1\r\nHost: localhost\r\n"
+                         "Transfer-Encoding: chunked\r\n\r\n");
+        auto request = std::string_view(header).substr(header.size() - BLOB_PUT_REQUEST_SIZE);
+        send_http_chunk(fd, request.substr(0, 2));
+        send_http_chunk(fd, request.substr(2));
+        send_http_chunk(fd, std::string_view(bytes).substr(0, 7777));
+        send_http_chunk(fd, std::string_view(bytes).substr(7777));
+        send_request(fd, "0\r\n\r\n");
+    } else {
+        size_t split = header.size() - BLOB_PUT_REQUEST_SIZE / 2;
+        send_request(fd, std::string_view(header).substr(0, split));
+        send_request(fd, std::string_view(header).substr(split));
+        send_request(fd, bytes);
+    }
     std::string reply = read_response(fd);
     assert(reply.starts_with("HTTP/1.1 200 OK\r\n"));
     size_t body = reply.find("\r\n\r\n");
@@ -199,6 +221,14 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     BlobPutStatus status;
     assert(parse_blob_put_response(&status, reinterpret_cast<const uint8_t*>(reply.data() + body),
                                    reply.size() - body) == 0 && status == BLOB_PUT_STORED);
+    if (rpc) {
+        auto* stats = poll_telemetry(rpc);
+        // Count the PUT header and END, one message per batch, and the preceding GET's messages.
+        size_t put_messages = 2 + (bytes.size() + BUFF_SU - 1) / BUFF_SU;
+        assert(stats && stats->out.work.dropped == 0);
+        assert(stats->out.work.accepted >= put_messages &&
+               stats->out.work.accepted <= put_messages + 2);
+    }
     check_download(port, owner.pub, label, bytes);
 
     std::string replacement(bytes.size(), 'x');
@@ -378,7 +408,7 @@ int main(int argc, char** argv) {
     assert(setsockopt(slow_get, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) == 0);
     close(slow_get);
 
-    check_upload(port, store, owner);
+    check_upload(port, store, owner, rpc);
 
     stop(node);
     router.join();
