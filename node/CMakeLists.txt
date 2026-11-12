@@ -54,7 +54,7 @@ target_link_libraries(node PRIVATE common liblmdb sqlite blst)
 
 if(HTTP)
     find_package(Threads REQUIRED)
-    target_sources(node PRIVATE http/src/server.cpp)
+    target_sources(node PRIVATE http/src/server.cpp http/src/download.cpp)
     target_include_directories(node PUBLIC http/include)
     target_link_libraries(node PRIVATE llhttp_static Threads::Threads)
 endif()

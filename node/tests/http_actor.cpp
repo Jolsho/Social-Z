@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <endian.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -29,9 +30,12 @@
 #include <thread>
 #include <unistd.h>
 
-static int connect_http(uint16_t port) {
+static int connect_http(uint16_t port, int receive_buffer = 0) {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0);
+    if (receive_buffer) {
+        assert(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &receive_buffer, sizeof(receive_buffer)) == 0);
+    }
     timeval timeout{.tv_sec = 2};
     assert(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
     sockaddr_in addr{.sin_family = AF_INET, .sin_port = htons(port),
@@ -117,9 +121,69 @@ static void wait_for_stage(const std::filesystem::path& store, bool expected) {
     assert(false && "unexpected FS staging state");
 }
 
+static int request_blob(uint16_t port, const Key& owner, const HashT& label,
+                        int receive_buffer = 0) {
+    Request request{};
+    request.kind = REQUEST_BLOB_GET;
+    request.data.blob = BlobRequest{.owner = owner, .label = label};
+    uint8_t header[BLOB_GET_REQUEST_SIZE];
+    assert(marshal_blob_request(header, &request) == sizeof(header));
+    std::string http = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
+    http += std::to_string(sizeof(header)) + "\r\n\r\n";
+
+    int fd = connect_http(port, receive_buffer);
+    send_request(fd, http);
+    send_request(fd, {reinterpret_cast<const char*>(header), 2});
+    send_request(fd, {reinterpret_cast<const char*>(header + 2), sizeof(header) - 2});
+    return fd;
+}
+
+static std::string get_blob(uint16_t port, const Key& owner, const HashT& label) {
+    auto response = read_response(request_blob(port, owner, label));
+    assert(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    size_t body = response.find("\r\n\r\n");
+    assert(body != std::string::npos);
+    std::string bytes = response.substr(body + 4);
+    std::string length = "\r\nContent-Length: " + std::to_string(bytes.size());
+    assert(std::string_view(response).substr(0, body).ends_with(length));
+    return bytes;
+}
+
+static void seed_large_blob(const std::filesystem::path& store, const Key& owner,
+                            const HashT& label, uint64_t size) {
+    std::filesystem::create_directories(store);
+    HashT locator;
+    blob_locator(&locator, &label, &owner);
+    char name[2 * HASH_SIZE + 1];
+    sodium_bin2hex(name, sizeof(name), locator.b, HASH_SIZE);
+
+    // The slow-receiver test reads the size and disconnects before verifying the payload.
+    HashT hash{};
+    std::ofstream file(store / name, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(hash.b), HASH_SIZE);
+    file.close();
+    assert(file);
+    std::filesystem::resize_file(store / name, HASH_SIZE + size);
+}
+
+static void check_download(uint16_t port, const Key& owner, const HashT& label,
+                           std::string_view original) {
+    auto response = get_blob(port, owner, label);
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, reinterpret_cast<const uint8_t*>(original.data()), original.size());
+    HashT hash = hash_finalize(&hasher);
+
+    uint64_t size;
+    assert(response.size() == HASH_SIZE + sizeof(size) + original.size());
+    assert(memcmp(response.data(), hash.b, HASH_SIZE) == 0);
+    memcpy(&size, response.data() + HASH_SIZE, sizeof(size));
+    assert(be64toh(size) == original.size());
+    assert(std::string_view(response).substr(HASH_SIZE + sizeof(size)) == original);
+}
+
 static void check_upload(uint16_t port, const std::filesystem::path& store, const KeyPair& owner) {
     const HashT label{{7}};
-    std::string bytes(48 * 1024, '\0');
+    std::string bytes(600 * 1024, '\0');
     randombytes_buf(bytes.data(), bytes.size());
     std::string header = put_header(owner, label, bytes);
     int fd = connect_http(port);
@@ -135,6 +199,7 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     BlobPutStatus status;
     assert(parse_blob_put_response(&status, reinterpret_cast<const uint8_t*>(reply.data() + body),
                                    reply.size() - body) == 0 && status == BLOB_PUT_STORED);
+    check_download(port, owner.pub, label, bytes);
 
     std::string replacement(bytes.size(), 'x');
     int abandoned = connect_http(port);
@@ -157,6 +222,14 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     file.seekg(HASH_SIZE);
     std::string stored{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     assert(stored == bytes);
+
+    check_download(port, owner.pub, label, bytes);
+    auto missing = get_blob(port, owner.pub, HashT{{8}});
+    assert(missing.size() == BLOB_GET_RESPONSE_SIZE);
+    BlobGetStatus get_status;
+    assert(parse_blob_get_response(
+        &get_status, reinterpret_cast<const uint8_t*>(missing.data()),
+        BLOB_GET_RESPONSE_SIZE) == 0 && get_status == BLOB_GET_NOT_FOUND);
 }
 
 static void check_executable(const char* executable, const char* data_dir, const KeyPair& owner) {
@@ -213,6 +286,10 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    auto store = std::filesystem::path(data_dir) / "fs/f_tree/blobs";
+    HashT large_label{{9}};
+    constexpr uint64_t large_size = 5ULL * 1024 * 1024 * 1024;
+    seed_large_blob(store, owner.pub, large_label, large_size);
     SZT* node = new_sz();
     assert(node);
     ActorConfig config = default_actor_config(ACTOR_RPC, 8);
@@ -227,7 +304,7 @@ int main(int argc, char** argv) {
     assert(fs);
     FSConfig storage{
         .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
-        .concurrent_sessions = 2, .allotted_space = 256 * 1024,
+        .concurrent_sessions = 2, .allotted_space = large_size + 2 * 1024 * 1024,
         .data_dir = data_dir, .local_owners = &owner.pub, .local_owner_count = 1,
     };
     ActorThread* fs_thread = start_fs(fs, &storage);
@@ -277,7 +354,31 @@ int main(int argc, char** argv) {
     send_request(unknown, "POST /unknown HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert(read_response(unknown).starts_with("HTTP/1.1 404 "));
 
-    check_upload(port, std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
+    int slow_get = request_blob(port, owner.pub, large_label, 4096);
+    std::string start;
+    size_t body = std::string::npos;
+    while (body == std::string::npos || start.size() < body + 4 + HASH_SIZE + sizeof(uint64_t)) {
+        char bytes[128];
+        ssize_t n = recv(slow_get, bytes, sizeof(bytes), 0);
+        assert(n > 0);
+        start.append(bytes, n);
+        body = start.find("\r\n\r\n");
+    }
+    assert(start.starts_with("HTTP/1.1 200 OK\r\n"));
+    std::string length = "\r\nContent-Length: " +
+                         std::to_string(large_size + HASH_SIZE + sizeof(uint64_t));
+    assert(std::string_view(start).substr(0, body).ends_with(length));
+    uint64_t size;
+    memcpy(&size, start.data() + body + 4 + HASH_SIZE, sizeof(size));
+    assert(be64toh(size) == large_size);
+    fast = connect_http(port);
+    send_request(fast, probe);
+    assert(read_response(fast).starts_with("HTTP/1.1 200 OK\r\n"));
+    linger reset{.l_onoff = 1, .l_linger = 0};
+    assert(setsockopt(slow_get, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) == 0);
+    close(slow_get);
+
+    check_upload(port, store, owner);
 
     stop(node);
     router.join();

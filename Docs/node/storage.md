@@ -15,8 +15,12 @@ The internal RPC route supports GET, PUT, and DELETE for configured local owners
 FS derives the filename from the request label and the owner's public key.
 PUT and DELETE require an owner signature.
 PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.
-GET returns bounded chunks with the whole ciphertext hash on each chunk and the total size on the first.
-The RPC route is available to the actor harness. Proxy ingress and username lookup are still pending.
+The loopback HTTP actor accepts GET and PUT request bodies at `POST /social`.
+For GET, FS opens the blob and HTTP streams from the file descriptor.
+A successful HTTP GET body starts with the ciphertext hash and a big-endian 64-bit ciphertext size.
+The ciphertext follows as a continuous stream.
+An absent blob returns the shared GET status as the entire response body.
+PUT replies carry the shared PUT status directly.
 
 ## Transfers
 

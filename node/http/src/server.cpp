@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "download.h"
 #include "sz_node/http.h"
 #include "sz_node/fs.h"
 #include "sz_node/utils/shutdown.h"
@@ -13,6 +14,9 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <endian.h>
 #include <cstring>
 #include <memory>
 #include <netinet/in.h>
@@ -38,18 +42,16 @@ static constexpr std::string_view TOO_LARGE =
     "HTTP/1.1 413 Content Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 static constexpr std::string_view FAILED =
     "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
-static constexpr std::string_view PUT_RESPONSE =
-    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n"
-    "Content-Length: 6\r\n\r\n";
-static_assert(BLOB_PUT_RESPONSE_SIZE == 6);
 
-struct Upload {
+struct BlobRequestState {
     std::array<uint8_t, BLOB_PUT_REQUEST_SIZE> header;
     size_t header_size = 0;
+    size_t header_limit = REQUEST_HEADER_SIZE;
+    RequestKind kind{};
     uint64_t remaining = 0;
     Vec* chunk = nullptr;
     bool started = false;
-    bool ended = false; // END or ABORT sent, or FS already rejected the upload.
+    bool ended = false; // FS rejected the request or the final operation has been sent.
     bool in_flight = false;
     bool waiting_reply = false;
     bool got_reply = false;
@@ -64,10 +66,11 @@ struct HttpConnection {
     size_t received = 0;
     bool headers_done = false;
     bool request_done = false;
-    bool is_upload = false;
+    bool is_blob = false;
     BufferStore* buffers = nullptr;
-    Upload upload;
-    std::array<char, PUT_RESPONSE.size() + BLOB_PUT_RESPONSE_SIZE> put_response;
+    BlobRequestState blob;
+    BlobDownload download;
+    std::array<char, 160> response_bytes;
     std::string_view response;
     Clock::time_point deadline = Clock::now() + CONNECTION_TIMEOUT;
 };
@@ -89,7 +92,7 @@ struct HttpServer {
             if (connection.fd >= 0) {
                 close(connection.fd);
             }
-            put_buff(buffers, connection.upload.chunk);
+            put_buff(buffers, connection.blob.chunk);
         }
         if (listener >= 0) {
             close(listener);
@@ -103,7 +106,7 @@ struct HttpServer {
 
 static bool read_http_request(HttpConnection& connection) {
     char bytes[READ_SIZE];
-    bool capped = !connection.headers_done || !connection.is_upload;
+    bool capped = !connection.headers_done || connection.blob.kind != REQUEST_BLOB_PUT;
     size_t available = capped ? MAX_REQUEST_BYTES - connection.received : sizeof(bytes);
     ssize_t n = recv(connection.fd, bytes, std::min(available, sizeof(bytes)), 0);
     if (n <= 0) {
@@ -113,7 +116,7 @@ static bool read_http_request(HttpConnection& connection) {
     connection.received += n;
     connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
     llhttp_errno_t result = llhttp_execute(&connection.parser, bytes, n);
-    if (result == HPE_OK && (!connection.headers_done || !connection.is_upload) &&
+    if (result == HPE_OK && connection.blob.kind != REQUEST_BLOB_PUT &&
         connection.received == MAX_REQUEST_BYTES) {
         connection.response = TOO_LARGE;
     } else if (result != HPE_OK && !connection.request_done && connection.response.empty()) {
@@ -124,31 +127,48 @@ static bool read_http_request(HttpConnection& connection) {
 
 static bool write_http_response(HttpConnection& connection) {
     auto& response = connection.response;
+    if (response.empty()) {
+        uint64_t before = connection.download.sent;
+        bool keep = write_blob_download(connection.fd, connection.download);
+        if (connection.download.sent != before) {
+            connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
+        }
+        return keep;
+    }
+
     ssize_t n = send(connection.fd, response.data(), response.size(), MSG_NOSIGNAL);
     if (n <= 0) {
         return n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK);
     }
     response.remove_prefix(n);
-    return !response.empty();
+    connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
+    return !response.empty() || connection.download.fd >= 0;
 }
 
-static void submit_upload_step(HttpServer& server, ConnID id, HttpConnection& connection) {
-    Upload& upload = connection.upload;
-    if (upload.in_flight || upload.waiting_reply || upload.ended ||
+static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& connection) {
+    BlobRequestState& blob = connection.blob;
+    if (blob.in_flight || blob.waiting_reply || blob.ended ||
         !msg_has_room(server.outgoing, PRIORITY_WORK)) {
         return;
     }
 
     int code;
     Vec* data = nullptr;
-    if (connection.fd < 0 || !connection.response.empty()) {
-        if (!upload.started) {
+    bool get = blob.kind == REQUEST_BLOB_GET;
+    if (get && blob.started) {
+        if (connection.fd >= 0) {
+            return;
+        }
+        code = FS_BLOB_RELEASE;
+        blob.ended = true;
+    } else if (connection.fd < 0 || !connection.response.empty()) {
+        if (!blob.started) {
             return;
         }
         code = FS_BLOB_ABORT;
-        upload.ended = true;
-    } else if (!upload.started) {
-        if (upload.header_size != upload.header.size()) {
+        blob.ended = true;
+    } else if (!blob.started) {
+        if (blob.header_size != blob.header_limit || (get && !connection.request_done)) {
             return;
         }
         data = grab_buff(server.buffers, BUFF_XXS);
@@ -156,16 +176,16 @@ static void submit_upload_step(HttpServer& server, ConnID id, HttpConnection& co
             connection.response = FAILED;
             return;
         }
-        vec_write(data, upload.header.data(), upload.header.size());
-        code = FS_BLOB_REQUEST;
-        upload.started = true;
-    } else if (upload.chunk) {
+        vec_write(data, blob.header.data(), blob.header_size);
+        code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
+        blob.started = true;
+    } else if (blob.chunk) {
         code = FS_BLOB_DATA;
-        data = upload.chunk;
-        upload.chunk = nullptr;
+        data = blob.chunk;
+        blob.chunk = nullptr;
     } else if (connection.request_done) {
         code = FS_BLOB_END;
-        upload.ended = true;
+        blob.ended = true;
     } else {
         return;
     }
@@ -174,46 +194,79 @@ static void submit_upload_step(HttpServer& server, ConnID id, HttpConnection& co
         .too = ACTOR_FS, .from = ACTOR_RPC, .reliable = true, .id = id,
         .code = code, .priority = PRIORITY_WORK, .data = data,
     };
-    upload.in_flight = true;
+    blob.in_flight = true;
 }
 
-static void handle_upload_reply(HttpServer& server, Msg& msg) {
+static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
+    bool get = connection.blob.kind == REQUEST_BLOB_GET;
+    bool opened = get && msg.code == FS_BLOB_OPENED;
+    size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
+    uint64_t length = metadata_size;
+    if (opened && msg.data && msg.data->len == sizeof(FSBlobRead) && msg.owned_fd) {
+        auto& download = connection.download;
+        memcpy(&download.file, msg.data->b, sizeof(download.file));
+        download.fd = msg_take_fd(&msg);
+        metadata_size = HASH_SIZE + sizeof(uint64_t);
+        length = metadata_size + download.file.size;
+    } else if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len != metadata_size) {
+        connection.response = FAILED;
+        return;
+    }
+
+    auto& bytes = connection.response_bytes;
+    int header = std::snprintf(bytes.data(), bytes.size(),
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n"
+        "Content-Length: %llu\r\n\r\n", static_cast<unsigned long long>(length));
+    if (header < 0 || static_cast<size_t>(header) + metadata_size > bytes.size()) {
+        connection.download.close_file();
+        connection.response = FAILED;
+        return;
+    }
+
+    char* body = bytes.data() + header;
+    if (opened) {
+        const FSBlobRead& file = connection.download.file;
+        uint64_t size = htobe64(file.size);
+        memcpy(body, file.hash.b, HASH_SIZE);
+        memcpy(body + HASH_SIZE, &size, sizeof(size));
+    } else {
+        memcpy(body, msg.data->b, metadata_size);
+    }
+    connection.response = {bytes.data(), static_cast<size_t>(header) + metadata_size};
+}
+
+static void handle_blob_reply(HttpServer& server, Msg& msg) {
     auto it = server.connections.find(msg.id);
     if (it == server.connections.end()) {
         return;
     }
     HttpConnection& connection = it->second;
-    Upload& upload = connection.upload;
+    BlobRequestState& blob = connection.blob;
     if (msg.is_wiped && msg.from == ACTOR_RPC) {
-        upload.in_flight = false;
-        // The buffer return and terminal reply use separate queues and can arrive in either order.
-        upload.waiting_reply = !upload.got_reply &&
-                               (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED);
+        blob.in_flight = false;
+        // The buffer return and reply use separate queues and can arrive in either order.
+        blob.waiting_reply = !blob.got_reply &&
+            (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED || msg.code == FS_BLOB_OPENED);
         put_buff(server.buffers, msg.data);
         msg.data = nullptr;
     } else if (msg.from == ACTOR_FS) {
-        upload.ended = upload.got_reply = true;
-        upload.waiting_reply = false;
+        blob.got_reply = true;
+        blob.ended = msg.code != FS_BLOB_OPENED;
+        blob.waiting_reply = false;
         if (connection.fd >= 0 && connection.response.empty()) {
-            if (msg.code == FS_BLOB_REPLY && msg.data && msg.data->len == BLOB_PUT_RESPONSE_SIZE) {
-                char* bytes = connection.put_response.data();
-                memcpy(bytes, PUT_RESPONSE.data(), PUT_RESPONSE.size());
-                memcpy(bytes + PUT_RESPONSE.size(), msg.data->b, msg.data->len);
-                connection.response = {bytes, connection.put_response.size()};
-            } else {
-                connection.response = FAILED;
-            }
+            prepare_blob_response(connection, msg);
         }
     }
 }
 
 static bool update_socket_interest(HttpServer& server, ConnID id, HttpConnection& connection) {
-    const Upload& upload = connection.upload;
+    const BlobRequestState& blob = connection.blob;
+    bool put_ready = blob.kind == REQUEST_BLOB_PUT && blob.header_size == blob.header_limit;
     uint32_t events = 0;
-    if (!connection.response.empty()) {
+    if (!connection.response.empty() || connection.download.fd >= 0) {
         events = EPOLLOUT;
-    } else if (!connection.request_done && !upload.in_flight && !upload.waiting_reply &&
-               !upload.chunk && (upload.started || upload.header_size < upload.header.size())) {
+    } else if (!connection.request_done && !blob.in_flight && !blob.waiting_reply &&
+               !blob.chunk && (blob.started || !put_ready)) {
         events = READ_EVENTS;
     }
     if (events == connection.events) {
@@ -228,6 +281,15 @@ static void* poll_http(void* context) {
     std::unique_ptr<HttpServer> server(static_cast<HttpServer*>(context));
     Actor* actor = server->actor;
 
+    // sendfile has no MSG_NOSIGNAL flag. Socket errors still reach the loop as errno.
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGPIPE);
+    if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0) {
+        sz_shutdown();
+        return nullptr;
+    }
+
     while (!should_shutdown()) {
         poll_actor(actor, server->events, server->incoming, server->outgoing, 100);
         if (server->events->size < 0) {
@@ -239,9 +301,8 @@ static void* poll_http(void* context) {
         }
 
         while (Msg* msg = consume_msg(server->incoming)) {
-            handle_upload_reply(*server, *msg);
-            free_vec(msg->data);
-            msg->data = nullptr;
+            handle_blob_reply(*server, *msg);
+            msg_discard(msg);
         }
 
         for (int i = 0; i < server->events->size; i++) {
@@ -279,9 +340,11 @@ static void* poll_http(void* context) {
             }
             auto& connection = it->second;
             bool keep = !(event.events & (EPOLLERR | EPOLLHUP));
-            if (keep && connection.response.empty() && (event.events & READ_EVENTS)) {
+            if (keep && !connection.request_done && connection.response.empty() &&
+                (event.events & READ_EVENTS)) {
                 keep = read_http_request(connection);
-            } else if (keep && !connection.response.empty() && (event.events & EPOLLOUT)) {
+            } else if (keep && (event.events & EPOLLOUT) &&
+                       (!connection.response.empty() || connection.download.fd >= 0)) {
                 keep = write_http_response(connection);
             }
             if (!keep) {
@@ -297,19 +360,22 @@ static void* poll_http(void* context) {
                 close(connection.fd);
                 connection.fd = -1;
             }
-            if (connection.is_upload) {
-                submit_upload_step(*server, id, connection);
+            if (connection.fd < 0) {
+                connection.download.close_file();
+            }
+            if (connection.is_blob) {
+                submit_blob_step(*server, id, connection);
             }
             if (connection.fd >= 0 && !update_socket_interest(*server, id, connection)) {
                 close(connection.fd);
                 connection.fd = -1;
             }
 
-            // Keep the request ID until FS has returned its buffer and settled the upload.
-            const Upload& upload = connection.upload;
-            if (connection.fd < 0 && !upload.in_flight && !upload.waiting_reply &&
-                (!upload.started || upload.ended)) {
-                put_buff(server->buffers, upload.chunk);
+            // Keep the request ID until FS has returned its buffer and settled the blob.
+            const BlobRequestState& blob = connection.blob;
+            if (connection.fd < 0 && !blob.in_flight && !blob.waiting_reply &&
+                (!blob.started || blob.ended)) {
+                put_buff(server->buffers, blob.chunk);
                 it = server->connections.erase(it);
             } else {
                 ++it;
@@ -375,12 +441,12 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                                 std::min(connection.target_size, connection.target.size()));
         bool post = llhttp_get_method(parser) == HTTP_POST;
         bool exact = connection.target_size == target.size();
-        connection.is_upload = post && exact && target == "/social";
+        connection.is_blob = post && exact && target == "/social";
         if (parser->upgrade) {
             connection.response = BAD_REQUEST;
-        } else if (!connection.is_upload && !(post && exact && target == "/health")) {
+        } else if (!connection.is_blob && !(post && exact && target == "/health")) {
             connection.response = NOT_FOUND;
-        } else if (!connection.is_upload && parser->content_length >= MAX_REQUEST_BYTES) {
+        } else if (!connection.is_blob && parser->content_length >= MAX_REQUEST_BYTES) {
             connection.response = TOO_LARGE;
         } else {
             connection.headers_done = true;
@@ -390,53 +456,69 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
     };
     server->settings.on_body = [](llhttp_t* parser, const char* bytes, size_t size) {
         auto& connection = *static_cast<HttpConnection*>(parser->data);
-        if (!connection.is_upload) {
+        if (!connection.is_blob) {
             return 0;
         }
-        Upload& upload = connection.upload;
+        BlobRequestState& blob = connection.blob;
 
         // HTTP reads may split the shared header or include the first ciphertext bytes.
-        if (upload.header_size < upload.header.size()) {
-            size_t take = std::min(size, upload.header.size() - upload.header_size);
-            memcpy(upload.header.data() + upload.header_size, bytes, take);
-            upload.header_size += take;
+        while (blob.header_size < blob.header_limit) {
+            size_t take = std::min(size, blob.header_limit - blob.header_size);
+            memcpy(blob.header.data() + blob.header_size, bytes, take);
+            blob.header_size += take;
             bytes += take;
             size -= take;
-            if (upload.header_size < upload.header.size()) {
+            if (blob.header_size < blob.header_limit) {
                 return 0;
             }
-            Request request{};
-            if (parse_request(&request, upload.header.data(), upload.header.size()) != 0 ||
-                request.kind != REQUEST_BLOB_PUT) {
+
+            if (blob.header_limit == REQUEST_HEADER_SIZE) {
+                // The shared header starts with version:u16 and request kind:u16.
+                uint16_t kind = (static_cast<uint16_t>(blob.header[2]) << 8) | blob.header[3];
+                if (kind == REQUEST_BLOB_GET || kind == REQUEST_BLOB_PUT) {
+                    blob.kind = static_cast<RequestKind>(kind);
+                    blob.header_limit = kind == REQUEST_BLOB_GET
+                                      ? BLOB_GET_REQUEST_SIZE : BLOB_PUT_REQUEST_SIZE;
+                    continue;
+                }
                 connection.response = BAD_REQUEST;
                 return -1;
             }
-            upload.remaining = request.data.blob.ciphertext_size;
+
+            Request request{};
+            if (parse_request(&request, blob.header.data(), blob.header_size) != 0) {
+                connection.response = BAD_REQUEST;
+                return -1;
+            }
+            if (blob.kind == REQUEST_BLOB_PUT) {
+                blob.remaining = request.data.blob.ciphertext_size;
+            }
         }
 
-        if (size > upload.remaining) {
+        if (size > blob.remaining) {
             connection.response = BAD_REQUEST;
             return -1;
         }
         if (size) {
-            if (!upload.chunk) {
-                upload.chunk = grab_buff(connection.buffers, READ_SIZE);
+            if (!blob.chunk) {
+                blob.chunk = grab_buff(connection.buffers, READ_SIZE);
             }
-            if (!upload.chunk || !vec_write(upload.chunk, bytes, size)) {
+            if (!blob.chunk || !vec_write(blob.chunk, bytes, size)) {
                 connection.response = FAILED;
                 return -1;
             }
-            upload.remaining -= size;
+            blob.remaining -= size;
         }
         return 0;
     };
     server->settings.on_message_complete = [](llhttp_t* parser) {
         auto& connection = *static_cast<HttpConnection*>(parser->data);
         connection.request_done = true;
-        if (!connection.is_upload) {
+        if (!connection.is_blob) {
             connection.response = OK;
-        } else if (connection.upload.header_size != connection.upload.header.size() ||
-                   connection.upload.remaining) {
+        } else if (connection.blob.kind == RequestKind{} ||
+                   connection.blob.header_size != connection.blob.header_limit ||
+                   connection.blob.remaining) {
             connection.response = BAD_REQUEST;
         }
         return static_cast<int>(HPE_PAUSED);
