@@ -24,7 +24,9 @@ void FS::handle_internal_msgs() {
             }
             returned = consume_msg(free_out_msgs_);
         }
-        if (!msg->is_wiped && msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) {
+        bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
+                            msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
+        if (!msg->is_wiped && blob_request) {
             if (msg->from == ACTOR_RPC) {
                 auto reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                 if (reply) {
@@ -33,7 +35,8 @@ void FS::handle_internal_msgs() {
                     *consume_msg(free_out_msgs_) = Msg{
                         .too = msg->from, .from = ACTOR_FS, .reliable = msg->reliable,
                         .id = msg->id,
-                        .code = reply->code, .priority = PRIORITY_WORK, .data = reply->body,
+                        .code = reply->code, .owned_fd = reply->owned_fd,
+                        .priority = PRIORITY_WORK, .data = reply->body,
                     };
                 }
             }

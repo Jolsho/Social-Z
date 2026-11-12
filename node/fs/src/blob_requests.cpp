@@ -169,6 +169,7 @@ static std::optional<BlobReply> begin_blob(
     if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
         !msg.id || store.sessions.contains(msg.id) ||
         parse_request(&request, msg.data->b, msg.data->len) != 0 ||
+        (msg.code == FS_BLOB_OPEN && (!msg.reliable || request.kind != REQUEST_BLOB_GET)) ||
         (request.kind != REQUEST_BLOB_PUT && request.kind != REQUEST_BLOB_GET &&
          request.kind != REQUEST_BLOB_DELETE)) {
         return BlobReply{FS_BLOB_FAILED};
@@ -254,6 +255,22 @@ static std::optional<BlobReply> begin_blob(
     session.size = file.st_size - HASH_SIZE;
     session.device = file.st_dev;
     session.inode = file.st_ino;
+    if (msg.code == FS_BLOB_OPEN) {
+        // Keep the original open for quota accounting. The receiver owns a separate fd.
+        Vec* body = grab_buff(buffers, sizeof(FSBlobRead));
+        int fd = body ? fcntl(session.fd, F_DUPFD_CLOEXEC, 3) : -1;
+        if (fd < 0) {
+            put_buff(buffers, body);
+            close_blob(store, msg.id);
+            return BlobReply{FS_BLOB_FAILED};
+        }
+
+        FSBlobRead read{.hash = session.hash, .size = session.size, .offset = HASH_SIZE};
+        vec_write(body, &read, sizeof(read));
+        session.read_lease = true;
+        return BlobReply{FS_BLOB_OPENED, body, fd};
+    }
+
     return send_blob_chunk(store, buffers, msg.id, session);
 }
 
@@ -285,19 +302,29 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
 std::optional<BlobReply> handle_blob_message(
     BlobStore& store, const std::set<Key, KeyCompare>& owners,
     BufferStore* buffers, const Msg& msg) {
-    if (msg.code == FS_BLOB_REQUEST) {
+    if (msg.code == FS_BLOB_REQUEST || msg.code == FS_BLOB_OPEN) {
         return begin_blob(store, owners, buffers, msg);
     }
+    auto it = store.sessions.find(msg.id);
     if (msg.code == FS_BLOB_ABORT) {
-        close_blob(store, msg.id);
+        if (it != store.sessions.end() && !it->second.read_lease) {
+            close_blob(store, msg.id);
+        }
         return std::nullopt;
     }
-
-    auto it = store.sessions.find(msg.id);
+    if (msg.code == FS_BLOB_RELEASE) {
+        if (msg.reliable && it != store.sessions.end() && it->second.read_lease) {
+            close_blob(store, msg.id);
+        }
+        return std::nullopt;
+    }
     if (it == store.sessions.end()) {
         return BlobReply{FS_BLOB_FAILED};
     }
     BlobSession& session = it->second;
+    if (session.read_lease) {
+        return BlobReply{FS_BLOB_FAILED};
+    }
     if (msg.code == FS_BLOB_NEXT && session.kind == REQUEST_BLOB_GET) {
         return send_blob_chunk(store, buffers, msg.id, session);
     }
@@ -326,7 +353,8 @@ void expire_blobs(BlobStore& store) {
     auto now = std::chrono::steady_clock::now();
     for (auto it = store.sessions.begin(); it != store.sessions.end();) {
         const auto& [id, session] = *it++;
-        if (session.deadline <= now) {
+        // A handed-off read stays charged until the receiver closes it and releases the id.
+        if (!session.read_lease && session.deadline <= now) {
             close_blob(store, id);
         }
     }

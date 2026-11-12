@@ -6,6 +6,7 @@
 #include "sz_node/utils/chans.h"
 #include <assert.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 Channel* new_channel(
     size_t msg_cap, Actors parent,
@@ -54,7 +55,7 @@ void delete_channel(Channel* c) {
     q_destroy(&c->in_use_);
     if (c->msgs_) {
         for (size_t i = 0; i < c->msg_cap_; i++) {
-            free_vec(c->msgs_[i].data);
+            msg_discard(&c->msgs_[i]);
         }
     }
     free(c->msgs_);
@@ -124,8 +125,12 @@ void free_msgs(Channel* c, size_t size) {
         size_t idx = *(size_t*)q_front(&c->in_use_);
         q_pop_front(&c->in_use_);
 
-        // The consumer has already transferred or released the payload.
-        c->msgs_[idx] = (Msg){.from = c->parent_};
+        // The consumer owns the payload. Unclaimed descriptors close with their slots.
+        Msg* msg = &c->msgs_[idx];
+        if (msg->owned_fd) {
+            close(msg->owned_fd);
+        }
+        *msg = (Msg){.from = c->parent_};
         *(size_t*)q_reserve(&c->free_) = idx;
         q_commit(&c->free_);
     }
@@ -155,7 +160,7 @@ void use_free_msgs(Channel* c, size_t size) {
             if (p < PRIORITY_COUNT) {
                 atomic_fetch_add(&c->dropped_[p], 1);
             }
-            free_vec(msg->data);
+            msg_discard(msg);
             *msg = (Msg){.from = c->parent_};
             continue;
         }

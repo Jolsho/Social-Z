@@ -9,11 +9,13 @@
 #include "sz_common/requests/requests.h"
 #include <cassert>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <sodium.h>
 #include <span>
 #include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 struct BlobActorTest {
@@ -55,7 +57,7 @@ struct BlobActorTest {
     }
 
     std::vector<uint8_t> exchange(int code, ConnID id, int expected = 0,
-                                  std::span<const uint8_t> bytes = {}) {
+                                  std::span<const uint8_t> bytes = {}, int* fd = nullptr) {
         Vec* input = nullptr;
         if (!bytes.empty()) {
             input = new_vec(bytes.size());
@@ -65,7 +67,8 @@ struct BlobActorTest {
         assert(!incoming->size_);
         Msg* msg = consume_msg(outgoing);
         assert(msg);
-        *msg = Msg{.too = ACTOR_FS, .from = ACTOR_RPC, .id = id, .code = code,
+        bool reliable = code == FS_BLOB_OPEN || code == FS_BLOB_RELEASE;
+        *msg = Msg{.too = ACTOR_FS, .from = ACTOR_RPC, .reliable = reliable, .id = id, .code = code,
                    .priority = PRIORITY_WORK, .data = input};
         update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
 
@@ -79,11 +82,20 @@ struct BlobActorTest {
                 assert(reply->too == ACTOR_RPC);
                 if (reply->is_wiped) {
                     assert(!returned && reply->from == ACTOR_RPC && reply->data == input);
+                    if (reliable) {
+                        assert(reply->id == id && reply->code == (expected ? expected : code));
+                    }
                     returned = true;
                 } else {
                     assert(!received && reply->from == ACTOR_FS && reply->id == id);
                     assert(reply->code == expected);
                     received = true;
+                    if (fd) {
+                        *fd = msg_take_fd(reply);
+                        assert(*fd >= 0);
+                    } else {
+                        assert(!reply->owned_fd);
+                    }
                     if (reply->data) {
                         response.assign(reply->data->b, reply->data->b + reply->data->len);
                     }
@@ -97,11 +109,12 @@ struct BlobActorTest {
         return response;
     }
 
-    std::vector<uint8_t> request(const Request& req, ConnID id, int expected = 0) {
+    std::vector<uint8_t> request(const Request& req, ConnID id, int expected = 0,
+                                 int code = FS_BLOB_REQUEST, int* fd = nullptr) {
         uint8_t header[BLOB_PUT_REQUEST_SIZE];
         size_t size = marshal_blob_request(header, &req);
         assert(size);
-        return exchange(FS_BLOB_REQUEST, id, expected, {header, size});
+        return exchange(code, id, expected, {header, size}, fd);
     }
 };
 
@@ -136,6 +149,51 @@ static void expect_put_status(const std::vector<uint8_t>& reply, BlobPutStatus e
     BlobPutStatus status;
     assert(parse_blob_put_response(&status, reply.data(), reply.size()) == 0);
     assert(status == expected);
+}
+
+static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPair& keys,
+                            const std::vector<uint8_t>& bytes) {
+    Request get = put;
+    get.kind = REQUEST_BLOB_GET;
+    int fd = -1;
+    auto reply = test.request(get, 9, FS_BLOB_OPENED, FS_BLOB_OPEN, &fd);
+    FSBlobRead read{};
+    assert(reply.size() == sizeof(read));
+    memcpy(&read, reply.data(), sizeof(read));
+    assert(read.hash == put.data.blob.ciphertext_hash && read.size == bytes.size());
+    assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
+    assert(fcntl(fd, F_GETFD) == FD_CLOEXEC);
+
+    auto replacement = bytes;
+    replacement[0] ^= 1;
+    Request update = put;
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, replacement.data(), replacement.size());
+    update.data.blob.ciphertext_hash = hash_finalize(&hasher);
+    assert(sign_blob_request(&update, &keys.priv) == 0);
+    test.request(update, 10);
+    test.exchange(FS_BLOB_DATA, 10, 0, replacement);
+    expect_put_status(test.exchange(FS_BLOB_END, 10, FS_BLOB_REPLY), BLOB_PUT_STORED);
+
+    std::vector<uint8_t> original(bytes.size());
+    for (size_t offset = 0; offset < original.size();) {
+        ssize_t count = pread(fd, original.data() + offset, original.size() - offset,
+                              read.offset + offset);
+        assert(count > 0);
+        offset += count;
+    }
+    assert(original == bytes);
+
+    // The old file still uses disk space while the read handle is open.
+    Request large = update;
+    large.data.blob.ciphertext_size = 64 * 1024;
+    assert(sign_blob_request(&large, &keys.priv) == 0);
+    expect_put_status(test.request(large, 11, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
+    assert(close(fd) == 0);
+    test.exchange(FS_BLOB_RELEASE, 9);
+    test.request(large, 11);
+    test.exchange(FS_BLOB_ABORT, 11);
+    expect_get(test, update, 9, replacement);
 }
 
 int main() {
@@ -202,13 +260,14 @@ int main() {
     {
         BlobActorTest test(root, owners);
         expect_get(test, put, 6, bytes);
+        check_open_blob(test, put, keys, bytes);
 
         Request erase = put;
         erase.kind = REQUEST_BLOB_DELETE;
         assert(sign_blob_request(&erase, &keys.priv) == 0);
         assert(test.request(erase, 7, FS_BLOB_REPLY).empty());
         erase.kind = REQUEST_BLOB_GET;
-        auto reply = test.request(erase, 8, FS_BLOB_REPLY);
+        auto reply = test.request(erase, 8, FS_BLOB_REPLY, FS_BLOB_OPEN);
         BlobGetStatus get_status;
         assert(parse_blob_get_response(&get_status, reply.data(), reply.size()) == 0);
         assert(get_status == BLOB_GET_NOT_FOUND);

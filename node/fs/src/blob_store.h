@@ -20,6 +20,7 @@
 struct BlobSession {
     RequestKind kind;
     int fd = -1;
+    bool read_lease = false;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
     HashT hash;
@@ -53,13 +54,14 @@ struct BlobStore {
 struct BlobReply {
     FSBlobMessage code;
     Vec* body = nullptr;
+    int owned_fd = 0;
 };
 
 bool open_blob_store(BlobStore& store, const std::string& root,
                      size_t session_limit, uint64_t byte_limit);
 void expire_blobs(BlobStore& store);
 
-// The actor takes ownership of any reply buffer and returns the input separately.
+// The actor takes ownership of the reply buffer and descriptor.
 std::optional<BlobReply> handle_blob_message(
     BlobStore& store, const std::set<Key, KeyCompare>& owners,
     BufferStore* buffers, const Msg& msg);

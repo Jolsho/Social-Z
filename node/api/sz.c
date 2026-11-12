@@ -157,8 +157,7 @@ int run(SZT* sz) {
             Msg* msg;
             while ((msg = consume_msg(from->out))) {
                 if (msg->too >= ACTOR_COUNT || !sz->actors_[msg->too].actor) {
-                    free_vec(msg->data);
-                    msg->data = NULL;
+                    msg_discard(msg);
                     continue;
                 }
                 MsgBuffer* inbox = sz->actors_[msg->too].free_in;
@@ -175,6 +174,7 @@ int run(SZT* sz) {
                 }
                 *destination = *msg;
                 msg->data = NULL;
+                msg->owned_fd = 0;
             }
         }
         for (size_t i = 0; i < ACTOR_COUNT; i++) {

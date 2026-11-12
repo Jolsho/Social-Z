@@ -22,9 +22,10 @@ LogAccumulator* new_accumulator(
     la->full_cap_ = 8;
     la->full_size_ = 0;
     la->full_ = (Msg*)malloc(sizeof(Msg) * la->full_size_);
-    la->l_.data = grab_buff(buffs, BUFF_XXS);
-    la->l_.too = ACTOR_LOG;
-    la->l_.from = from;
+    la->l_ = (Msg){
+        .too = ACTOR_LOG, .from = from, .priority = PRIORITY_TELE,
+        .data = grab_buff(buffs, BUFF_XXS),
+    };
 
     return la;
 };
@@ -37,7 +38,6 @@ size_t flush(LogAccumulator* l, MsgBuffer* m) {
         while (0 < l->full_size_) {
             Msg* msg = consume_msg(m);
             if (!msg) break;
-            msg->priority = PRIORITY_TELE;
             *msg = *(l->full_ + l->full_size_);
             ++flushed;
         }

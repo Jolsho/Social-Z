@@ -6,6 +6,7 @@
 
 #include "sz_node/msgT.h"
 #include <stdlib.h>
+#include <unistd.h>
 
 Msg* msg_new(uint8_t from, size_t cap, uint8_t* bytes) {
     Msg* m = (Msg*)malloc(sizeof(Msg) * cap);
@@ -16,6 +17,7 @@ Msg* msg_new(uint8_t from, size_t cap, uint8_t* bytes) {
 
     m->id = 0;
     m->code = 0;
+    m->owned_fd = 0;
 
     if (!bytes) {
         m->data->b = (uint8_t*)malloc(cap);
@@ -26,6 +28,20 @@ Msg* msg_new(uint8_t from, size_t cap, uint8_t* bytes) {
     m->data->cap = cap;
 
     return m;
+}
+
+int msg_take_fd(Msg* m) {
+    int fd = m->owned_fd;
+    m->owned_fd = 0;
+    return fd ? fd : -1;
+}
+
+void msg_discard(Msg* m) {
+    if (m->owned_fd) {
+        close(msg_take_fd(m));
+    }
+    free_vec(m->data);
+    m->data = NULL;
 }
 
 void msg_wipe(Msg* m) {
