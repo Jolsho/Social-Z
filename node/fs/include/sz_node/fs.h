@@ -35,6 +35,7 @@ typedef struct FSConfig {
 // or the original input code when the buffer return is the only acknowledgement.
 // REPLY ends the request. It contains the shared PUT or GET reply, or no body for DELETE.
 // MORE carries a nonfinal GET chunk. FAILED is a terminal actor error with no wire body.
+// DENIED means the owner or signature for DELETE was rejected.
 typedef enum FSBlobMessage {
     FS_BLOB_REQUEST = 100,
     FS_BLOB_DATA,
@@ -47,6 +48,7 @@ typedef enum FSBlobMessage {
     FS_BLOB_OPEN,
     FS_BLOB_RELEASE,
     FS_BLOB_OPENED,
+    FS_BLOB_DENIED,
 } FSBlobMessage;
 
 typedef struct FSBlobRead {

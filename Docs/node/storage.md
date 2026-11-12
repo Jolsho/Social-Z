@@ -15,12 +15,14 @@ The internal RPC route supports GET, PUT, and DELETE for configured local owners
 FS derives the filename from the request label and the owner's public key.
 PUT and DELETE require an owner signature.
 PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.
-The loopback HTTP actor accepts GET and PUT request bodies at `POST /social`.
+The loopback HTTP actor accepts GET, PUT, and DELETE request bodies at `POST /social`.
 For GET, FS opens the blob and HTTP streams from the file descriptor.
 A successful HTTP GET body starts with the ciphertext hash and a big-endian 64-bit ciphertext size.
 The ciphertext follows as a continuous stream.
 An absent blob returns the shared GET status as the entire response body.
 PUT replies carry the shared PUT status directly.
+A successful DELETE returns HTTP 204, including when the blob is already absent.
+A rejected owner or signature returns HTTP 403.
 
 In a Linux Debug loopback benchmark, 16 simultaneous PUTs filled all 16 FS sessions and nearly all small GET lookups were rejected.
 At eight PUTs, GET lookup p95 was at most 2 ms, with occasional waits of up to 76 ms.

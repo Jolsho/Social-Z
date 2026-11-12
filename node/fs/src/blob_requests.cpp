@@ -184,7 +184,7 @@ static std::optional<BlobReply> begin_blob(
         if (request.kind == REQUEST_BLOB_PUT) {
             return blob_put_reply(buffers, BLOB_PUT_REJECTED);
         }
-        return BlobReply{FS_BLOB_FAILED};
+        return BlobReply{request.kind == REQUEST_BLOB_DELETE ? FS_BLOB_DENIED : FS_BLOB_FAILED};
     }
     HashT hash;
     blob_locator(&hash, &blob.label, &blob.owner);

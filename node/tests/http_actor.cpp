@@ -131,21 +131,28 @@ static void wait_for_stage(const std::filesystem::path& store, bool expected) {
     assert(false && "unexpected FS staging state");
 }
 
+static int post_blob_request(uint16_t port, const Request& request, int receive_buffer = 0,
+                             std::string_view trailing = {}) {
+    uint8_t header[BLOB_PUT_REQUEST_SIZE];
+    size_t size = marshal_blob_request(header, &request);
+    assert(size);
+    std::string http = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
+    http += std::to_string(size + trailing.size()) + "\r\n\r\n";
+
+    int fd = connect_http(port, receive_buffer);
+    send_request(fd, http);
+    send_request(fd, {reinterpret_cast<const char*>(header), 2});
+    send_request(fd, {reinterpret_cast<const char*>(header + 2), size - 2});
+    send_request(fd, trailing);
+    return fd;
+}
+
 static int request_blob(uint16_t port, const Key& owner, const HashT& label,
                         int receive_buffer = 0) {
     Request request{};
     request.kind = REQUEST_BLOB_GET;
     request.data.blob = BlobRequest{.owner = owner, .label = label};
-    uint8_t header[BLOB_GET_REQUEST_SIZE];
-    assert(marshal_blob_request(header, &request) == sizeof(header));
-    std::string http = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
-    http += std::to_string(sizeof(header)) + "\r\n\r\n";
-
-    int fd = connect_http(port, receive_buffer);
-    send_request(fd, http);
-    send_request(fd, {reinterpret_cast<const char*>(header), 2});
-    send_request(fd, {reinterpret_cast<const char*>(header + 2), sizeof(header) - 2});
-    return fd;
+    return post_blob_request(port, request, receive_buffer);
 }
 
 static std::string get_blob(uint16_t port, const Key& owner, const HashT& label) {
@@ -253,8 +260,21 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     std::string stored{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     assert(stored == bytes);
 
+    Request erase{};
+    erase.kind = REQUEST_BLOB_DELETE;
+    erase.data.blob = BlobRequest{.owner = owner.pub, .label = label};
+    assert(sign_blob_request(&erase, &owner.priv) == 0);
+
+    Request bad = erase;
+    bad.data.blob.signature.b[0] ^= 1;
+    assert(read_response(post_blob_request(port, bad)).starts_with("HTTP/1.1 403 Forbidden\r\n"));
+    assert(read_response(post_blob_request(port, erase, 0, "x")).starts_with("HTTP/1.1 400 "));
     check_download(port, owner.pub, label, bytes);
-    auto missing = get_blob(port, owner.pub, HashT{{8}});
+
+    constexpr std::string_view deleted = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
+    assert(read_response(post_blob_request(port, erase)) == deleted);
+    assert(read_response(post_blob_request(port, erase)) == deleted);
+    auto missing = get_blob(port, owner.pub, label);
     assert(missing.size() == BLOB_GET_RESPONSE_SIZE);
     BlobGetStatus get_status;
     assert(parse_blob_get_response(

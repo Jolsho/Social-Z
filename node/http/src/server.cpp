@@ -34,10 +34,14 @@ static constexpr uint32_t READ_EVENTS = EPOLLIN | EPOLLRDHUP;
 static constexpr auto CONNECTION_TIMEOUT = std::chrono::seconds(10);
 static constexpr std::string_view OK =
     "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\nok\n";
+static constexpr std::string_view NO_CONTENT =
+    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
 static constexpr std::string_view NOT_FOUND =
     "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 static constexpr std::string_view BAD_REQUEST =
     "HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+static constexpr std::string_view FORBIDDEN =
+    "HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 static constexpr std::string_view TOO_LARGE =
     "HTTP/1.1 413 Content Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 static constexpr std::string_view FAILED =
@@ -176,7 +180,8 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
         code = FS_BLOB_ABORT;
         blob.ended = true;
     } else if (!blob.started) {
-        if (blob.header_size != blob.header_limit || (get && !connection.request_done)) {
+        if (blob.header_size != blob.header_limit ||
+            (blob.kind != REQUEST_BLOB_PUT && !connection.request_done)) {
             return;
         }
         data = grab_buff(server.buffers, BUFF_XXS);
@@ -187,6 +192,7 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
         vec_write(data, blob.header.data(), blob.header_size);
         code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
         blob.started = true;
+        blob.ended = blob.kind == REQUEST_BLOB_DELETE;
     } else if (blob.upload_buffer && blob.upload_buffer->len &&
                (connection.request_done || blob.upload_buffer->len == blob.upload_buffer->cap)) {
         code = FS_BLOB_DATA;
@@ -207,6 +213,15 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
 }
 
 static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
+    if (connection.blob.kind == REQUEST_BLOB_DELETE) {
+        if (msg.code == FS_BLOB_REPLY && !msg.data) {
+            connection.response = NO_CONTENT;
+        } else {
+            connection.response = msg.code == FS_BLOB_DENIED ? FORBIDDEN : FAILED;
+        }
+        return;
+    }
+
     bool get = connection.blob.kind == REQUEST_BLOB_GET;
     bool opened = get && msg.code == FS_BLOB_OPENED;
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
@@ -255,7 +270,8 @@ static void handle_blob_reply(HttpServer& server, Msg& msg) {
         blob.in_flight = false;
         // The buffer return and reply use separate queues and can arrive in either order.
         blob.waiting_reply = !blob.got_reply &&
-            (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED || msg.code == FS_BLOB_OPENED);
+            (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED ||
+             msg.code == FS_BLOB_OPENED || msg.code == FS_BLOB_DENIED);
         if (msg.code == FS_BLOB_DATA && connection.fd >= 0 &&
             !connection.request_done && connection.response.empty()) {
             // FS already reset the buffer cursor. Refill it on the next socket read.
@@ -491,14 +507,22 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
             if (blob.header_limit == REQUEST_HEADER_SIZE) {
                 // The shared header starts with version:u16 and request kind:u16.
                 uint16_t kind = (static_cast<uint16_t>(blob.header[2]) << 8) | blob.header[3];
-                if (kind == REQUEST_BLOB_GET || kind == REQUEST_BLOB_PUT) {
-                    blob.kind = static_cast<RequestKind>(kind);
-                    blob.header_limit = kind == REQUEST_BLOB_GET
-                                      ? BLOB_GET_REQUEST_SIZE : BLOB_PUT_REQUEST_SIZE;
-                    continue;
+                switch (kind) {
+                case REQUEST_BLOB_GET:
+                    blob.header_limit = BLOB_GET_REQUEST_SIZE;
+                    break;
+                case REQUEST_BLOB_PUT:
+                    blob.header_limit = BLOB_PUT_REQUEST_SIZE;
+                    break;
+                case REQUEST_BLOB_DELETE:
+                    blob.header_limit = BLOB_DELETE_REQUEST_SIZE;
+                    break;
+                default:
+                    connection.response = BAD_REQUEST;
+                    return -1;
                 }
-                connection.response = BAD_REQUEST;
-                return -1;
+                blob.kind = static_cast<RequestKind>(kind);
+                continue;
             }
 
             Request request{};
