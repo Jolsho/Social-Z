@@ -6,6 +6,7 @@
 #include "config.h"
 #include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sodium.h>
 #include <string_view>
@@ -36,7 +37,6 @@ bool load_node_config(const char* path, NodeConfig& config) {
     }
 
     bool has_port = false;
-    bool has_owner = false;
     uint64_t disk_quota = 0;
     uint64_t max_put_bytes = 0;
     size_t line_number = 0;
@@ -61,11 +61,6 @@ bool load_node_config(const char* path, NodeConfig& config) {
             } else if (key == "data_dir" && config.data_dir.empty() && !value.empty()) {
                 config.data_dir = value;
                 continue;
-            } else if (key == "owner_public_key" && !has_owner && value.size() == 2 * KEY_SIZE &&
-                       sodium_hex2bin(config.owner.b, KEY_SIZE, value.data(), value.size(),
-                                      nullptr, nullptr, nullptr) == 0) {
-                has_owner = true;
-                continue;
             } else if (key == "disk_quota_bytes" && read_byte_limit(value, disk_quota)) {
                 continue;
             } else if (key == "max_put_bytes" && read_byte_limit(value, max_put_bytes)) {
@@ -76,8 +71,8 @@ bool load_node_config(const char* path, NodeConfig& config) {
         std::fprintf(stderr, "%s:%zu: invalid or duplicate config entry\n", path, line_number);
         return false;
     }
-    if (file.bad() || !has_port || !has_owner || config.data_dir.empty()) {
-        std::fprintf(stderr, "%s: expected http_port, data_dir, and owner_public_key\n", path);
+    if (file.bad() || !has_port || config.data_dir.empty()) {
+        std::fprintf(stderr, "%s: expected http_port and data_dir\n", path);
         return false;
     }
 
@@ -86,7 +81,7 @@ bool load_node_config(const char* path, NodeConfig& config) {
     config.fs = FSConfig{
         .msgs_cap = 64, .map_size = 16 * 1024 * 1024,
         .concurrent_sessions = 16, .allotted_space = disk_quota ? disk_quota : 512 * 1024 * 1024,
-        .data_dir = config.data_dir.c_str(), .local_owners = &config.owner, .local_owner_count = 1,
+        .data_dir = config.data_dir.c_str(),
         .max_put_bytes = max_put_bytes,
     };
     return true;
@@ -94,4 +89,27 @@ bool load_node_config(const char* path, NodeConfig& config) {
     std::fprintf(stderr, "Build socialz with -DHTTP=ON to use http_port\n");
     return false;
 #endif
+}
+
+int enroll_configured_account(const char* path, const char* username, const char* public_key) {
+    NodeConfig config;
+    if (!load_node_config(path, config)) {
+        return 1;
+    }
+
+    Key key;
+    if (std::strlen(public_key) != 2 * KEY_SIZE ||
+        sodium_hex2bin(key.b, KEY_SIZE, public_key, 2 * KEY_SIZE, nullptr, nullptr, nullptr) != 0) {
+        std::fprintf(stderr, "Expected a hex-encoded account public key\n");
+        return 1;
+    }
+
+    auto result = fs_enroll_account(config.fs.data_dir, username, &key);
+    if (result == FS_ACCOUNT_ENROLLED) {
+        return 0;
+    }
+    std::fprintf(stderr, "%s\n", result == FS_ACCOUNT_EXISTS
+                 ? "The username or account public key is already enrolled"
+                 : "Could not enroll the account");
+    return 1;
 }

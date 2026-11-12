@@ -7,15 +7,14 @@
 #pragma once
 #include <queue>
 #include <sodium/utils.h>
-#include "sz_node/utils/key.hpp"
 #include "sz_common/buffers.h"
 #include "sz_node/fs.h"
 #include "sz_node/utils/db.h"
+#include "accounts.h"
 #include "blob_store.h"
 #include "fs_types.h"
 #include <cstdio>
 #include <deque>
-#include <set>
 #include <string>
 #include <unistd.h>
 #include <unordered_map>
@@ -35,7 +34,7 @@ private:
     Actor*                      chans_;
     BufferStore*                buffers_ = nullptr;
 
-    std::set<Key, KeyCompare>   locals_;
+    LocalAccounts               locals_;
     LMDB*                       db_ = nullptr;
 
     BlobStore                   blobs_;

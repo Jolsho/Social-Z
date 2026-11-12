@@ -12,6 +12,7 @@
 #include "sz_node/log.h"
 #include "sz_node/p2p.h"
 #include <cstdio>
+#include <cstring>
 
 #ifdef SZ_NODE_HTTP
 #include "sz_node/http.h"
@@ -19,9 +20,14 @@
 #endif
 
 int main(int argc, char** argv) {
+    if (argc == 5 && std::strcmp(argv[1], "enroll") == 0) {
+        return enroll_configured_account(argv[2], argv[3], argv[4]);
+    }
+
     NodeConfig config;
     if (argc > 2) {
-        std::fprintf(stderr, "Usage: socialz [CONFIG_FILE]\n");
+        std::fprintf(stderr, "Usage: socialz [CONFIG_FILE]\n"
+                             "       socialz enroll CONFIG_FILE USERNAME ACCOUNT_PUBLIC_KEY_HEX\n");
         return 1;
     }
     if (argc == 2 && !load_node_config(argv[1], config)) {

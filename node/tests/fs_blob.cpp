@@ -5,6 +5,7 @@
 
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
+#include "accounts.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <cassert>
@@ -27,7 +28,7 @@ struct BlobActorTest {
     MsgBuffer* incoming = new_msg_buffer(4);
     MsgBuffer* outgoing = new_msg_buffer(4);
 
-    BlobActorTest(const char* root, std::span<const Key> owners) {
+    explicit BlobActorTest(const char* root) {
         assert(node && events && incoming && outgoing);
         ActorConfig fs_actor = default_actor_config(ACTOR_FS, 8);
         ActorConfig rpc_actor = default_actor_config(ACTOR_RPC, 8);
@@ -38,7 +39,7 @@ struct BlobActorTest {
         FSConfig config{
             .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
             .concurrent_sessions = 4, .allotted_space = 128 * 1024,
-            .data_dir = root, .local_owners = owners.data(), .local_owner_count = owners.size(),
+            .data_dir = root,
             .max_put_bytes = 64 * 1024,
         };
         fs = start_fs(actor, &config);
@@ -206,10 +207,22 @@ int main() {
     char root[] = "/tmp/sz-fs-blob-XXXXXX";
     assert(mkdtemp(root));
     assert(sodium_init() >= 0);
-    KeyPair keys{}, other{};
+    KeyPair keys{}, other{}, unregistered{};
     assert(crypto_sign_keypair(keys.pub.b, keys.priv.b) == 0);
     assert(crypto_sign_keypair(other.pub.b, other.priv.b) == 0);
-    const Key owners[] = {keys.pub, other.pub};
+    assert(crypto_sign_keypair(unregistered.pub.b, unregistered.priv.b) == 0);
+    assert(fs_enroll_account(root, "alice", &keys.pub) == FS_ACCOUNT_ENROLLED);
+    assert(fs_enroll_account(root, "bob", &other.pub) == FS_ACCOUNT_ENROLLED);
+    assert(fs_enroll_account(root, "alice", &unregistered.pub) == FS_ACCOUNT_EXISTS);
+    assert(fs_enroll_account(root, "alias", &other.pub) == FS_ACCOUNT_EXISTS);
+    {
+        LocalAccounts locals;
+        assert(load_accounts(locals, root));
+        assert(locals.by_username.at("alice") == keys.pub);
+        assert(locals.by_key.at(other.pub) == "bob");
+        assert(!locals.by_username.contains("alias"));
+        assert(!locals.by_key.contains(unregistered.pub));
+    }
 
     std::vector<uint8_t> bytes(40 * 1024);
     randombytes_buf(bytes.data(), bytes.size());
@@ -227,7 +240,7 @@ int main() {
     assert(writer >= 0);
     if (writer == 0) {
         {
-            BlobActorTest test(root, owners);
+            BlobActorTest test(root);
             auto chunks = std::span<const uint8_t>(bytes);
             test.request(put, 1);
             test.exchange(FS_BLOB_DATA, 1, 0, chunks.first(12 * 1024));
@@ -237,6 +250,10 @@ int main() {
 
             Request bad = put;
             bad.data.blob.signature.b[0] ^= 1;
+            expect_put_status(test.request(bad, 2, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
+            bad = put;
+            bad.data.blob.owner = unregistered.pub;
+            assert(sign_blob_request(&bad, &unregistered.priv) == 0);
             expect_put_status(test.request(bad, 2, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
             test.request(put, 3);
             test.exchange(FS_BLOB_DATA, 3, 0, chunks.first(1024));
@@ -264,7 +281,7 @@ int main() {
     int status;
     assert(waitpid(writer, &status, 0) == writer && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     {
-        BlobActorTest test(root, owners);
+        BlobActorTest test(root);
         expect_get(test, put, 6, bytes);
         check_open_blob(test, put, keys, bytes);
 

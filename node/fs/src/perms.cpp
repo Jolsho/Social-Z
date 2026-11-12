@@ -25,7 +25,7 @@ void FS::give_local(const Msg* msg, Error& e) {
     }
     msg->data->c += permission_size;
 
-    if (!locals_.contains(p.giver)) {
+    if (!locals_.by_key.contains(p.giver)) {
         e.code = E_NOTLOCAL;
         e.msg = "give_local() :: Not Local";
         e.key = p.recipient;
@@ -80,7 +80,7 @@ void FS::give_remote(const Msg* msg, Error& e) {
     }
     msg->data->c += permission_size;
 
-    if (!locals_.contains(p.recipient)) {
+    if (!locals_.by_key.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "give_remote() :: Not Local ";
         e.key = p.recipient;
@@ -127,7 +127,7 @@ void FS::settle_remote(const Msg* msg, Error& e) {
     HashT p_hash = hash_perm(&p);
 
     // ENSURE WE SENT AND CURRENTLY HOLD THE PERMISSION
-    if (!locals_.contains(p.giver)) {
+    if (!locals_.by_key.contains(p.giver)) {
         e.code = E_NOTLOCAL;
         e.msg = "settle_remote() :: Not Local ";
         e.key = p.giver;
@@ -198,7 +198,7 @@ void FS::ask_local(const Msg* msg, Error& e) {
     msg->data->c += permission_size;
     HashT p_hash = hash_perm(&p);
 
-    if (!locals_.contains(p.recipient)) {
+    if (!locals_.by_key.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "ask_local() :: Not Local ";
         e.key = p.recipient;
@@ -250,7 +250,7 @@ void FS::ask_remote(const Msg* msg, Error& e) {
 
     HashT p_hash = hash_perm(&p);
 
-    if (!locals_.contains(p.giver)) {
+    if (!locals_.by_key.contains(p.giver)) {
         e.code = E_NOTLOCAL;
         e.msg = "ask_remote() :: Not Local ";
         e.key = p.giver;
@@ -301,7 +301,7 @@ void FS::revoke_local(const Msg* msg, Error& e) {
 
     HashT p_hash = hash_perm(&p);
 
-    if (!locals_.contains(p.recipient)) {
+    if (!locals_.by_key.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "revoke_local() :: Not Local ";
         e.key = p.giver;
@@ -375,7 +375,7 @@ void FS::revoke_remote(const Msg* msg, Error& e) {
 
     HashT p_hash = hash_perm(&p);
 
-    if (!locals_.contains(p.recipient)) {
+    if (!locals_.by_key.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "revoke_remote() :: Not Local";
         e.key = p.giver;
@@ -427,7 +427,7 @@ void FS::settle_local(const Msg* msg, Error& e) {
     HashT p_hash = hash_perm(&p);
 
     // ENSURE WE SENT AND CURRENTLY HOLD THE PERMISSION
-    if (!locals_.contains(p.recipient)) {
+    if (!locals_.by_key.contains(p.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "settle_local() :: Not Local";
         e.key = p.giver;

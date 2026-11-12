@@ -16,8 +16,7 @@ static void* start(void* context) {
 }
 
 ActorThread* start_fs(Actor* actor, FSConfig* conf) {
-    if (!actor || !conf || actor->events_size < 2 || conf->msgs_cap == 1 ||
-        (conf->local_owner_count && !conf->local_owners)) {
+    if (!actor || !conf || actor->events_size < 2 || conf->msgs_cap == 1) {
         return nullptr;
     }
     try {
@@ -42,9 +41,8 @@ FS::FS(Actor* chans, FSConfig* conf) :
                      "/fs/f_tree")),
     chans_(chans)
 {
-    std::string database = cpy_apnd(
-        conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir, "/fs/lmdb"
-    );
+    const auto data_dir = conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir;
+    std::string database = cpy_apnd(data_dir, "/fs/lmdb");
     std::error_code error;
     std::filesystem::create_directories(fs_root_ + "/tmp", error);
     if (error) {
@@ -58,10 +56,8 @@ FS::FS(Actor* chans, FSConfig* conf) :
     path_.reserve(fs_root_.size() + HASH_SIZE * 2);
     open_files_.reserve(conf->concurrent_sessions);
     sessions_.reserve(conf->concurrent_sessions);
-    for (size_t i = 0; i < conf->local_owner_count; i++) {
-        locals_.insert(conf->local_owners[i]);
-    }
-    if (!open_blob_store(blobs_, fs_root_ + "/blobs",
+    if (!load_accounts(locals_, data_dir) ||
+        !open_blob_store(blobs_, fs_root_ + "/blobs",
                          conf->concurrent_sessions, conf->allotted_space, conf->max_put_bytes)) {
         return;
     }

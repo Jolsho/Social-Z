@@ -4,6 +4,7 @@
  */
 
 #include "blob_store.h"
+#include "accounts.h"
 #include <sodium/utils.h>
 #include <algorithm>
 #include <cerrno>
@@ -166,7 +167,7 @@ static BlobReply send_blob_chunk(BlobStore& store, BufferStore* buffers,
 }
 
 static std::optional<BlobReply> begin_blob(
-    BlobStore& store, const std::set<Key, KeyCompare>& owners,
+    BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg) {
     Request request{};
     if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
@@ -179,7 +180,7 @@ static std::optional<BlobReply> begin_blob(
     }
 
     const BlobRequest& blob = request.data.blob;
-    if (!owners.contains(blob.owner) ||
+    if (!locals.by_key.contains(blob.owner) ||
         (request.kind != REQUEST_BLOB_GET && !verify_blob_request_signature(&request))) {
         if (request.kind == REQUEST_BLOB_PUT) {
             return blob_put_reply(buffers, BLOB_PUT_REJECTED);
@@ -306,10 +307,10 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
 }
 
 std::optional<BlobReply> handle_blob_message(
-    BlobStore& store, const std::set<Key, KeyCompare>& owners,
+    BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg) {
     if (msg.code == FS_BLOB_REQUEST || msg.code == FS_BLOB_OPEN) {
-        return begin_blob(store, owners, buffers, msg);
+        return begin_blob(store, locals, buffers, msg);
     }
     auto it = store.sessions.find(msg.id);
     if (msg.code == FS_BLOB_ABORT) {

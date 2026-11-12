@@ -288,10 +288,19 @@ static void check_executable(const char* executable, const char* data_dir, const
     auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
     std::ofstream config(config_path);
     config << "http_port = 0\ndata_dir = " << data_dir
-           << "\nowner_public_key = " << owner_hex
            << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n";
     config.close();
     assert(config);
+
+    pid_t enrollment = fork();
+    assert(enrollment >= 0);
+    if (enrollment == 0) {
+        execl(executable, executable, "enroll", config_path.c_str(), "alice", owner_hex, nullptr);
+        _exit(127);
+    }
+    int enrollment_status = 0;
+    assert(waitpid(enrollment, &enrollment_status, 0) == enrollment);
+    assert(WIFEXITED(enrollment_status) && WEXITSTATUS(enrollment_status) == 0);
 
     int output[2];
     assert(pipe2(output, O_CLOEXEC) == 0);
@@ -337,6 +346,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    assert(fs_enroll_account(data_dir, "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
     auto store = std::filesystem::path(data_dir) / "fs/f_tree/blobs";
     HashT large_label{{9}};
     constexpr uint64_t large_size = 5ULL * 1024 * 1024 * 1024;
@@ -356,7 +366,7 @@ int main(int argc, char** argv) {
     FSConfig storage{
         .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
         .concurrent_sessions = 2, .allotted_space = large_size + 2 * 1024 * 1024,
-        .data_dir = data_dir, .local_owners = &owner.pub, .local_owner_count = 1,
+        .data_dir = data_dir,
     };
     ActorThread* fs_thread = start_fs(fs, &storage);
     assert(fs_thread);

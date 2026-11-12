@@ -178,6 +178,7 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(node.fs_actor PROPERTIES LABELS node TIMEOUT 15)
 
     add_executable(sz_fs_blob_test tests/fs_blob.cpp)
+    target_include_directories(sz_fs_blob_test PRIVATE fs/src utils/include)
     target_compile_options(sz_fs_blob_test PRIVATE -UNDEBUG)
     target_link_libraries(sz_fs_blob_test PRIVATE node common Threads::Threads)
     add_test(NAME node.fs_blob COMMAND sz_fs_blob_test)

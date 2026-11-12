@@ -11,7 +11,9 @@ LMDB holds records used by the storage service.
 
 ## Local blob requests
 
-The internal RPC route supports GET, PUT, and DELETE for configured local owners.
+The internal RPC route supports GET, PUT, and DELETE for enrolled local accounts.
+FS loads a username-to-public-key index and a public-key-to-account index into memory at startup.
+The account record currently holds the username. Enrollment writes both indexes in one LMDB transaction.
 FS derives the filename from the request label and the owner's public key.
 PUT and DELETE require an owner signature.
 PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.

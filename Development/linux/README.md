@@ -32,15 +32,16 @@ Use a separate volume for a different architecture or toolchain.
 A successful compilation does not establish that node runtime behavior is correct.
 
 With `-DHTTP=ON`, run `/build/node/node/socialz /build/socialz.conf` inside Linux.
-The file configures HTTP and FS for signed uploads on loopback.
+The file configures HTTP and FS on loopback.
 
 ```ini
 http_port = 8080
 data_dir = /build/http-data
-owner_public_key = OWNER_PUBLIC_KEY_HEX
 ```
 
-Use a 64-character hex public key and stop the process with SIGINT or SIGTERM.
+Enroll a local account before starting the node.
+`/build/node/node/socialz enroll /build/socialz.conf USERNAME ACCOUNT_PUBLIC_KEY_HEX` stores the account in FS.
+Use a 64-character hex public key and stop the node with SIGINT or SIGTERM.
 Optional `max_put_bytes` and `disk_quota_bytes` settings take decimal byte counts.
 They default to 8 GiB per PUT and 512 MiB of total storage, respectively.
 Set the disk quota high enough for stored bodies and uploads in progress.

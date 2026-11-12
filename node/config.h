@@ -12,7 +12,7 @@ struct NodeConfig {
     uint16_t http_port = 0;
     FSConfig fs{};
     std::string data_dir;
-    Key owner{};
 };
 
 bool load_node_config(const char* path, NodeConfig& config);
+int enroll_configured_account(const char* path, const char* username, const char* public_key);

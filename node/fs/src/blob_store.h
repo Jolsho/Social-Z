@@ -5,17 +5,17 @@
 
 #pragma once
 #include "sz_node/fs.h"
-#include "sz_node/utils/key.hpp"
 #include "sz_common/buffers.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <array>
 #include <chrono>
 #include <optional>
-#include <set>
 #include <string>
 #include <sys/types.h>
 #include <unordered_map>
+
+struct LocalAccounts;
 
 struct BlobSession {
     RequestKind kind;
@@ -64,5 +64,5 @@ void expire_blobs(BlobStore& store);
 
 // The actor takes ownership of the reply buffer and descriptor.
 std::optional<BlobReply> handle_blob_message(
-    BlobStore& store, const std::set<Key, KeyCompare>& owners,
+    BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg);

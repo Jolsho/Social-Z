@@ -46,7 +46,7 @@ void FS::voucher(const Msg* msg, Error& e) {
     }
 
 
-    if (!locals_.contains(v.recipient)) {
+    if (!locals_.by_key.contains(v.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "voucher() :: Not Local";
         e.key = p.recipient;
@@ -144,7 +144,7 @@ void FS::redeem_local(const Msg* msg, Error& e) {
         return;
     }
 
-    if (!locals_.contains(v.recipient)) {
+    if (!locals_.by_key.contains(v.recipient)) {
         e.code = E_NOTLOCAL;
         e.msg = "redeem_local() :: Not Local ";
         e.key = v.sender;
@@ -228,7 +228,7 @@ void FS::redeem_remote(const Msg* msg, Error& e) {
     // The session ID follows the encoded voucher, not its native struct layout.
     msg->data->c += VOUCHER_SIZE;
 
-    if (!locals_.contains(v.sender)) {
+    if (!locals_.by_key.contains(v.sender)) {
         e.code = E_NOTLOCAL;
         e.msg = "redeem_remote() :: Not Local ";
         e.key = v.sender;
