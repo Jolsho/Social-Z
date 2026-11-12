@@ -31,6 +31,17 @@ The build uses Docker's current platform, normally linux/arm64 on Apple Silicon.
 Use a separate volume for a different architecture or toolchain.
 A successful compilation does not establish that node runtime behavior is correct.
 
+With `-DHTTP=ON`, run `/build/node/node/socialz /build/socialz.conf` inside Linux.
+The file configures HTTP and FS for signed uploads on loopback.
+
+```ini
+http_port = 8080
+data_dir = /build/http-data
+owner_public_key = OWNER_PUBLIC_KEY_HEX
+```
+
+Use a 64-character hex public key and stop the process with SIGINT or SIGTERM.
+
 ## Tests
 
 Configure the node build with `-DBUILD_TESTING=ON` to enable `node.fs_actor`.
@@ -40,6 +51,7 @@ The test uses a temporary store and covers idle startup, actor message routing, 
 Add `-DHTTP=ON` to build the loopback HTTP actor and `sz_http_actor_test`.
 Run `ctest --test-dir /build/node -R node.http_actor --output-on-failure` in the container.
 The test starts the HTTP actor on a temporary loopback port.
+The `node.http_executable` test launches `socialz` with a temporary config and checks upload and shutdown.
 
 After configuring the node, reuse its BLAKE3 checkout for the existing common/client tests.
 

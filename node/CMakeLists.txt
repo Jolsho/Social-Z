@@ -128,9 +128,12 @@ install(TARGETS node
 
 
 if(EXECUTABLE)
-    add_executable(sz_exec main.cpp)
+    add_executable(sz_exec main.cpp config.cpp)
 
     target_link_libraries(sz_exec PRIVATE common node)
+    if(HTTP)
+        target_compile_definitions(sz_exec PRIVATE SZ_NODE_HTTP)
+    endif()
 
     set_target_properties(sz_exec PROPERTIES
         OUTPUT_NAME "socialz"
@@ -158,6 +161,11 @@ if(BUILD_TESTING AND HTTP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(sz_http_actor_test PRIVATE node common)
     add_test(NAME node.http_actor COMMAND sz_http_actor_test)
     set_tests_properties(node.http_actor PROPERTIES LABELS node TIMEOUT 15)
+    if(EXECUTABLE)
+        add_dependencies(sz_http_actor_test sz_exec)
+        add_test(NAME node.http_executable COMMAND sz_http_actor_test $<TARGET_FILE:sz_exec>)
+        set_tests_properties(node.http_executable PROPERTIES LABELS node TIMEOUT 15)
+    endif()
 endif()
 
 if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")

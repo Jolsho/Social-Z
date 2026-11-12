@@ -10,15 +10,22 @@
 #include "sz_common/requests/requests.h"
 #include <cassert>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
 #include <sodium.h>
 #include <string>
 #include <string_view>
 #include <sys/epoll.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -152,11 +159,60 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     assert(stored == bytes);
 }
 
-int main() {
+static void check_executable(const char* executable, const char* data_dir, const KeyPair& owner) {
+    char owner_hex[2 * KEY_SIZE + 1];
+    sodium_bin2hex(owner_hex, sizeof(owner_hex), owner.pub.b, KEY_SIZE);
+    auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
+    std::ofstream config(config_path);
+    config << "http_port = 0\ndata_dir = " << data_dir
+           << "\nowner_public_key = " << owner_hex << '\n';
+    config.close();
+    assert(config);
+
+    int output[2];
+    assert(pipe2(output, O_CLOEXEC) == 0);
+    pid_t parent = getpid();
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        // Stop the test server if an assertion ends the parent early.
+        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parent ||
+            dup2(output[1], STDOUT_FILENO) < 0) {
+            _exit(126);
+        }
+        execl(executable, executable, config_path.c_str(), nullptr);
+        _exit(127);
+    }
+
+    close(output[1]);
+    pollfd ready{.fd = output[0], .events = POLLIN};
+    assert(poll(&ready, 1, 5000) == 1 && (ready.revents & POLLIN));
+    FILE* stream = fdopen(output[0], "r");
+    char line[128];
+    unsigned port = 0;
+    assert(stream && fgets(line, sizeof(line), stream));
+    assert(std::sscanf(line, "HTTP listening on 127.0.0.1:%u", &port) == 1);
+    assert(port && port <= UINT16_MAX);
+    fclose(stream);
+
+    check_upload(static_cast<uint16_t>(port),
+                 std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
+    assert(kill(child, SIGTERM) == 0);
+    int status = 0;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+int main(int argc, char** argv) {
     char data_dir[] = "/tmp/sz-http-actor-XXXXXX";
     assert(mkdtemp(data_dir) && sodium_init() >= 0);
     KeyPair owner{};
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
+    if (argc == 2) {
+        check_executable(argv[1], data_dir, owner);
+        std::filesystem::remove_all(data_dir);
+        return 0;
+    }
+
     SZT* node = new_sz();
     assert(node);
     ActorConfig config = default_actor_config(ACTOR_RPC, 8);

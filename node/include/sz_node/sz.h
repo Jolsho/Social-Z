@@ -15,6 +15,8 @@ typedef struct SZT SZT;
 SZT* new_sz(void);
 // Stop and join the router and actor threads before releasing registered actors.
 void delete_sz(SZT* sz);
+// Call before starting actor threads. The calling thread owns the signal mask.
+int stop_on_signal(SZT* sz);
 int run(SZT* sz);
 void stop(SZT* sz);
 Actor* new_actor(SZT* sz, ActorConfig* conf);

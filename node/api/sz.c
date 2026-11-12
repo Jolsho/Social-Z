@@ -6,8 +6,10 @@
 #include "sz_node/sz.h"
 #include "sz_node/utils/shutdown.h"
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
+#include <sys/signalfd.h>
 #include <unistd.h>
 
 typedef struct ActorMainView {
@@ -18,6 +20,8 @@ typedef struct ActorMainView {
 
 struct SZT {
     int epoll_fd_;
+    int signal_fd_;
+    sigset_t previous_mask_;
     ActorMainView actors_[ACTOR_COUNT];
 };
 
@@ -31,6 +35,7 @@ SZT* new_sz(void) {
         free(sz);
         return NULL;
     }
+    sz->signal_fd_ = -1;
     return sz;
 }
 
@@ -44,8 +49,37 @@ void delete_sz(SZT* sz) {
         delete_msg_buffer(view->free_in);
         delete_actor(view->actor);
     }
+    if (sz->signal_fd_ >= 0) {
+        close(sz->signal_fd_);
+        pthread_sigmask(SIG_SETMASK, &sz->previous_mask_, NULL);
+    }
     close(sz->epoll_fd_);
     free(sz);
+}
+
+int stop_on_signal(SZT* sz) {
+    if (!sz || sz->signal_fd_ >= 0) {
+        return -1;
+    }
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    if (pthread_sigmask(SIG_BLOCK, &signals, &sz->previous_mask_) != 0) {
+        return -1;
+    }
+
+    int fd = signalfd(-1, &signals, SFD_NONBLOCK | SFD_CLOEXEC);
+    struct epoll_event event = {.events = EPOLLIN, .data.fd = fd};
+    if (fd >= 0 && epoll_ctl(sz->epoll_fd_, EPOLL_CTL_ADD, fd, &event) == 0) {
+        sz->signal_fd_ = fd;
+        return 0;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    pthread_sigmask(SIG_SETMASK, &sz->previous_mask_, NULL);
+    return -1;
 }
 
 void stop(SZT* sz) {
@@ -89,11 +123,20 @@ int run(SZT* sz) {
     if (!sz) {
         return -1;
     }
-    struct epoll_event events[ACTOR_COUNT];
+    struct epoll_event events[ACTOR_COUNT + 1];
     while (!should_shutdown()) {
-        int count = epoll_wait(sz->epoll_fd_, events, ACTOR_COUNT, 3000);
+        int count = epoll_wait(sz->epoll_fd_, events, ACTOR_COUNT + 1, 3000);
         if (count < 0 && errno != EINTR) {
             return -1;
+        }
+        for (int i = 0; i < count && sz->signal_fd_ >= 0; i++) {
+            if (events[i].data.fd == sz->signal_fd_) {
+                struct signalfd_siginfo signal;
+                if (read(sz->signal_fd_, &signal, sizeof(signal)) == sizeof(signal)) {
+                    sz_shutdown();
+                    break;
+                }
+            }
         }
         if (should_shutdown()) {
             break;
