@@ -24,70 +24,32 @@ void FS::handle_internal_msgs() {
             }
             returned = consume_msg(free_out_msgs_);
         }
-        bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
-                            msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
-        if (!msg->is_wiped && blob_request) {
-            if (msg->from == ACTOR_RPC) {
-                auto reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
-                if (reply) {
-                    return_code = reply->code;
-                    // This request reserved room for both the reply and the input return.
-                    *consume_msg(free_out_msgs_) = Msg{
-                        .too = msg->from, .from = ACTOR_FS, .reliable = msg->reliable,
-                        .id = msg->id,
-                        .code = reply->code, .owned_fd = reply->owned_fd,
-                        .priority = PRIORITY_WORK, .data = reply->body,
-                    };
-                }
-            }
-        } else if (
-            !msg->is_wiped && 
-            msg->data && 
-            (msg->data->len > sizeof(FS_PATH))
-        ) {
-
-            Error e { .id = msg->id };
-
-            FS_PATH path;
-            msg->data->c = msg->data->b;
-            vec_read(msg->data, &path, sizeof(FS_PATH));
-            if (msg->from == ACTOR_P2P) {
-                switch (path) {
-                    case FS_VOUCHER:   voucher      (msg, e);   break;
-                    case FS_REDEEM:    redeem_remote(msg, e);   break;
-                    case FS_REWARD:    reward       (msg, e);   break;
-
-                    case FS_GIVE:      give_remote  (msg, e);   break;
-                    case FS_SETTLE:    settle_remote(msg, e);   break;
-                    case FS_ASK:       ask_remote   (msg, e);   break;
-                    case FS_REVOKE:    revoke_remote(msg, e);   break;
-
-                    default: {
-                        e.msg = "FS_internal_remote() :: invalid path";
-                        e.code = E_MALFORMED;
-                        break;
+        if (!msg->is_wiped) {
+            bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
+                msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
+            if (blob_request) {
+                if (msg->from == ACTOR_RPC) {
+                    auto reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
+                    if (reply) {
+                        return_code = reply->code;
+                        *consume_msg(free_out_msgs_) = Msg{
+                            .too = msg->from,
+                            .from = ACTOR_FS,
+                            .reliable = msg->reliable,
+                            .id = msg->id,
+                            .code = reply->code,
+                            .owned_fd = reply->owned_fd,
+                            .priority = PRIORITY_WORK,
+                            .data = reply->body,
+                        };
                     }
                 }
-            } else {
-                switch (path) {
-
-                    case FS_REDEEM:    redeem_local (msg, e);   break;
-
-                    case FS_GIVE:      give_local   (msg, e);   break;
-                    case FS_SETTLE:    settle_local (msg, e);   break;
-                    case FS_ASK:       ask_local    (msg, e);   break;
-                    case FS_REVOKE:    revoke_local (msg, e);   break;
-
-                    default: {
-                        e.msg = "FS_internal_local() :: invalid path";
-                        e.code = E_MALFORMED;
-                        break;
-                    }
-                }
+            } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
+                handle_fs_path(msg);
             }
-            if (is_err(&e)) handle_err(e, (Actors)msg->from);
         }
-        
+
+        // Returning the input buffer is separate from sending a reply.
         if (returned) {
             *returned = *msg;
             msg_wipe(returned);
@@ -101,7 +63,69 @@ void FS::handle_internal_msgs() {
             put_buff(buffers_, msg->data);
         }
         msg->data = nullptr;
+    }
+}
 
+void FS::handle_fs_path(Msg* msg) {
+    Error error{.id = msg->id};
+    FS_PATH path;
+    msg->data->c = msg->data->b;
+    vec_read(msg->data, &path, sizeof(path));
+
+    if (msg->from == ACTOR_P2P) {
+        switch (path) {
+            case FS_VOUCHER:
+                voucher(msg, error);
+                break;
+            case FS_REDEEM:
+                redeem_remote(msg, error);
+                break;
+            case FS_REWARD:
+                reward(msg, error);
+                break;
+            case FS_GIVE:
+                give_remote(msg, error);
+                break;
+            case FS_SETTLE:
+                settle_remote(msg, error);
+                break;
+            case FS_ASK:
+                ask_remote(msg, error);
+                break;
+            case FS_REVOKE:
+                revoke_remote(msg, error);
+                break;
+            default:
+                error.msg = "FS_internal_remote() :: invalid path";
+                error.code = E_MALFORMED;
+                break;
+        }
+    } else {
+        switch (path) {
+            case FS_REDEEM:
+                redeem_local(msg, error);
+                break;
+            case FS_GIVE:
+                give_local(msg, error);
+                break;
+            case FS_SETTLE:
+                settle_local(msg, error);
+                break;
+            case FS_ASK:
+                ask_local(msg, error);
+                break;
+            case FS_REVOKE:
+                revoke_local(msg, error);
+                break;
+            default:
+                error.msg = "FS_internal_local() :: invalid path";
+                error.code = E_MALFORMED;
+                break;
+        }
+    }
+
+    if (is_err(&error)) {
+        handle_err(error, static_cast<Actors>(msg->from));
     }
 }
 

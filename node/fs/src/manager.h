@@ -123,6 +123,7 @@ private:
     
     void handle_outbound();
     void handle_internal_msgs();
+    void handle_fs_path(Msg* msg);
 
 public:
     FS(Actor* chans, FSConfig* conf);

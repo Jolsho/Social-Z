@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-11-03.
+Updated 2026-11-12.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -12,7 +12,8 @@ Record only meaningful decisions, unresolved issues, and deviations; omit routin
 GOAL AND SCOPE
     The client owns encryption and the meaning of social data.
     FS stores opaque blobs and manages access, quotas, and transfers.
-    Proxy and P2P carry the same logical operations.
+    HTTP carries local client requests. P2P carries peer delivery and transfer.
+    Both use FS for storage and reuse shared codecs where the operations match.
     Remove the DB actor after replacing its remaining responsibilities.
     FS may retain its own local index; ledger internals remain outside this upgrade.
     Each user has one home node, and a node may host many users.
@@ -674,15 +675,103 @@ PROPOSED: LIMITS AND CLEANUP
     These limits and state transitions still need implementation review.
 
 
-NEXT STEPS
-    1. Connect shared blob requests to client operations and the existing asynchronous host boundary.
-    2. Connect encrypted chunk framing and package/feed loading on the client.
-    3. Settle upload finalization, replay handling, and retrieval access before wiring node storage.
-    4. Connect account resolution and opaque blob operations to FS through proxy and P2P.
-    5. Reconcile permission/voucher formats, authorization, inbox handling, and durable transfer state.
-    6. Implement publication/retrieval end to end, then remove the DB actor's remaining dependencies.
-    Keep changes small and reviewable, with separate commits where useful.
-    Record deviations here instead of silently changing the plan.
+PROPOSED: NODE MIGRATION AND CLEANUP
+
+    What is live today
+    HTTP sends account and blob requests to FS through ACTOR_RPC.
+    FS owns the local account indexes, blob locators, staging files, and read leases.
+    HTTP streams downloads from an FS read lease and returns the lease after closing the fd.
+    P2P routes packet bodies to actors. FS dispatches its peer traffic through the older FS_PATH branch.
+    FS_PATH covers permission give/ask/settle/revoke and voucher offer/redeem/reward.
+    Its permission lookups and package transfers have their own keys, file paths, and sessions.
+    Those handlers emit DB_PERM_INSERT, DB_VOUCHER_INSERT, DB_NEW_BLOB, and DB_NEW_TASK.
+    The current DB poll loop returns those messages without dispatching their operations.
+    HTTP mode starts FS and HTTP. The other startup path starts FS, DB, log, and P2P.
+    FS's own LMDB is independent of the DB actor and is available in HTTP mode.
+
+    Ownership across the two paths
+    A client sends signed permission-hash updates to its own node.
+    FS checks the account key and signature, then applies the whole update to that account's registry.
+    A client submits signed outgoing voucher batches to its own node.
+    FS persists the batch. P2P carries the individual offers to recipient nodes.
+    The recipient's FS checks the offered CONTACT and FEED permissions against its own registry.
+    The recipient's FS owns queued redemption, storage reservations, and ready vouchers.
+    P2P owns peer connections, packet I/O, and transport backpressure.
+    Carry the authenticated node identity from the connection where FS needs it.
+    User keys in signed records identify users. Node keys identify peer connections.
+    The sender's FS opens the authorized source blob. The recipient's FS commits the verified copy.
+    The logged-in recipient pulls ready vouchers and acknowledges them after saving the feed changes.
+
+    Example
+    Bob issues CONTACT and FEED permissions to Alice and registers their hashes on Bob's node.
+    Alice's client queues a voucher batch on Alice's node. Her node forwards Bob's packet over P2P.
+    Bob's FS checks the included permissions and queues a fetch. Bob's client can be offline throughout.
+    Bob's node gets the encrypted package from Alice's node and saves it in Bob's namespace.
+    When Bob logs in, his client pulls the ready voucher, unwraps the package key, and updates the feed.
+
+    1. Make the existing boundaries visible.
+    Start in node/fs/src/handlers.cpp. Keep message ownership and buffer return in one place.
+    Make the RPC blob path and the older FS_PATH path easy to follow at that dispatch point.
+    Keep the actor routing, priorities, buffer ownership, fd ownership, and wire formats intact in this step.
+    Trace each old opcode from producer to consumer before deleting it.
+    Check the existing Linux HTTP and FS tests and identify which peer paths lack coverage.
+
+    2. Add the FS permission registry before changing peer admission.
+    Add signed register and revoke batches using the existing shared request and reply codecs.
+    Store only H(giver_public_key || permission_hash), as agreed above.
+    Use the owner-scoped format from the start. Existing development accounts can register their hashes again.
+    Skip legacy key lookups, dual writes, and migration of old permission records.
+    Apply one batch in one transaction. Return APPLIED after commit and REJECTED on failure.
+    A duplicate registration or a revoke of an absent hash succeeds without changing other entries.
+    Test persistence across restart, owner isolation, and an all-or-nothing rejection.
+
+    3. Connect voucher offers over P2P.
+    Persist the sender's bounded outbox before acknowledging its signed client batch.
+    Account for the full 64-packet batch in HTTP. It exceeds the current 16 KiB non-PUT limit.
+    Forward an offer with the canonical CONTACT, FEED, and voucher packet.
+    At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
+    Check both registry keys and the FEED permission's signed CONTACT parent binding.
+    Verify which identities and request codes come from the connection before relying on them in FS.
+    Share admission rules for same-node and cross-node delivery.
+    Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
+
+    4. Redeem into the existing blob store.
+    Define a bounded peer transfer tied to the accepted voucher and the expected source peer.
+    The sender reads H(package_hash || sender_public_key).
+    The recipient stages bytes for H(package_hash || recipient_public_key).
+    Reuse the blob store's reservations, staged writes, exact size/hash checks, and commit behavior.
+    Keep peer authorization at admission and redemption. Keep file I/O and quotas in FS.
+    Reuse a verified existing destination copy or share an in-flight fetch for the same destination.
+    Publish readiness only after durable storage. On interruption, release resources and discard partial bytes.
+    If storage commits before the ready record does, retry can verify the existing copy and finish the ready update.
+    Test with two nodes, a transfer larger than a peer buffer, and an interrupted transfer.
+
+    5. Connect the recipient's ready list and retire the old paths.
+    Wire signed ready-list pulls and ACKs to the recipient's FS state.
+    Pulling leaves entries available. ACK removes a ready entry after the client saves its feed update.
+    Replace the old FS permission and voucher handlers as their supported behavior moves to the new paths.
+    Trace old calls again before removing their opcodes, sessions, timeout handling, and DB messages.
+    Remove the DB actor from startup and the build after its callers are gone.
+    Check remaining users before removing SQLite or shared database helpers.
+    Keep FS LMDB and ledger code outside the DB actor removal.
+    Verify a local client request and a peer transfer can run on the same node configuration.
+
+    Decide before the dependent work
+    Before step 3, settle how recipient user keys resolve to peer nodes and what acknowledges a durable offer.
+    Before step 3, decide how HTTP and P2P are enabled together and where peer identity/configuration comes from.
+    Before step 4, define proof that the requesting peer may redeem a voucher for the named recipient.
+    Before step 4, define peer transfer IDs, buffer return, and cancellation on permission revocation.
+    Before step 5, choose the ready-list retention limit and the behavior when it is full.
+    Ordinary invitation inbox storage is a separate pass. Deferred client-requested relays and ledger stay out of this pass.
+
+    Code to trace
+    node/main.cpp:60 starts the two configurations.
+    node/http/src/server.cpp:516 chooses the fixed request header size.
+    node/p2p/src/handlers.cpp:63 forwards received packets to actors.
+    node/fs/src/handlers.cpp:27 dispatches blob requests and older peer requests.
+    node/fs/src/blob_requests.cpp:319 finalizes a staged blob write.
+    node/fs/src/perms.cpp:72 and node/fs/src/vouch.cpp:24 handle older peer messages.
+    node/db/src/poll.cpp:38 consumes incoming DB actor messages.
 
 
 OPEN DECISIONS
