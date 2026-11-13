@@ -149,8 +149,7 @@ static void failed_starts(void) {
     destroy_client(cli);
 
     cli = setup(REQUEST_NEW_PERMISSIONS);
-    uint32_t count = (cli->pool.buckets[BUFFER_BUCKETS - 1].buffer_size -
-                      HASH_BATCH_REQUEST_BASE_SIZE) / HASH_SIZE;
+    uint32_t count = PERMISSION_BATCH_MAX_COUNT;
     HashT* maximum = calloc(count, sizeof(HashT));
     assert(maximum);
     assert(permissions_update(cli, host.kind, maximum, count, completed, &host, &id) == CLIENT_OK);

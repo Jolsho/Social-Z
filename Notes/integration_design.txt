@@ -459,7 +459,9 @@ PERMISSIONS AND VOUCHERS
     Client permissions_update queues either operation from copied hashes; no local contact mutation is implicit.
     Batch replies echo the operation and report APPLIED for the complete batch or REJECTED for no changes.
     Registration and revocation are idempotent; callers split batches that exceed a networking pool buffer.
-    Planned node registry key: H(giver_public_key || hash_perm(permission)); node integration remains pending.
+    FS stores H(giver_public_key || hash_perm(permission)) in its local registry.
+    HTTP accepts signed register and revoke batches of up to 2,040 hashes.
+    P2P admission still needs to read this registry.
     Registration and revocation derive the giver from the verified requesting owner.
     Admission derives the same registry key from the presented permission and verifies its giver and signature.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.

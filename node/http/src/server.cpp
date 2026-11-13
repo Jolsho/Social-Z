@@ -28,6 +28,7 @@
 
 using Clock = std::chrono::steady_clock;
 static constexpr size_t MAX_REQUEST_BYTES = 16 * 1024;
+static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_SU);
 static constexpr uint16_t READ_SIZE = 4096;
 static constexpr uint32_t READ_EVENTS = EPOLLIN | EPOLLRDHUP;
 static constexpr auto CONNECTION_TIMEOUT = std::chrono::seconds(10);
@@ -107,11 +108,17 @@ struct HttpServer {
     }
 };
 
+static bool is_permission_batch(RequestKind kind) {
+    return kind == REQUEST_NEW_PERMISSIONS || kind == REQUEST_REVOKE_PERMISSIONS;
+}
+
 static bool read_http_request(HttpConnection& connection) {
     char bytes[READ_SIZE];
-    bool capped = !connection.headers_done || connection.blob.kind != REQUEST_BLOB_PUT;
+    RequestKind kind = connection.blob.kind;
+    bool capped = !connection.headers_done ||
+        (kind != REQUEST_BLOB_PUT && !is_permission_batch(kind));
     size_t available = capped ? MAX_REQUEST_BYTES - connection.received : sizeof(bytes);
-    if (const Vec* upload = connection.blob.upload_buffer) {
+    if (const Vec* upload = connection.blob.upload_buffer; upload && kind == REQUEST_BLOB_PUT) {
         // Decoded body bytes cannot exceed the number of socket bytes read here.
         available = std::min(available, upload->cap - upload->len);
     }
@@ -127,7 +134,8 @@ static bool read_http_request(HttpConnection& connection) {
     connection.received += n;
     connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
     llhttp_errno_t result = llhttp_execute(&connection.parser, bytes, n);
-    if (result == HPE_OK && connection.blob.kind != REQUEST_BLOB_PUT &&
+    kind = connection.blob.kind;
+    if (result == HPE_OK && kind != REQUEST_BLOB_PUT && !is_permission_batch(kind) &&
         connection.received == MAX_REQUEST_BYTES) {
         connection.response = TOO_LARGE;
     } else if (result != HPE_OK && !connection.request_done && connection.response.empty()) {
@@ -183,15 +191,21 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
             (blob.kind != REQUEST_BLOB_PUT && !connection.request_done)) {
             return;
         }
-        data = grab_buff(server.buffers, BUFF_XXS);
-        if (!data) {
-            connection.response = FAILED;
-            return;
+        if (is_permission_batch(blob.kind)) {
+            data = blob.upload_buffer;
+            blob.upload_buffer = nullptr;
+            code = FS_PERMISSION_BATCH;
+        } else {
+            data = grab_buff(server.buffers, BUFF_XXS);
+            if (!data) {
+                connection.response = FAILED;
+                return;
+            }
+            vec_write(data, blob.header.data(), blob.header_size);
+            code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
         }
-        vec_write(data, blob.header.data(), blob.header_size);
-        code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
         blob.started = true;
-        blob.ended = blob.kind == REQUEST_BLOB_DELETE || blob.kind == REQUEST_ACCOUNT;
+        blob.ended = blob.kind != REQUEST_BLOB_PUT && !get;
     } else if (blob.upload_buffer && blob.upload_buffer->len &&
                (connection.request_done || blob.upload_buffer->len == blob.upload_buffer->cap)) {
         code = FS_BLOB_DATA;
@@ -230,6 +244,8 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
     if (connection.blob.kind == REQUEST_ACCOUNT) {
         metadata_size = ACCOUNT_RESPONSE_SIZE;
+    } else if (is_permission_batch(connection.blob.kind)) {
+        metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
     if (opened && msg.data && msg.data->len == sizeof(FSBlobRead) && msg.owned_fd) {
@@ -298,7 +314,8 @@ static void handle_blob_reply(HttpServer& server, Msg& msg) {
 static bool update_socket_interest(HttpServer& server, ConnID id, HttpConnection& connection) {
     const BlobRequestState& blob = connection.blob;
     bool put_ready = blob.kind == REQUEST_BLOB_PUT && blob.header_size == blob.header_limit;
-    bool buffer_full = blob.upload_buffer && blob.upload_buffer->len == blob.upload_buffer->cap;
+    bool buffer_full = blob.kind == REQUEST_BLOB_PUT && blob.upload_buffer &&
+        blob.upload_buffer->len == blob.upload_buffer->cap;
     uint32_t events = 0;
     if (!connection.response.empty() || connection.download.fd >= 0) {
         events = EPOLLOUT;
@@ -525,6 +542,10 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                 case REQUEST_BLOB_DELETE:
                     blob.header_limit = BLOB_DELETE_REQUEST_SIZE;
                     break;
+                case REQUEST_NEW_PERMISSIONS:
+                case REQUEST_REVOKE_PERMISSIONS:
+                    blob.header_limit = HASH_BATCH_HEADER_SIZE;
+                    break;
                 default:
                     connection.response = BAD_REQUEST;
                     return -1;
@@ -542,6 +563,27 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                 }
                 blob.header_limit += length;
                 continue;
+            }
+
+            if (is_permission_batch(blob.kind)) {
+                // The count is big-endian and determines the complete signed body size.
+                uint32_t count = 0;
+                for (size_t i = HASH_BATCH_HEADER_SIZE - sizeof(count); i < HASH_BATCH_HEADER_SIZE; ++i) {
+                    count = (count << 8) | blob.header[i];
+                }
+                if (!count || count > PERMISSION_BATCH_MAX_COUNT) {
+                    connection.response = BAD_REQUEST;
+                    return -1;
+                }
+                size_t total = HASH_BATCH_REQUEST_BASE_SIZE + count * HASH_SIZE;
+                blob.upload_buffer = grab_buff(connection.buffers, total);
+                if (!blob.upload_buffer) {
+                    connection.response = FAILED;
+                    return -1;
+                }
+                vec_write(blob.upload_buffer, blob.header.data(), blob.header_size);
+                blob.remaining = total - blob.header_size;
+                break;
             }
 
             Request request{};

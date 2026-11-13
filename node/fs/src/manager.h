@@ -124,6 +124,7 @@ private:
     void handle_outbound();
     void handle_internal_msgs();
     void handle_fs_path(Msg* msg);
+    BlobReply handle_permission_batch(const Msg& msg);
 
 public:
     FS(Actor* chans, FSConfig* conf);

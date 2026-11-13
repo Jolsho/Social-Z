@@ -17,10 +17,12 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <lmdb.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
 #include <sodium.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <sys/epoll.h>
@@ -296,6 +298,63 @@ static std::string lookup_account(uint16_t port, const char* username) {
     return read_response(fd);
 }
 
+static HashBatchStatus update_permissions(
+    uint16_t port, const KeyPair& owner, RequestKind kind, std::span<HashT> hashes,
+    bool corrupt = false
+) {
+    Request request{};
+    request.kind = kind;
+    request.data.hash_batch = HashBatch{
+        .owner = owner.pub, .hashes = hashes.data(), .count = static_cast<uint32_t>(hashes.size()),
+    };
+    assert(sign_hash_batch_request(&request, &owner.priv) == 0);
+    if (corrupt) {
+        request.data.hash_batch.signature.b[0] ^= 1;
+    }
+
+    std::string body(HASH_BATCH_REQUEST_BASE_SIZE + hashes.size_bytes(), '\0');
+    assert(marshal_hash_batch_request(reinterpret_cast<uint8_t*>(body.data()), &request) == body.size());
+    int fd = connect_http(port);
+    send_request(fd, "POST /social HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n");
+    send_http_chunk(fd, std::string_view(body).substr(0, 3));
+    send_http_chunk(fd, std::string_view(body).substr(3));
+    send_request(fd, "0\r\n\r\n");
+
+    std::string response = read_response(fd);
+    size_t header_end = response.find("\r\n\r\n");
+    assert(response.starts_with("HTTP/1.1 200 ") && header_end != std::string::npos);
+    auto reply = std::string_view(response).substr(header_end + 4);
+    HashBatchStatus status;
+    assert(parse_hash_batch_response(
+        &status, kind, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
+    ) == 0);
+    return status;
+}
+
+static bool permission_registered(const char* data_dir, const Key& owner, const HashT& hash) {
+    auto path = std::filesystem::path(data_dir) / "fs/lmdb";
+    MDB_env* env;
+    MDB_txn* txn;
+    MDB_dbi db;
+    assert(mdb_env_create(&env) == 0 && mdb_env_open(env, path.c_str(), MDB_RDONLY, 0) == 0);
+    assert(mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn) == 0);
+    assert(mdb_dbi_open(txn, nullptr, 0, &db) == 0);
+
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, owner.b, KEY_SIZE);
+    hash_update(&hasher, hash.b, HASH_SIZE);
+    HashT scoped = hash_finalize(&hasher);
+    uint8_t key_bytes[1 + HASH_SIZE] = {'P'};
+    memcpy(key_bytes + 1, scoped.b, HASH_SIZE);
+    MDB_val key{sizeof(key_bytes), key_bytes};
+    MDB_val value;
+    int result = mdb_get(txn, db, &key, &value);
+    assert(result == MDB_NOTFOUND || (result == 0 && value.mv_size == 0));
+    mdb_txn_abort(txn);
+    mdb_env_close(env);
+    return result == 0;
+}
+
 static pid_t launch_node(const char* executable, const std::filesystem::path& config_path,
                          uint16_t& bound_port) {
     int output[2];
@@ -352,9 +411,26 @@ static void check_executable(const char* executable, const char* data_dir, const
     int enrollment_status = 0;
     assert(waitpid(enrollment, &enrollment_status, 0) == enrollment);
     assert(WIFEXITED(enrollment_status) && WEXITSTATUS(enrollment_status) == 0);
+    KeyPair bob{};
+    assert(crypto_sign_keypair(bob.pub.b, bob.priv.b) == 0);
+    assert(fs_enroll_account(data_dir, "bob", &bob.pub) == FS_ACCOUNT_ENROLLED);
 
     uint16_t port;
     pid_t child = launch_node(executable, config_path, port);
+    HashT permissions[PERMISSION_BATCH_MAX_COUNT]{};
+    randombytes_buf(permissions, sizeof(permissions));
+    assert(update_permissions(port, owner, REQUEST_NEW_PERMISSIONS, permissions) == HASH_BATCH_APPLIED);
+    assert(update_permissions(port, bob, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+           HASH_BATCH_APPLIED);
+    assert(update_permissions(port, bob, REQUEST_REVOKE_PERMISSIONS, {permissions, 1}) ==
+           HASH_BATCH_APPLIED);
+    assert(update_permissions(port, owner, REQUEST_REVOKE_PERMISSIONS, {permissions, 2}, true) ==
+           HASH_BATCH_REJECTED);
+    KeyPair unknown{};
+    assert(crypto_sign_keypair(unknown.pub.b, unknown.priv.b) == 0);
+    assert(update_permissions(port, unknown, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+           HASH_BATCH_REJECTED);
+
     check_upload(port, std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
     assert(lookup_account(port, "alice").starts_with("HTTP/1.1 404 "));
     assert(lookup_account(port, "unknown").starts_with("HTTP/1.1 404 "));
@@ -373,8 +449,19 @@ static void check_executable(const char* executable, const char* data_dir, const
         &status, reinterpret_cast<const uint8_t*>(stored.data() + stored.size() - BLOB_PUT_RESPONSE_SIZE),
         BLOB_PUT_RESPONSE_SIZE) == 0 && status == BLOB_PUT_STORED);
     stop_node_process(child);
+    assert(permission_registered(data_dir, owner.pub, permissions[0]));
+    assert(permission_registered(data_dir, owner.pub, permissions[1]));
+    assert(permission_registered(data_dir, owner.pub, permissions[PERMISSION_BATCH_MAX_COUNT - 1]));
+    assert(!permission_registered(data_dir, bob.pub, permissions[0]));
+    assert(!permission_registered(data_dir, unknown.pub, permissions[0]));
 
     child = launch_node(executable, config_path, port);
+    assert(update_permissions(port, owner, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+           HASH_BATCH_APPLIED);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        assert(update_permissions(port, owner, REQUEST_REVOKE_PERMISSIONS, permissions) ==
+               HASH_BATCH_APPLIED);
+    }
     auto response = lookup_account(port, "alice");
     assert(response.starts_with("HTTP/1.1 200 OK\r\n"));
     size_t header_end = response.find("\r\n\r\n");
@@ -392,6 +479,8 @@ static void check_executable(const char* executable, const char* data_dir, const
     HashT hash = hash_finalize(&hasher);
     assert(hash_is_equal(&hash, &metadata.hash));
     stop_node_process(child);
+    assert(!permission_registered(data_dir, owner.pub, permissions[0]));
+    assert(!permission_registered(data_dir, owner.pub, permissions[PERMISSION_BATCH_MAX_COUNT - 1]));
 }
 
 int main(int argc, char** argv) {

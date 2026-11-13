@@ -37,7 +37,7 @@ int permissions_update(
     struct Client* cli, RequestKind kind, const HashT* hashes, uint32_t count,
     PermissionUpdateCallback ready, void* context, ContextID* id
 ) {
-    if (!cli || !cli->logged_in || !hashes || !count || !id ||
+    if (!cli || !cli->logged_in || !hashes || !count || count > PERMISSION_BATCH_MAX_COUNT || !id ||
         (kind != REQUEST_NEW_PERMISSIONS && kind != REQUEST_REVOKE_PERMISSIONS)) {
         return CLIENT_ERR;
     }

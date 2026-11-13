@@ -45,6 +45,7 @@ FSAccountEnrollResult fs_enroll_account(const char* data_dir, const char* userna
 // DENIED means the owner or signature for DELETE was rejected.
 // ACCOUNT requests use REQUEST. REPLY carries the complete account response body.
 // ACCOUNT_MISSING means the username or its encrypted header is absent.
+// PERMISSION_BATCH carries the complete signed request. REPLY carries its batch status.
 typedef enum FSBlobMessage {
     FS_BLOB_REQUEST = 100,
     FS_BLOB_DATA,
@@ -59,6 +60,7 @@ typedef enum FSBlobMessage {
     FS_BLOB_OPENED,
     FS_BLOB_DENIED,
     FS_ACCOUNT_MISSING,
+    FS_PERMISSION_BATCH,
 } FSBlobMessage;
 
 typedef struct FSBlobRead {

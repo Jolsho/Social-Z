@@ -62,6 +62,9 @@ static int contact_remove_advance(struct Client* cli, ContactRemoval* removal) {
             if (remaining) {
                 uint32_t capacity = (cli->pool.buckets[BUFFER_BUCKETS - 1].buffer_size -
                     HASH_BATCH_REQUEST_BASE_SIZE) / HASH_SIZE;
+                if (capacity > PERMISSION_BATCH_MAX_COUNT) {
+                    capacity = PERMISSION_BATCH_MAX_COUNT;
+                }
                 removal->batch_count = remaining < capacity ? remaining : capacity;
                 return permissions_update(cli, REQUEST_REVOKE_PERMISSIONS,
                     contact->issued_feed_permission_hashes + removal->revoked_count, removal->batch_count,

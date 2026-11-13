@@ -158,7 +158,7 @@ install(
 if(BUILD_TESTING AND HTTP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_http_actor_test tests/http_actor.cpp)
     target_compile_options(sz_http_actor_test PRIVATE -UNDEBUG)
-    target_link_libraries(sz_http_actor_test PRIVATE node common)
+    target_link_libraries(sz_http_actor_test PRIVATE node common liblmdb)
     add_test(NAME node.http_actor COMMAND sz_http_actor_test)
     set_tests_properties(node.http_actor PROPERTIES LABELS node TIMEOUT 15)
     if(EXECUTABLE)
