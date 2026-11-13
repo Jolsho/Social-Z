@@ -170,13 +170,10 @@ static void reply(struct Client* cli, ContextID id, bool reject) {
         if (count > 4096) {
             count = 4096;
         }
-        uint8_t bytes[HASH_SIZE + 8 + 4096];
-        memcpy(bytes, pages[page].hash.b, HASH_SIZE);
-        size_t prefix = HASH_SIZE;
-        if (!offset) {
-            uint64_t total = ciphertext->size;
-            memcpy(bytes + prefix, &total, sizeof(total));
-            prefix += sizeof(total);
+        uint8_t bytes[BLOB_GET_HEADER_SIZE + 4096];
+        size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
+        if (prefix) {
+            marshal_blob_get_header(bytes, &pages[page].hash, ciphertext->size);
         }
         memcpy(bytes + prefix, ciphertext->b + offset, count);
         int result = test_parse_response(cli, id, bytes, prefix + count);

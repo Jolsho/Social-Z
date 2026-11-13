@@ -6,10 +6,10 @@
 #include "client.h"
 #include "blob/encrypted_blob_load.h"
 #include "networking/context.h"
+#include "sz_client/limits.h"
 #include <sodium.h>
 
 void encrypted_blob_clear(struct Client* cli, ContextID id, EncryptedBlobLoad* load) {
-    blob_discard_partial(cli, id, &load->transfer);
     sodium_memzero(load, sizeof(*load));
 
     Buffer* scratch = &cli->net.recv_buffers[id];
@@ -19,93 +19,65 @@ void encrypted_blob_clear(struct Client* cli, ContextID id, EncryptedBlobLoad* l
     }
 }
 
-static int read_ciphertext(
+int encrypted_blob_read(
     struct Client* cli, ContextID id, EncryptedBlobLoad* load,
-    BlobSlice payload, PlaintextParser consume
+    const uint8_t* bytes, uint64_t size, PlaintextParser consume
 ) {
-    Buffer* scratch = &cli->net.recv_buffers[id];
-    if (!load->total_size) {
-        load->reader.remaining = payload.total_size;
-        load->total_size = payload.total_size;
+    if (!bytes || size > SIZE_MAX) {
+        return CLIENT_ERR;
+    }
 
+    Buffer* scratch = &cli->net.recv_buffers[id];
+    size_t length = (size_t)size;
+    if (!load->total_size) {
+        int result = read_blob_stream_header(&load->header, &bytes, &length);
+        if (result != CLIENT_PARSE_DONE) {
+            return result;
+        }
+
+        uint64_t total = load->header.size;
+        uint64_t limit = load->max_size ? load->max_size : SZ_CIPHERTEXT_CACHE_BUDGET;
+        if (total < ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD || total > limit) {
+            return CLIENT_ERR;
+        }
         uint64_t capacity = CRYPT_RECORD_MAX + ENCRYPTED_CHUNK_OVERHEAD;
-        if (capacity > payload.total_size) {
-            capacity = payload.total_size;
+        if (capacity > total) {
+            capacity = total;
         }
         if (buffer_ensure_min_cap(&cli->pool, scratch, capacity) != CLIENT_OK) {
             return CLIENT_ERR;
         }
+
+        load->hash = new_hasher();
+        load->total_size = total;
+        load->reader.remaining = total;
     }
 
-    // A reply can contain several encrypted chunks or end partway through one.
-    for (size_t offset = 0; offset < payload.size;) {
+    if (length > load->reader.remaining) {
+        return CLIENT_ERR;
+    }
+    hash_update(&load->hash, bytes, length);
+
+    // A host read can contain several encrypted chunks or end partway through one.
+    for (size_t offset = 0; offset < length;) {
         size_t consumed;
         int parsed = parse_encrypted_blob(
-            &load->reader, &load->key, scratch,
-            payload.bytes + offset, payload.size - offset, &consumed
+            &load->reader, &load->key, scratch, bytes + offset, length - offset, &consumed
         );
         if (parsed == ENCRYPTED_BLOB_ERR || !consumed) {
             return CLIENT_ERR;
         }
         offset += consumed;
-
-        // Only authenticated plaintext reaches the client-selected content consumer.
         if (parsed != ENCRYPTED_BLOB_MORE &&
             consume(cli, id, scratch->b, scratch->size) != CLIENT_OK) {
             return CLIENT_ERR;
         }
     }
 
-    return CLIENT_OK;
-}
-
-int encrypted_blob_read(
-    struct Client* cli, ContextID id, EncryptedBlobLoad* load,
-    uint8_t* bytes, uint64_t size, PlaintextParser consume
-) {
-    BlobSlice payload;
-    int result = parse_blob(cli, id, &load->transfer, bytes, size, &payload);
-    if (result != CLIENT_OK && result != CLIENT_PARSE_DONE) {
-        return result;
-    }
-    if (read_ciphertext(cli, id, load, payload, consume) != CLIENT_OK ||
-        (result == CLIENT_PARSE_DONE &&
-         finish_encrypted_blob(&load->reader) != ENCRYPTED_BLOB_DONE)) {
-        return CLIENT_ERR;
-    }
-    return result;
-}
-
-int encrypted_blob_read_stream(
-    struct Client* cli, ContextID id, EncryptedBlobLoad* load,
-    BlobStream* stream, const uint8_t* bytes, uint64_t size, PlaintextParser consume
-) {
-    if (!bytes || size > SIZE_MAX) {
-        return CLIENT_ERR;
-    }
-    size_t length = (size_t)size;
-    if (!load->total_size) {
-        int result = read_blob_stream_header(&stream->header, &bytes, &length);
-        if (result != CLIENT_PARSE_DONE) {
-            return result;
-        }
-        if (load->transfer.max_size && stream->header.size > load->transfer.max_size) {
-            return CLIENT_ERR;
-        }
-        stream->hash = new_hasher();
-    }
-
-    // Page parsers stage plaintext until both the ciphertext hash and FINAL tag validate.
-    BlobSlice payload = {bytes, length, stream->header.size};
-    if (length > (load->total_size ? load->reader.remaining : payload.total_size) ||
-        read_ciphertext(cli, id, load, payload, consume) != CLIENT_OK) {
-        return CLIENT_ERR;
-    }
-    hash_update(&stream->hash, bytes, length);
     if (load->reader.remaining) {
         return CLIENT_OK;
     }
-    HashT actual = hash_finalize(&stream->hash);
-    return hash_is_equal(&actual, &stream->header.hash) &&
+    HashT actual = hash_finalize(&load->hash);
+    return hash_is_equal(&actual, &load->header.hash) &&
         finish_encrypted_blob(&load->reader) == ENCRYPTED_BLOB_DONE ? CLIENT_PARSE_DONE : CLIENT_ERR;
 }

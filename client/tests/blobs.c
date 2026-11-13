@@ -14,7 +14,7 @@
 
 static int parse_transfer(struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed) {
     *consumed = size;
-    return parse_blob(cli, id, cli->net.states[id].context, bytes, size, NULL);
+    return parse_blob(cli, id, cli->net.states[id].context, bytes, size);
 }
 
 static CleanupResult cleanup_transfer(struct Client* cli, ContextID id) {
@@ -62,13 +62,15 @@ static HashT blob_hash(const uint8_t* bytes, size_t size)
 static int chunk(struct Client* cli, ContextID id, HashT hash, uint64_t total,
                  bool first, const uint8_t* bytes, size_t size)
 {
-    uint8_t packet[HASH_SIZE + sizeof(uint64_t) + 257];
+    uint8_t packet[BLOB_GET_HEADER_SIZE + 257];
     assert(size <= 257);
-    size_t header = HASH_SIZE;
-    memcpy(packet, hash.b, HASH_SIZE);
-    if (first) {
-        memcpy(packet + header, &total, sizeof(total));
-        header += sizeof(total);
+    size_t header = first ? BLOB_GET_HEADER_SIZE : 0;
+    if (header) {
+        // These tests reuse synthetic contexts for independent GETs.
+        BlobTransfer* transfer = cli->net.states[id].context;
+        assert(!transfer->active);
+        transfer->header = (BlobStreamHeader){0};
+        marshal_blob_get_header(packet, &hash, total);
     }
     memcpy(packet + header, bytes, size);
     int result = test_networker_parse_response(&cli->net, id, packet, header + size);
@@ -109,36 +111,21 @@ static void test_large_blob(void)
     cleanup(&cli);
 }
 
-static void test_payload_slices(void) {
+static void test_split_header(void) {
     struct Client cli;
     setup(&cli);
     uint8_t bytes[] = {1, 2, 3, 4};
     HashT hash = blob_hash(bytes, sizeof(bytes));
-    uint64_t total = sizeof(bytes);
-    uint8_t packet[HASH_SIZE + sizeof(total) + sizeof(bytes)];
-    memcpy(packet, hash.b, HASH_SIZE);
-    memcpy(packet + HASH_SIZE, &total, sizeof(total));
-    memcpy(packet + HASH_SIZE + sizeof(total), bytes, 2);
+    uint8_t header[BLOB_GET_HEADER_SIZE];
+    marshal_blob_get_header(header, &hash, sizeof(bytes));
 
-    BlobTransfer* transfer = cli.net.states[1].context;
-    BlobSlice slice;
-    assert(parse_blob(&cli, 1, transfer, packet, HASH_SIZE + sizeof(total) + 2,
-                      &slice) == CLIENT_OK);
-    assert(slice.bytes == packet + HASH_SIZE + sizeof(total));
-    assert(slice.size == 2 && slice.total_size == total);
-    assert(memcmp(slice.bytes, bytes, 2) == 0);
-
-    memcpy(packet + HASH_SIZE, bytes + 2, 2);
-    assert(parse_blob(&cli, 1, transfer, packet, HASH_SIZE + 2, &slice) == CLIENT_PARSE_DONE);
-    assert(slice.bytes == packet + HASH_SIZE && slice.size == 2);
-    assert(slice.total_size == total && memcmp(slice.bytes, bytes + 2, 2) == 0);
-
-    // A hash-only cache hit supplies the whole stored blob instead of a transport slice.
-    assert(parse_blob(&cli, 2, cli.net.states[2].context, hash.b, HASH_SIZE,
-                      &slice) == CLIENT_PARSE_DONE);
+    for (size_t i = 0; i < sizeof(header); i++) {
+        assert(test_networker_parse_response(&cli.net, 1, header + i, 1) == CLIENT_OK);
+    }
+    assert(test_networker_parse_response(&cli.net, 1, bytes, sizeof(bytes)) == CLIENT_PARSE_DONE);
     StoreItem* item = ht_lookup(&cli.blob_store.table, &hash);
-    assert(slice.bytes == item->b && slice.size == total && slice.total_size == total);
-    assert(memcmp(slice.bytes, bytes, sizeof(bytes)) == 0);
+    assert(item && item->received == sizeof(bytes));
+    assert(memcmp(item->b, bytes, sizeof(bytes)) == 0);
     cleanup(&cli);
 }
 
@@ -148,24 +135,20 @@ static void test_bounds_and_final_hash(void)
     setup(&cli);
     uint8_t bytes[] = {1, 2, 3, 4, 5, 6, 7};
     HashT hash = blob_hash(bytes, sizeof(bytes));
-    assert(parse_blob(NULL, 0, NULL, NULL, 0, NULL) == CLIENT_INVALID_ID);
-    assert(parse_blob(&cli, 1, cli.net.states[1].context, NULL, 0, NULL) == CLIENT_ERR);
-    for (size_t length = 0; length < HASH_SIZE + sizeof(uint64_t); length++) {
-        assert(parse_blob(
-            &cli, 1, cli.net.states[1].context, hash.b, length, NULL
-        ) == CLIENT_SMALL_BUFFER);
-    }
+    assert(parse_blob(NULL, 0, NULL, NULL, 0) == CLIENT_INVALID_ID);
+    assert(parse_blob(&cli, 1, cli.net.states[1].context, NULL, 0) == CLIENT_ERR);
     const uint64_t invalid[] = {0, 2, UINT64_MAX, 200000};
-    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++)
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
         assert(chunk(&cli, 1, hash, invalid[i], true, bytes, 3) == CLIENT_ERR);
+    }
     assert(!cli.blob_store.mem && !cli.blob_store.table.size);
 
     assert(chunk(&cli, 1, hash, 7, true, bytes, 3) == CLIENT_OK);
     StoreItem* item = ht_lookup(&cli.blob_store.table, &hash);
     assert(item && item->pool == &cli.pool && item->capacity == 64);
     assert(cli.pool.buckets[0].available == 3 && cli.blob_store.mem == 64);
-    assert(chunk(&cli, 1, hash, 7, false, bytes, 0) == CLIENT_SMALL_BUFFER);
-    assert(chunk(&cli, 2, hash, 7, false, bytes + 3, 4) == CLIENT_CONN_BUSY);
+    assert(chunk(&cli, 1, hash, 7, false, bytes, 0) == CLIENT_OK);
+    assert(chunk(&cli, 2, hash, 7, true, bytes, 3) == CLIENT_CONN_BUSY);
     assert(chunk(&cli, 1, hash, 7, false, bytes, 5) == CLIENT_ERR);
     assert(!cli.blob_store.mem && !((BlobTransfer*)cli.net.states[1].context)->active);
 
@@ -229,7 +212,7 @@ static void test_pool_limit_and_exhaustion(void)
 int main(void)
 {
     test_large_blob();
-    test_payload_slices();
+    test_split_header();
     test_bounds_and_final_hash();
     test_interleaving_eviction_and_cancel();
     test_pool_limit_and_exhaustion();

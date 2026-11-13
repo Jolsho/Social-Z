@@ -103,14 +103,11 @@ static int reply(
     struct Client* cli, ContextID id, const Buffer* wire,
     const HashT* hash, size_t offset, size_t length
 ) {
-    uint8_t* bytes = malloc(HASH_SIZE + sizeof(uint64_t) + length);
+    size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
+    uint8_t* bytes = malloc(prefix + length);
     assert(bytes);
-    memcpy(bytes, hash->b, HASH_SIZE);
-    size_t prefix = HASH_SIZE;
-    if (!offset) {
-        uint64_t total = wire->size;
-        memcpy(bytes + prefix, &total, sizeof(total));
-        prefix += sizeof(total);
+    if (prefix) {
+        marshal_blob_get_header(bytes, hash, wire->size);
     }
     memcpy(bytes + prefix, wire->b + offset, length);
     int result = test_parse_response(cli, id, bytes, prefix + length);
@@ -136,10 +133,10 @@ static void directory_download(void) {
     assert(directory.entries[0].current_page_number == 7);
     return_buffer(cli);
 
-    // A cached ciphertext reply still decrypts and validates before replacing the directory.
+    // A second reply replaces the directory after decrypting and validating it.
     host.header = host.ended = false;
     assert(feed_directory_get(cli, &directory, &id) == CLIENT_OK);
-    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
+    assert(reply(cli, id, &wire, &hash, 0, wire.size) == CLIENT_PARSE_DONE);
     assert(directory.size == 2);
     return_buffer(cli);
     feed_directory_destroy(&directory);
@@ -238,9 +235,10 @@ static void rejected_requests(void) {
 
     cli->logged_in = true;
     assert(feed_directory_get(cli, &directory, &id) == CLIENT_OK);
-    uint8_t oversized[HASH_SIZE + sizeof(uint64_t)] = {0};
+    uint8_t oversized[BLOB_GET_HEADER_SIZE];
+    HashT hash = {0};
     uint64_t size = encrypted_blob_size(CRYPT_RECORD_MAX) + 1;
-    memcpy(oversized + HASH_SIZE, &size, sizeof(size));
+    marshal_blob_get_header(oversized, &hash, size);
     assert(test_parse_response(cli, id, oversized, sizeof(oversized)) == CLIENT_ERR);
     assert(!directory.entries && !directory.size);
     return_buffer(cli);

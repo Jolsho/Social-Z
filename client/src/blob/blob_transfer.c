@@ -50,9 +50,9 @@ void blob_discard_partial(struct Client* cli, ContextID id, BlobTransfer* transf
         return;
     }
 
-    StoreItem* item = ht_lookup(&cli->blob_store.table, &transfer->hash);
+    StoreItem* item = ht_lookup(&cli->blob_store.table, &transfer->header.hash);
     if (item && item->context == id && item->received < item->size) {
-        store_erase_item(&cli->blob_store, &transfer->hash);
+        store_erase_item(&cli->blob_store, &transfer->header.hash);
     }
     transfer->active = false;
 }
@@ -61,69 +61,42 @@ int parse_blob(
     struct Client* cli,
     ContextID id,
     BlobTransfer* transfer,
-    uint8_t* b,
-    uint64_t len,
-    BlobSlice* slice
+    const uint8_t* bytes,
+    uint64_t size
 ) {
     if (!valid_id(id)) {
         return CLIENT_INVALID_ID;
     }
-    if (!cli || !b) {
+    if (!cli || !bytes || size > SIZE_MAX) {
         return CLIENT_ERR;
     }
-    if (!transfer->active && len == BLOB_GET_RESPONSE_SIZE) {
-        // These terminal lookup outcomes are valid only before any blob chunks have arrived.
-        BlobGetStatus status;
-        if (parse_blob_get_response(&status, b, (size_t)len) == 0) {
-            return status == BLOB_GET_PENDING ? CLIENT_PENDING : CLIENT_NOT_FOUND;
+
+    BlobStreamHeader* header = &transfer->header;
+    size_t length = (size_t)size;
+    if (!transfer->active) {
+        int result = read_blob_stream_header(header, &bytes, &length);
+        if (result != CLIENT_PARSE_DONE) {
+            return result;
+        }
+        if (header->size > SIZE_MAX || header->size > cli->blob_store.mem_max ||
+            length > header->size) {
+            return CLIENT_ERR;
         }
     }
-    if (len < HASH_SIZE) {
-        return CLIENT_SMALL_BUFFER;
-    }
 
-    HashT h;
-    memcpy(&h, b, HASH_SIZE);
-    b += HASH_SIZE;
-    len -= HASH_SIZE;
-    if (transfer->active && !hash_is_equal(&transfer->hash, &h)) {
-        return CLIENT_ERR;
-    }
-
-    StoreItem* item = store_get_item(&cli->blob_store, &h);
-    if (item && transfer->max_size && item->size > transfer->max_size) {
-        return CLIENT_ERR;
-    }
-    if (item && item->received == item->size) {
-        if (slice) {
-            *slice = (BlobSlice){item->b, item->size, item->size};
-        }
-        transfer->hash = h;
-        transfer->active = false;
-        return CLIENT_PARSE_DONE;
-    }
-    if (item && (!transfer->active || item->context != id)) {
-        return CLIENT_CONN_BUSY;
-    }
-
-    if (!item) {
-        if (transfer->active) {
+    StoreItem* item = store_get_item(&cli->blob_store, &header->hash);
+    if (transfer->active) {
+        if (!item || item->context != id) {
             transfer->active = false;
             return CLIENT_ERR;
         }
-        if (len < sizeof(uint64_t)) {
-            return CLIENT_SMALL_BUFFER;
-        }
-
-        uint64_t size;
-        memcpy(&size, b, sizeof(size));
-        b += sizeof(size);
-        len -= sizeof(size);
-        if (!size || size > SIZE_MAX || size > cli->blob_store.mem_max || len > size ||
-            (transfer->max_size && size > transfer->max_size)) {
+    } else if (item) {
+        if (item->size != header->size) {
             return CLIENT_ERR;
         }
-
+        return item->received == item->size ? CLIENT_PARSE_DONE : CLIENT_CONN_BUSY;
+    } else {
+        size = header->size;
         BufferPool* pool = size <= cli->pool.buckets[BUFFER_BUCKETS - 1].buffer_size
                          ? &cli->pool : NULL;
         size_t capacity = (size_t)size;
@@ -132,7 +105,7 @@ int parse_blob(
             return CLIENT_ERR;
         }
 
-        item = store_assign_item(&cli->blob_store, &h, owned, size, pool);
+        item = store_assign_item(&cli->blob_store, &header->hash, owned, size, pool);
         if (!item) {
             if (pool) {
                 buffer_pool_push(pool, owned, capacity);
@@ -143,34 +116,27 @@ int parse_blob(
         }
         item->received = 0;
         item->context = id;
-        transfer->hash = h;
         transfer->active = true;
-    } else if (!len) {
-        return CLIENT_SMALL_BUFFER;
     }
 
-    if (len > item->size - item->received) {
-        store_erase_item(&cli->blob_store, &h);
-        transfer->active = false;
+    if (length > item->size - item->received) {
+        blob_discard_partial(cli, id, transfer);
         return CLIENT_ERR;
     }
 
-    if (slice) {
-        *slice = (BlobSlice){b, (size_t)len, item->size};
-    }
-    memcpy(item->b + item->received, b, (size_t)len);
-    item->received += len;
+    memcpy(item->b + item->received, bytes, length);
+    item->received += length;
     if (item->received < item->size) {
         return CLIENT_OK;
     }
 
-    // All chunks are assembled; hash the entire blob, not this response's payload.
+    // The cache entry becomes readable only after the whole ciphertext matches.
     Hasher hasher = new_hasher();
     hash_update(&hasher, item->b, (size_t)item->size);
     HashT actual = hash_finalize(&hasher);
     transfer->active = false;
-    if (!hash_is_equal(&h, &actual)) {
-        store_erase_item(&cli->blob_store, &h);
+    if (!hash_is_equal(&header->hash, &actual)) {
+        store_erase_item(&cli->blob_store, &header->hash);
         return CLIENT_ERR;
     }
     return CLIENT_PARSE_DONE;

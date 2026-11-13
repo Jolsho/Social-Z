@@ -121,14 +121,11 @@ static int deliver_slice(
     struct Client* cli, ContextID id, const Buffer* wire, const HashT* hash,
     size_t offset, size_t size
 ) {
-    uint8_t* bytes = malloc(HASH_SIZE + 8 + size);
+    size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
+    uint8_t* bytes = malloc(prefix + size);
     assert(bytes);
-    memcpy(bytes, hash->b, HASH_SIZE);
-    size_t prefix = HASH_SIZE;
-    if (!offset) {
-        uint64_t total = wire->size;
-        memcpy(bytes + prefix, &total, sizeof(total));
-        prefix += sizeof(total);
+    if (prefix) {
+        marshal_blob_get_header(bytes, hash, wire->size);
     }
     memcpy(bytes + prefix, wire->b + offset, size);
     int result = test_parse_response(cli, id, bytes, prefix + size);
@@ -220,7 +217,7 @@ static void upload_and_load(uint32_t count, size_t fragment, int failure) {
 
         host = (Host){.expected_page = 7};
         assert(recipient_page_get(cli, &feed_id, 7, &destination, &id) == CLIENT_OK);
-        assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
+        assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_PARSE_DONE);
         assert(destination.size == (count ? 1 : 0));
         finish_request(cli, id);
         recipient_page_destroy(&destination);
@@ -403,15 +400,16 @@ static void failed_range_loads(void) {
         Buffer wire = range_page(cli, 2);
         HashT hash = ciphertext_hash(&wire);
         assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_PARSE_DONE);
-        free(wire.b);
         assert(!host.callbacks && destination.pages == original);
 
         if (failure == 3) {
             assert(client_cancel_request(cli, id) == CLIENT_OK); // Cancel between responses.
         } else if (failure == 5) {
             // An extra old response cannot advance a range while its next GET is still queued.
-            assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_ERR);
-        } else {
+            assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_ERR);
+        }
+        free(wire.b);
+        if (failure != 3 && failure != 5) {
             return_pending(cli);
             host.expected_page = 3;
             client_poll(cli);
@@ -428,7 +426,7 @@ static void failed_range_loads(void) {
                 if (failure == 4) {
                     assert(deliver_slice(cli, id, &wire, &hash, 0, 1) == CLIENT_OK);
                     assert(client_cancel_request(cli, id) == CLIENT_OK);
-                    assert(cli->blob_store.table.size == 1); // Only the verified first page remains.
+                    assert(!cli->blob_store.table.size);
                 } else {
                     assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_ERR);
                 }

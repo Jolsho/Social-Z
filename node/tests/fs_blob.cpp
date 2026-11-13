@@ -126,22 +126,23 @@ static void expect_get(BlobActorTest& test, const Request& put, ConnID id,
     get.kind = REQUEST_BLOB_GET;
     auto chunk = test.request(get, id, FS_BLOB_MORE);
     uint64_t size;
-    assert(chunk.size() > HASH_SIZE + sizeof(size));
-    memcpy(&size, chunk.data() + HASH_SIZE, sizeof(size));
+    HashT hash;
+    assert(chunk.size() > BLOB_GET_HEADER_SIZE);
+    assert(parse_blob_get_header(&hash, &size, chunk.data(), BLOB_GET_HEADER_SIZE) == 0);
+    assert(hash_is_equal(&hash, &put.data.blob.ciphertext_hash));
     assert(size == bytes.size());
 
     size_t offset = 0;
-    size_t prefix = HASH_SIZE + sizeof(size);
+    size_t prefix = BLOB_GET_HEADER_SIZE;
     for (int i = 0; i < 3; i++) {
         assert(chunk.size() > prefix);
-        assert(memcmp(chunk.data(), put.data.blob.ciphertext_hash.b, HASH_SIZE) == 0);
         size_t len = chunk.size() - prefix;
         assert(len <= bytes.size() - offset);
         assert(memcmp(chunk.data() + prefix, bytes.data() + offset, len) == 0);
         offset += len;
         if (i < 2) {
             chunk = test.exchange(FS_BLOB_NEXT, id, i == 0 ? FS_BLOB_MORE : FS_BLOB_REPLY);
-            prefix = HASH_SIZE;
+            prefix = 0;
         }
     }
     assert(offset == size);

@@ -71,7 +71,7 @@ int blob_handle_response(
     *consumed = size;
 
     BlobTransfer* transfer = cli->net.states[id].context;
-    int result = parse_blob(cli, id, transfer, bytes, size, NULL);
+    int result = parse_blob(cli, id, transfer, bytes, size);
     if (result != CLIENT_OK) {
         networker_close_context(&cli->net, id);
     }

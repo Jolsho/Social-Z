@@ -116,14 +116,11 @@ static HashT ciphertext_hash(const Buffer* wire) {
 
 static int reply(struct Client* cli, ContextID id, const Buffer* wire,
     const HashT* hash, size_t offset, size_t length) {
-    uint8_t* packet = malloc(HASH_SIZE + sizeof(uint64_t) + length);
+    size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
+    uint8_t* packet = malloc(prefix + length);
     assert(packet);
-    memcpy(packet, hash->b, HASH_SIZE);
-    size_t prefix = HASH_SIZE;
-    if (!offset) {
-        uint64_t total = wire->size;
-        memcpy(packet + prefix, &total, sizeof(total));
-        prefix += sizeof(total);
+    if (prefix) {
+        marshal_blob_get_header(packet, hash, wire->size);
     }
     memcpy(packet + prefix, wire->b + offset, length);
     int result = test_parse_response(cli, id, packet, prefix + length);
@@ -163,14 +160,13 @@ static void successful_load(size_t fragment) {
     FeedPage* page = feed_find_page(&cli->feeds.items[0], 7);
     assert(page && page->size == 1 && page->posts[0] == 0xaa);
     assert(cli->feeds.items[0].current_page_number == 7);
-    StoreItem* cached = store_get_item(&cli->blob_store, &hash);
-    assert(cached && memcmp(cached->b, wire.b, wire.size) == 0);
+    assert(!cli->blob_store.table.size);
     assert(cli->net.states[id].state == CON_CLOSING);
     return_request(cli, id);
 
-    // Loading the cached page replaces its contents without appending a duplicate page.
+    // Loading the page again replaces its contents without appending a duplicate page.
     assert(feed_page_get(cli, &owner, &key, 7, &cli->feeds.items[0], &id) == CLIENT_OK);
-    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
+    assert(reply(cli, id, &wire, &hash, 0, wire.size) == CLIENT_PARSE_DONE);
     assert(cli->feeds.items[0].size == 1 && feed_find_page(&cli->feeds.items[0], 7)->posts[0] == 0xaa);
     return_request(cli, id);
     destroy_client(cli);
@@ -246,6 +242,10 @@ static void missing_page(void) {
         }
         int result = scenario == 2 ? client_request_failed(cli, id)
             : test_parse_response(cli, id, response, sizeof(response));
+        if (scenario == 3) {
+            assert(result == CLIENT_OK); // A status-shaped sequence mid-stream is ciphertext.
+            result = client_request_failed(cli, id);
+        }
         if (scenario < 2) {
             assert(result == CLIENT_NOT_FOUND);
         } else if (scenario == 5) {

@@ -33,7 +33,7 @@ FSAccountEnrollResult fs_enroll_account(const char* data_dir, const char* userna
 
 // Internal RPC actor messages. One active blob request per nonzero Msg.id.
 // REQUEST carries one complete shared request header. PUT then receives raw DATA and END.
-// GET sends its first framed chunk immediately, then one more for each NEXT.
+// GET sends a shared reply header and ciphertext, then raw ciphertext for each NEXT.
 // ABORT releases a staged upload or open reader. Every input buffer is returned separately.
 // Reliable OPEN takes a GET header and returns OPENED with FSBlobRead and an owned fd.
 // Close the detached fd before sending reliable RELEASE for the same id.

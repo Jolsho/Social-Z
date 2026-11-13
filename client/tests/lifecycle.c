@@ -112,20 +112,16 @@ static void test_public_client_blob_flow(void)
     cli->net.states[id].context = calloc(1, sizeof(BlobTransfer));
     assert(cli->net.states[id].context);
 
-    const uint8_t payload[] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t payload[] = {1, 2, 3, 4, 5, 6, 7};
     Hasher hasher = new_hasher();
     hash_update(&hasher, payload, sizeof(payload));
     HashT hash = hash_finalize(&hasher);
     uint64_t total = sizeof(payload);
-    uint8_t first[HASH_SIZE + sizeof(total) + 3];
-    memcpy(first, hash.b, HASH_SIZE);
-    memcpy(first + HASH_SIZE, &total, sizeof(total));
-    memcpy(first + HASH_SIZE + sizeof(total), payload, 3);
+    uint8_t first[BLOB_GET_HEADER_SIZE + 3];
+    marshal_blob_get_header(first, &hash, total);
+    memcpy(first + BLOB_GET_HEADER_SIZE, payload, 3);
     assert(test_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
-    uint8_t last[HASH_SIZE + 4];
-    memcpy(last, hash.b, HASH_SIZE);
-    memcpy(last + HASH_SIZE, payload + 3, 4);
-    assert(test_parse_response(cli, id, last, sizeof(last)) == CLIENT_PARSE_DONE);
+    assert(test_parse_response(cli, id, payload + 3, 4) == CLIENT_PARSE_DONE);
     uint8_t result[sizeof(payload)];
     uint64_t size = sizeof(result);
     assert(store_copy_from_item(&cli->blob_store, &hash, 0, result, &size) == STORE_DONE);
@@ -139,7 +135,7 @@ static void test_public_client_blob_flow(void)
     cli->net.states[id].context = calloc(1, sizeof(BlobTransfer));
     assert(cli->net.states[id].context);
     hash.b[0] ^= 1;
-    memcpy(first, hash.b, HASH_SIZE);
+    marshal_blob_get_header(first, &hash, total);
     assert(test_parse_response(cli, id, first, sizeof(first)) == CLIENT_OK);
     size_t capacity = 256;
     cli->net.recv_buffers[id].b = buffer_pool_pop(&cli->pool, &capacity);

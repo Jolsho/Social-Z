@@ -263,7 +263,7 @@ int feed_post_send_next(struct Client* cli, ContextID id) {
         }
         save->ciphertext.size = 0;
         save->load.key = cli->account.data_key;
-        save->load.transfer.max_size = encrypted_blob_size(FEED_PAGE_MAX_SIZE);
+        save->load.max_size = encrypted_blob_size(FEED_PAGE_MAX_SIZE);
         HashT label;
         feed_page_label(&label, &feed->id, save->page_number);
         networker_stop_sending(&cli->net, id);

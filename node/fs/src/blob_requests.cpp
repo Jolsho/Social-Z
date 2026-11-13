@@ -143,7 +143,7 @@ static void close_blob(BlobStore& store, ConnID id) {
 static BlobReply send_blob_chunk(BlobStore& store, BufferStore* buffers,
                                  ConnID id, BlobSession& session) {
     const bool first = session.transferred == 0;
-    const size_t prefix = HASH_SIZE + (first ? sizeof(uint64_t) : 0);
+    const size_t prefix = first ? BLOB_GET_HEADER_SIZE : 0;
     const size_t size = std::min<uint64_t>(BUFF_XL - prefix, session.size - session.transferred);
     Vec* body = grab_buff(buffers, static_cast<uint16_t>(prefix + size));
     if (!body || !read_all(session.fd, body->b + prefix, size)) {
@@ -151,11 +151,10 @@ static BlobReply send_blob_chunk(BlobStore& store, BufferStore* buffers,
         close_blob(store, id);
         return BlobReply{FS_BLOB_FAILED};
     }
-    vec_write(body, session.hash.b, HASH_SIZE);
     if (first) {
-        vec_write(body, &session.size, sizeof(session.size));
+        marshal_blob_get_header(body->b, &session.hash, session.size);
     }
-    vec_grow_by(body, size);
+    vec_grow_by(body, prefix + size);
     session.transferred += size;
     bool done = session.transferred == session.size;
     if (done) {

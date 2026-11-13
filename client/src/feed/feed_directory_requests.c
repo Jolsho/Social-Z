@@ -80,7 +80,7 @@ int feed_directory_get(
     }
 
     load->blob.key = cli->account.data_key;
-    load->blob.transfer.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
+    load->blob.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
     load->destination = destination;
     if (buffer_ensure_min_cap(&cli->pool, &load->plaintext, CRYPT_RECORD_MAX) != CLIENT_OK) {
         networker_close_context(&cli->net, context);

@@ -302,16 +302,20 @@ static void download(bool fragmented) {
         if (take > size - offset) {
             take = size - offset;
         }
-        size_t prefix = HASH_SIZE + (first ? sizeof(uint64_t) : 0);
+        size_t prefix = first ? BLOB_GET_HEADER_SIZE : 0;
         uint8_t* packet = malloc(prefix + take);
         assert(packet);
-        memcpy(packet, hash.b, HASH_SIZE);
         if (first) {
-            uint64_t total = size;
-            memcpy(packet + HASH_SIZE, &total, sizeof(total));
+            marshal_blob_get_header(packet, &hash, size);
         }
         memcpy(packet + prefix, bytes + offset, take);
         size_t position = 0;
+        if (first && fragmented) {
+            uint64_t consumed;
+            assert(client_parse_response(cli, id, packet, 3, &consumed) == CLIENT_OK);
+            assert(consumed == 3);
+            position = consumed;
+        }
         while (position < prefix + take) {
             uint64_t consumed;
             parsed = client_parse_response(
@@ -380,13 +384,11 @@ static void lost_cache_and_immediate_reply(void) {
     assert(file_cache_reserve_commit(&cli->fs.cache, &hash, 23) == STORAGE_OK);
     file_cache_complete_commit(&cli->fs.cache, &hash, true);
     // The core index says present, but this host has lost the cached file.
-    size_t prefix = HASH_SIZE + sizeof(uint64_t);
+    size_t prefix = BLOB_GET_HEADER_SIZE;
     host.reply = malloc(prefix + size);
     assert(host.reply);
     host.reply_size = prefix + size;
-    memcpy(host.reply, hash.b, HASH_SIZE);
-    uint64_t total = size;
-    memcpy(host.reply + HASH_SIZE, &total, sizeof(total));
+    marshal_blob_get_header(host.reply, &hash, size);
     memcpy(host.reply + prefix, bytes, size);
 
     start(cli, &key, &hash); // end delivers synchronously during the staging-open callback.
@@ -460,18 +462,17 @@ static void failures(void) {
             }
         }
         if (!completions) {
-            size_t prefix = HASH_SIZE + sizeof(uint64_t);
+            size_t prefix = BLOB_GET_HEADER_SIZE;
             uint8_t* packet = malloc(prefix + size);
             assert(packet);
-            memcpy(packet, hash.b, HASH_SIZE);
             uint64_t declared = scenario == OVERSIZED ? SZ_PACKAGE_CIPHERTEXT_MAX + 1 : size;
-            memcpy(packet + HASH_SIZE, &declared, sizeof(declared));
+            marshal_blob_get_header(packet, &hash, declared);
             memcpy(packet + prefix, bytes, size);
             if (scenario == CORRUPT_CHUNK) {
                 packet[prefix + ENCRYPTED_BLOB_HEADER_SIZE + 10] ^= 1;
             } else if (scenario == HASH_MISMATCH) {
                 // Header names the expected hash, but the valid ciphertext has another hash.
-                packet[0] ^= 1;
+                packet[BLOB_GET_RESPONSE_SIZE] ^= 1;
                 HashT other = hash;
                 other.b[0] ^= 1;
                 assert(client_cancel_request(cli, id) == CLIENT_OK);
@@ -490,7 +491,7 @@ static void failures(void) {
             } else if (scenario == CORRUPT_FINAL) {
                 packet[prefix + size - 1] ^= 1;
             } else if (scenario == WRONG_HEADER) {
-                packet[0] ^= 1; // Wrong hash in the transport header.
+                packet[BLOB_GET_RESPONSE_SIZE] ^= 1; // Wrong hash in the transport header.
             }
 
             size_t position = 0;
@@ -620,13 +621,11 @@ static void package_access(bool cached, int cancel_stage) {
         hash_update(&hasher, cipher, cipher_size);
         host.hash = hash_finalize(&hasher);
 
-        host.reply_size = HASH_SIZE + sizeof(uint64_t) + cipher_size;
+        host.reply_size = BLOB_GET_HEADER_SIZE + cipher_size;
         host.reply = malloc(host.reply_size);
         assert(host.reply);
-        memcpy(host.reply, host.hash.b, HASH_SIZE);
-        uint64_t total = cipher_size;
-        memcpy(host.reply + HASH_SIZE, &total, sizeof(total));
-        memcpy(host.reply + HASH_SIZE + sizeof(total), cipher, cipher_size);
+        marshal_blob_get_header(host.reply, &host.hash, cipher_size);
+        memcpy(host.reply + BLOB_GET_HEADER_SIZE, cipher, cipher_size);
         free(cipher);
         free(bytes);
     }
@@ -818,10 +817,8 @@ static void unavailable_package(BlobGetStatus status) {
         if (scenario != 8) {
             assert(!completions && host.requests == 1);
             if (scenario == 5) {
-                uint8_t partial[HASH_SIZE + sizeof(uint64_t) + 1] = {0};
-                uint64_t total = 100;
-                memcpy(partial, hash.b, HASH_SIZE);
-                memcpy(partial + HASH_SIZE, &total, sizeof(total));
+                uint8_t partial[BLOB_GET_HEADER_SIZE + 1] = {0};
+                marshal_blob_get_header(partial, &hash, 100);
                 uint64_t consumed;
                 assert(client_parse_response(
                     cli, id, partial, sizeof(partial), &consumed
@@ -834,6 +831,10 @@ static void unavailable_package(BlobGetStatus status) {
             uint64_t consumed;
             int parsed = scenario == 6 ? client_request_failed(cli, id)
                 : client_parse_response(cli, id, response, length, &consumed);
+            if (scenario == 3 || scenario == 5) {
+                assert(parsed == CLIENT_OK && consumed == length);
+                parsed = client_request_failed(cli, id);
+            }
             bool unavailable = scenario == 0 || scenario == 7;
             assert(parsed == (unavailable ? terminal : CLIENT_ERR));
             if (unavailable) {
@@ -885,13 +886,11 @@ static void pending_then_stored(void) {
     assert(!host.aborts);
 
     // A later lookup of the same owner/hash can download normally; pending caches nothing.
-    size_t prefix = HASH_SIZE + sizeof(uint64_t);
+    size_t prefix = BLOB_GET_HEADER_SIZE;
     host.reply = malloc(prefix + size);
     assert(host.reply);
     host.reply_size = prefix + size;
-    memcpy(host.reply, hash.b, HASH_SIZE);
-    uint64_t total = size;
-    memcpy(host.reply + HASH_SIZE, &total, sizeof(total));
+    marshal_blob_get_header(host.reply, &hash, size);
     memcpy(host.reply + prefix, bytes, size);
     start(cli, &key, &hash);
     assert(completions == 2 && result == STORAGE_OK && host.requests == 2);

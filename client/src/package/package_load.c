@@ -6,6 +6,7 @@
 #include "client.h"
 #include "package/package_load.h"
 #include "blob/blob_get.h"
+#include "blob/blob_transfer.h"
 #include "crypto/encrypted_blob_reader.h"
 #include "package/package_codec.h"
 #include "networking/dispatch.h"
@@ -22,7 +23,7 @@ typedef struct PackageLoad {
     HashT hash;
     EncryptedBlobReader reader;
     Hasher hasher;
-    uint64_t slice_remaining; // Retained host input resumes without another transport header.
+    BlobStreamHeader header;
     bool started, verified;
 
     Buffer buffers[2]; // One decrypts in place while the other is owned by a file write.
@@ -259,45 +260,36 @@ int package_file_handle_response(
 ) {
     PackageLoad* load = cli->net.states[id].context;
     *consumed = 0;
-    if (cli->net.states[id].state != CON_RECEIVING || !bytes || load->verified ||
-        load->phase != PACKAGE_FETCH) {
+    if (cli->net.states[id].state != CON_RECEIVING || !bytes || size > SIZE_MAX ||
+        load->verified || load->phase != PACKAGE_FETCH) {
         goto failed;
     }
 
-    if (!load->started && size == BLOB_GET_RESPONSE_SIZE) {
-        BlobGetStatus status;
-        if (parse_blob_get_response(&status, bytes, (size_t)size) != 0) {
+    if (!load->started) {
+        const uint8_t* payload = bytes;
+        size_t length = (size_t)size;
+        int result = read_blob_stream_header(&load->header, &payload, &length);
+        *consumed = size - length;
+        if (result == CLIENT_OK) {
+            return CLIENT_OK;
+        }
+        if (result == CLIENT_PENDING || result == CLIENT_NOT_FOUND) {
+            load->result = result == CLIENT_PENDING ? STORAGE_PENDING : STORAGE_NOT_FOUND;
+            cli->net.states[id].request_started = false;
+            networker_close_context(&cli->net, id);
+            return result;
+        }
+        if (result != CLIENT_PARSE_DONE || !hash_is_equal(&load->header.hash, &load->hash) ||
+            load->header.size < ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD ||
+            load->header.size > SZ_PACKAGE_CIPHERTEXT_MAX) {
             goto failed;
         }
-
-        // End this lookup normally. Discard staging before reporting absence/pending to the file owner.
-        *consumed = size;
-        load->result = status == BLOB_GET_PENDING ? STORAGE_PENDING : STORAGE_NOT_FOUND;
-        cli->net.states[id].request_started = false;
-        networker_close_context(&cli->net, id);
-        return status == BLOB_GET_PENDING ? CLIENT_PENDING : CLIENT_NOT_FOUND;
+        load->reader.remaining = load->header.size;
+        load->started = true;
     }
 
-    if (!load->slice_remaining) {
-        // Every transport slice has the whole hash. Only the first also has the whole size.
-        size_t prefix = HASH_SIZE + (load->started ? 0 : sizeof(uint64_t));
-        if (size < prefix || memcmp(bytes, load->hash.b, HASH_SIZE) != 0) {
-            goto failed;
-        }
-        if (!load->started) {
-            memcpy(&load->reader.remaining, bytes + HASH_SIZE, sizeof(uint64_t));
-            if (load->reader.remaining < ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD ||
-                load->reader.remaining > SZ_PACKAGE_CIPHERTEXT_MAX) {
-                goto failed;
-            }
-            load->started = true;
-        }
-        load->slice_remaining = size - prefix;
-        if (load->slice_remaining > load->reader.remaining) {
-            goto failed;
-        }
-        *consumed = prefix;
-    } else if (size > load->slice_remaining) {
+    // After the header, both new input and resumed input start with ciphertext.
+    if (size - *consumed > load->reader.remaining) {
         goto failed;
     }
 
@@ -318,7 +310,6 @@ int package_file_handle_response(
         }
         hash_update(&load->hasher, bytes + *consumed, accepted);
         *consumed += accepted;
-        load->slice_remaining -= accepted;
         if (result == ENCRYPTED_BLOB_MORE) {
             continue;
         }

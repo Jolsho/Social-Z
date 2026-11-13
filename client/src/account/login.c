@@ -224,8 +224,8 @@ int login_handle_response(
         if (cli->net.states[id].state != CON_RECEIVING) {
             goto done;
         }
-        r = encrypted_blob_read_stream(
-            cli, id, &login->page_blob, &login->page_stream, b, len, login_page_plaintext
+        r = encrypted_blob_read(
+            cli, id, &login->page_blob, b, len, login_page_plaintext
         );
         if (r == CLIENT_OK) {
             return r;
@@ -305,7 +305,6 @@ int login_handle_response(
 
         // Reuse the reader and staging buffer for the next sequential GET.
         encrypted_blob_clear(cli, id, &login->page_blob);
-        login->page_stream.header.received = 0;
         login->page_blob.key = login->account.data_key;
         if (plaintext->b) {
             sodium_memzero(plaintext->b, plaintext->size);
@@ -353,7 +352,7 @@ int login_handle_response(
         login->password = (Buffer){0};
 
         login->page_blob.key = login->account.data_key;
-        login->page_blob.transfer.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
+        login->page_blob.max_size = encrypted_blob_size(CRYPT_RECORD_MAX);
         // Polling waits for the previous host-held buffer before fetching the directory.
         login->phase = LOGIN_DIRECTORY;
         cli->net.states[id].request_started = false;

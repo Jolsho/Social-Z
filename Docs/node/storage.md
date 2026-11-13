@@ -21,6 +21,7 @@ The loopback HTTP actor accepts GET, PUT, and DELETE request bodies at `POST /so
 For GET, FS opens the blob and HTTP streams from the file descriptor.
 A successful HTTP GET body starts with the GET reply prefix and status zero, followed by the ciphertext hash and a big-endian 64-bit ciphertext size.
 The ciphertext follows as a continuous stream.
+The FS actor’s chunked GET uses the same header in its first reply and sends raw ciphertext in later replies.
 An absent blob returns the shared GET status as the entire response body.
 PUT replies carry the shared PUT status directly.
 A successful DELETE returns HTTP 204, including when the blob is already absent.

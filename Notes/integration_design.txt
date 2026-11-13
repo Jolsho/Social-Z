@@ -39,10 +39,10 @@ CURRENT IMPLEMENTATION
     Feed-page codecs, file-backed package metadata parsing, and incremental package marshaling are implemented.
     feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its derived page label.
     Feed navigation is declared but awaits loading and scheduling decisions.
-    Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
+    Package and page retrieval decrypt continuous GET bodies into staging and verify the whole ciphertext hash.
     The node serves account lookup and blob GET, PUT, and DELETE over loopback HTTP.
     Login reads the account body and its follow-up GETs as continuous streams.
-    Standalone blob and package readers still need the continuous GET format.
+    Standalone blob GET and FS chunked GET use the same response header as node HTTP.
     The old common owner-update codec still uses identifier/index locators and needs reconciliation.
     The client owns a FeedCollection with directory metadata and loaded-page containers for each feed.
     Focused tests do not establish a complete application build or working end-to-end integration.
@@ -77,7 +77,8 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     STORED confirms storage, while request_end only completes the outgoing body.
     An absent GET returns version:u16=1, kind:u16=BLOB_GET, status:u16=NOT_FOUND(1).
     An accepted fetch still in progress returns the same frame with PENDING(2); neither status follows blob data.
-    Both end this lookup; successful GET chunk framing stays unchanged.
+    Both end this lookup. A successful GET uses the same prefix with status=0.
+    That prefix is followed by the ciphertext hash and big-endian ciphertext_size:u64.
 
 
 AGREED: HOST BOUNDARY AND OWNERSHIP
@@ -223,10 +224,10 @@ PROPOSED: OPTIONAL OFFLINE SUPPORT (DEFERRED)
 
 ENCRYPTION AND TRANSFER CHUNKS
     Hash the complete stored ciphertext, never just the current transfer chunk.
-    Existing first transfer chunk: whole-blob hash, native uint64_t total size, then payload.
-    Existing continuation: whole-blob hash, then payload.
-    Existing assembly uses the pool when the blob fits its largest bucket, otherwise heap storage.
-    The complete blob hash is verified after assembly.
+    After the successful GET header, the response contains exactly ciphertext_size raw bytes.
+    Host reads can split the header or ciphertext anywhere.
+    Standalone blob GET assembles ciphertext in pooled or heap storage and verifies the whole hash.
+    Page and package GETs hash ciphertext while decrypting into staging.
     Transport chunks and authenticated encrypted chunks are separate boundaries.
     Stored envelope: version:u16=1, suite:u16=1, and a 24-byte secretstream header.
     Follow with ciphertext_length:u32 and ciphertext for each encrypted chunk.

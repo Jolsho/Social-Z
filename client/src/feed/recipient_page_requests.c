@@ -136,7 +136,7 @@ int recipient_page_get(
         return CLIENT_ERR;
     }
     load->blob.key = cli->account.data_key;
-    load->blob.transfer.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
+    load->blob.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
     load->feed_id = *feed_id;
     load->page_number = page_number;
     load->destination = destination;
@@ -178,7 +178,7 @@ int recipient_list_get(
     }
 
     load->blob.key = cli->account.data_key;
-    load->blob.transfer.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
+    load->blob.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
     load->feed_id = feed->id;
     load->page_number = feed->first_recipient_page;
     load->last_page = feed->current_recipient_page;
@@ -249,7 +249,7 @@ int recipient_page_handle_response(
             load->page_number++; // Compare before incrementing so UINT64_MAX never wraps.
             encrypted_blob_clear(cli, id, &load->blob);
             load->blob.key = cli->account.data_key;
-            load->blob.transfer.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
+            load->blob.max_size = SZ_PACKAGE_CIPHERTEXT_MAX;
             sodium_memzero(load->plaintext.b, load->plaintext.size);
             load->plaintext.size = 0;
             cli->net.states[id].request_started = false;

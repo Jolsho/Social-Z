@@ -56,17 +56,15 @@ int main(void) {
     uint8_t request[BLOB_GET_REQUEST_SIZE];
     memcpy(request, pending->b, sizeof(request));
 
-    uint8_t chunk[HASH_SIZE + sizeof(uint64_t) + 2];
-    memcpy(chunk, hash.b, HASH_SIZE);
+    uint8_t chunk[BLOB_GET_HEADER_SIZE + 2];
     uint64_t size = sizeof(payload);
-    memcpy(chunk + HASH_SIZE, &size, sizeof(size));
-    memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
+    marshal_blob_get_header(chunk, &hash, size);
+    memcpy(chunk + BLOB_GET_HEADER_SIZE, payload, 2);
     assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
     memset(chunk, 0, sizeof(chunk));
 
-    memcpy(chunk, hash.b, HASH_SIZE);
-    memcpy(chunk + HASH_SIZE, payload + 2, 2);
-    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_PARSE_DONE);
+    memcpy(chunk, payload + 2, 2);
+    assert(test_parse_response(cli, id, chunk, 2) == CLIENT_PARSE_DONE);
     memset(chunk, 0, sizeof(chunk));
     StoreItem* item = store_get_item(&cli->blob_store, &hash);
     assert(item && item->received == size && memcmp(item->b, payload, size) == 0);
@@ -79,7 +77,7 @@ int main(void) {
     networker_close_context(&cli->net, other);
     client_return_buffer(cli, pending);
     pending = NULL;
-    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
+    assert(test_parse_response(cli, id, chunk, 2) == CLIENT_ERR);
 
     // Both terminal statuses preserve cached data and wait for the host's send buffer.
     for (int test = 0; test < 18; test++) {
@@ -101,13 +99,18 @@ int main(void) {
         } else if (scenario == 5) {
             length++;
         } else if (scenario == 6) {
-            memcpy(chunk, partial_hash.b, HASH_SIZE);
-            memcpy(chunk + HASH_SIZE, &size, sizeof(size));
-            memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
+            marshal_blob_get_header(chunk, &partial_hash, size);
+            memcpy(chunk + BLOB_GET_HEADER_SIZE, payload, 2);
             assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
         }
 
-        int result = scenario == 7 ? client_request_failed(cli, id)
+        if (scenario == 0) {
+            assert(test_parse_response(cli, id, response, 3) == CLIENT_OK);
+        } else if (scenario == 4) {
+            assert(test_parse_response(cli, id, response, length) == CLIENT_OK);
+        }
+        int result = scenario == 0 ? test_parse_response(cli, id, response + 3, length - 3)
+            : scenario == 4 || scenario == 7 ? client_request_failed(cli, id)
             : test_parse_response(cli, id, scenario == 8 ? NULL : response, length);
         if (scenario == 0) {
             assert(result == terminal);
@@ -126,12 +129,12 @@ int main(void) {
     // A bad continuation clears partial assembly without releasing the host's buffer.
     store_erase_item(&cli->blob_store, &hash);
     assert(blob_get(cli, &owner, &label, &id) == CLIENT_OK);
-    memcpy(chunk, hash.b, HASH_SIZE);
-    memcpy(chunk + HASH_SIZE, &size, sizeof(size));
-    memcpy(chunk + HASH_SIZE + sizeof(size), payload, 2);
+    marshal_blob_get_header(chunk, &hash, size);
+    memcpy(chunk + BLOB_GET_HEADER_SIZE, payload, 2);
     assert(test_parse_response(cli, id, chunk, sizeof(chunk)) == CLIENT_OK);
-    chunk[0] ^= 1;
-    assert(test_parse_response(cli, id, chunk, HASH_SIZE + 2) == CLIENT_ERR);
+    chunk[0] = payload[2] ^ 1;
+    chunk[1] = payload[3];
+    assert(test_parse_response(cli, id, chunk, 2) == CLIENT_ERR);
     assert(!ht_lookup(&cli->blob_store.table, &hash));
     assert(cli->net.states[id].state == CON_CLOSING);
     client_return_buffer(cli, pending);

@@ -65,13 +65,11 @@ static int deliver_page(struct Client* cli, ContextID id, size_t fragment) {
         if (take > fragment) {
             take = fragment;
         }
-        size_t prefix = HASH_SIZE + (offset ? 0 : sizeof(uint64_t));
+        size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
         uint8_t* slice = malloc(prefix + take);
         assert(slice);
-        memcpy(slice, host.source_hash.b, HASH_SIZE);
-        if (!offset) {
-            uint64_t total = host.source.size;
-            memcpy(slice + HASH_SIZE, &total, sizeof(total));
+        if (prefix) {
+            marshal_blob_get_header(slice, &host.source_hash, host.source.size);
         }
         memcpy(slice + prefix, host.source.b + offset, take);
         int result = test_parse_response(cli, id, slice, prefix + take);
@@ -417,16 +415,14 @@ static void failed_load_retry(int failure) {
         assert(deliver_page(cli, id, 17) == CLIENT_ERR);
         host.source_hash.b[0] ^= 1;
     } else if (failure == 2) {
-        uint8_t prefix[HASH_SIZE + sizeof(uint64_t)];
-        memcpy(prefix, host.source_hash.b, HASH_SIZE);
+        uint8_t prefix[BLOB_GET_HEADER_SIZE];
         uint64_t size = encrypted_blob_size(FEED_PAGE_MAX_SIZE) + 1;
-        memcpy(prefix + HASH_SIZE, &size, sizeof(size));
+        marshal_blob_get_header(prefix, &host.source_hash, size);
         assert(test_parse_response(cli, id, prefix, sizeof(prefix)) == CLIENT_ERR);
     } else if (failure == 3) {
-        uint8_t prefix[HASH_SIZE + sizeof(uint64_t) + 1];
-        memcpy(prefix, host.source_hash.b, HASH_SIZE);
+        uint8_t prefix[BLOB_GET_HEADER_SIZE + 1];
         uint64_t size = host.source.size;
-        memcpy(prefix + HASH_SIZE, &size, sizeof(size));
+        marshal_blob_get_header(prefix, &host.source_hash, size);
         prefix[sizeof(prefix) - 1] = host.source.b[0];
         assert(test_parse_response(cli, id, prefix, sizeof(prefix)) == CLIENT_OK);
         assert(feed_post_save_cancel(cli, &save) == CLIENT_OK);

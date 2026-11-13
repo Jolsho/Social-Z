@@ -92,7 +92,7 @@ Its 84-byte plaintext contains version:u16=1, record_kind:u16=2, contact-page in
 See [account header](account.md) for the exact field order.
 The recovered signing identity must match the response's account key before login succeeds.
 Plaintext, derived unlock keys, and stream state are wiped after decoding.
-Only ciphertext enters the blob cache.
+Login streams its page replies into plaintext staging without adding ciphertext to the blob cache.
 
 Login retains the username and encrypted key envelope alongside the unlocked account state.
 rewrite_account_header() copies that envelope unchanged and encrypts updated fields with data_key.

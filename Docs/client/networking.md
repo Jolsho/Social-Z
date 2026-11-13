@@ -61,6 +61,9 @@ Login cancellation wipes its password immediately.
 Context reuse waits until any host-held request buffer is returned.
 
 client_parse_response() reports accepted bytes through its consumed output parameter.
+A successful blob GET starts with a version, request kind, success status, ciphertext hash, and 64-bit ciphertext size.
+Exactly that many raw ciphertext bytes follow.
+Host callbacks can split the header or ciphertext at any byte.
 CLIENT_NOT_FOUND means an explicit terminal BLOB_GET_NOT_FOUND response before any blob data.
 CLIENT_PENDING means the node is still fetching this owner-scoped blob.
 Both close this lookup without treating the reply as a transport failure.

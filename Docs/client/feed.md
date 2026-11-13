@@ -65,7 +65,7 @@ The caller keeps the destination stable through completion and can release host 
 recipient_page_put() snapshots and encrypts in one allocation, using the same pool-first policy.
 The existing uploader takes ownership, so input records may change immediately after return.
 PUT uses the normal signed blob protocol and STORED acknowledgement, with optional blob_put_on_complete().
-GET and PUT accept at most 64 MiB ciphertext; the ciphertext cache budget also bounds retrieval.
+GET and PUT accept at most 64 MiB ciphertext. GET decrypts into staging without caching the ciphertext.
 PUT does not install the page or update directory bounds; those belong to the calling operation after acknowledgement.
 Login retains recipient ranges without fetching pages automatically.
 See [recipient_page_requests.h](../../client/src/feed/recipient_page_requests.h) for the network interface.

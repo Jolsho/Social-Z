@@ -107,14 +107,11 @@ static int deliver_slice(
     struct Client* cli, ContextID id, const Buffer* wire, const HashT* hash,
     size_t offset, size_t take
 ) {
-    uint8_t* bytes = malloc(HASH_SIZE + 8 + take);
+    size_t prefix = offset ? 0 : BLOB_GET_HEADER_SIZE;
+    uint8_t* bytes = malloc(prefix + take);
     assert(bytes);
-    memcpy(bytes, hash->b, HASH_SIZE);
-    size_t prefix = HASH_SIZE;
-    if (!offset) {
-        uint64_t total = wire->size;
-        memcpy(bytes + prefix, &total, 8);
-        prefix += 8;
+    if (prefix) {
+        marshal_blob_get_header(bytes, hash, wire->size);
     }
     memcpy(bytes + prefix, wire->b + offset, take);
     int result = test_parse_response(cli, id, bytes, prefix + take);
@@ -161,18 +158,18 @@ static void successful_load(uint32_t hashes, size_t fragment) {
     assert(destination.contacts[0].issued_feed_permission_count == hashes);
     finish_request(cli, id);
 
-    // A cached ciphertext can be decoded into another list without another complete response.
-    ContactList cached = {0};
-    assert(contact_page_get(cli, 7, &cached, &id) == CLIENT_OK);
-    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_PARSE_DONE);
-    assert(cached.size == 1);
+    // The same page can be loaded into another list.
+    ContactList second = {0};
+    assert(contact_page_get(cli, 7, &second, &id) == CLIENT_OK);
+    assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_PARSE_DONE);
+    assert(second.size == 1);
     finish_request(cli, id);
-    contact_list_destroy(&cached);
+    contact_list_destroy(&second);
 
     // Loading the same contacts twice fails without changing the existing destination.
     Contact* original = destination.contacts;
     assert(contact_page_get(cli, 7, &destination, &id) == CLIENT_OK);
-    assert(test_parse_response(cli, id, hash.b, HASH_SIZE) == CLIENT_ERR);
+    assert(deliver_slice(cli, id, &wire, &hash, 0, wire.size) == CLIENT_ERR);
     assert(destination.contacts == original && destination.size == 1);
     finish_request(cli, id);
     contact_list_destroy(&destination);
