@@ -41,7 +41,8 @@ CURRENT IMPLEMENTATION
     Feed navigation is declared but awaits loading and scheduling decisions.
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
     The node serves account lookup and blob GET, PUT, and DELETE over loopback HTTP.
-    The client can parse the account body. Its follow-up blob GET readers still need the continuous response format.
+    Login reads the account body and its follow-up GETs as continuous streams.
+    Standalone blob and package readers still need the continuous GET format.
     The old common owner-update codec still uses identifier/index locators and needs reconciliation.
     The client owns a FeedCollection with directory metadata and loaded-page containers for each feed.
     Focused tests do not establish a complete application build or working end-to-end integration.

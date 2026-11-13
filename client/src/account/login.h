@@ -35,6 +35,7 @@ typedef struct LoginOperation {
     KeyPair keys;
     uint8_t key_envelope[ACCOUNT_KEY_ENVELOPE_SIZE];
     EncryptedBlobLoad page_blob;
+    BlobStream page_stream;
     Buffer plaintext; // Reused between pages; never borrows host response bytes.
     bool plaintext_pooled;
     FeedDirectory directory;

@@ -7,6 +7,17 @@
 
 #include "sz_client/client.h"
 #include "sz_common/codec.h"
+#include "sz_common/requests/requests.h"
+
+typedef struct BlobStreamHeader {
+    uint8_t bytes[BLOB_GET_HEADER_SIZE];
+    size_t received;
+    HashT hash;
+    uint64_t size;
+} BlobStreamHeader;
+
+// Advance the input past the header. CLIENT_OK means the header is still incomplete.
+int read_blob_stream_header(BlobStreamHeader* header, const uint8_t** bytes, size_t* size);
 
 typedef struct BlobTransfer {
     uint64_t max_size; // Optional ciphertext limit, checked before allocation or cached reuse.

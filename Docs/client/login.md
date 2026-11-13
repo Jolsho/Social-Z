@@ -31,6 +31,8 @@ The node resolves the username and sends metadata followed by the encrypted head
 The account response can finish before its outgoing buffer is returned.
 After unlocking the header, login wipes the password and stages the recovered account and keys.
 client_poll() sends a directory blob GET on the same ContextID once the host returns the previous buffer.
+Each follow-up GET reads the shared status, hash, and size before streaming ciphertext into the page reader.
+The client verifies the ciphertext hash and final encryption tag before using the page.
 The client decrypts and stages the directory, then fetches contact pages from first_contact_page through current_contact_page, inclusively.
 Each page uses the same context and data_key; the reader and plaintext allocation are reused between pages.
 Plaintext storage uses an available pooled buffer first, with heap fallback when necessary.
