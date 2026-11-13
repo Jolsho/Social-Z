@@ -27,6 +27,7 @@ extern "C" {
 #define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE + 8)
 #define BLOB_PUT_RESPONSE_SIZE 6
 #define BLOB_GET_RESPONSE_SIZE 6
+#define BLOB_GET_HEADER_SIZE (BLOB_GET_RESPONSE_SIZE + HASH_SIZE + 8)
 #define HASH_BATCH_RESPONSE_SIZE 6
 
 // Client mutations require a signature verified under the claimed owner's key.
@@ -94,13 +95,17 @@ typedef enum BlobGetStatus {
 } BlobGetStatus;
 
 // An absent or pending blob replies with version:u16=1, kind:u16=BLOB_GET, status:u16.
-// A found blob keeps the existing hash-prefixed transfer format, without this status frame.
 // Both statuses end this lookup and must precede any blob bytes. Unknown statuses are rejected.
 // PENDING means an accepted node fetch exists for this owner/label; retry retrieval later.
 // NOT_FOUND means neither a stored blob nor a pending fetch exists.
 // Transport and authorization errors are separate.
 size_t marshal_blob_get_response(uint8_t out[BLOB_GET_RESPONSE_SIZE], BlobGetStatus status);
 int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t size);
+
+// A successful stream starts with version:u16=1, kind:u16=BLOB_GET, status:u16=0,
+// hash:32 and size:u64, all integers big-endian. Raw ciphertext follows.
+void marshal_blob_get_header(uint8_t out[BLOB_GET_HEADER_SIZE], const HashT* hash, uint64_t size);
+int parse_blob_get_header(HashT* hash, uint64_t* size, const uint8_t* bytes, size_t length);
 
 // Reply: version:u16=1, kind:u16=BLOB_PUT, status:u16, all big-endian.
 // STORED confirms exact length/hash validation and completed storage, not transport receipt.
@@ -171,7 +176,7 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 // Hashes are copied into that storage; insufficient capacity leaves output unchanged.
 int parse_request(Request* out, const uint8_t* bytes, size_t size);
 
-// The node supplies an opaque blob's identity and size, then sends its chunks.
+// The node supplies the account identity and ciphertext size before the encrypted header bytes.
 void marshal_account_response_metadata(
     uint8_t out[ACCOUNT_RESPONSE_METADATA_SIZE],
     const AccountResponseMetadata* metadata

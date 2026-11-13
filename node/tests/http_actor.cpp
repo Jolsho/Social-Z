@@ -13,7 +13,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <endian.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -191,11 +190,12 @@ static void check_download(uint16_t port, const Key& owner, const HashT& label,
     HashT hash = hash_finalize(&hasher);
 
     uint64_t size;
-    assert(response.size() == HASH_SIZE + sizeof(size) + original.size());
-    assert(memcmp(response.data(), hash.b, HASH_SIZE) == 0);
-    memcpy(&size, response.data() + HASH_SIZE, sizeof(size));
-    assert(be64toh(size) == original.size());
-    assert(std::string_view(response).substr(HASH_SIZE + sizeof(size)) == original);
+    HashT received;
+    assert(response.size() == BLOB_GET_HEADER_SIZE + original.size());
+    assert(parse_blob_get_header(&received, &size, reinterpret_cast<const uint8_t*>(response.data()),
+                                 BLOB_GET_HEADER_SIZE) == 0);
+    assert(size == original.size() && hash_is_equal(&received, &hash));
+    assert(std::string_view(response).substr(BLOB_GET_HEADER_SIZE) == original);
 }
 
 static void check_upload(uint16_t port, const std::filesystem::path& store, const KeyPair& owner,
@@ -477,7 +477,7 @@ int main(int argc, char** argv) {
     int slow_get = request_blob(port, owner.pub, large_label, 4096);
     std::string start;
     size_t body = std::string::npos;
-    while (body == std::string::npos || start.size() < body + 4 + HASH_SIZE + sizeof(uint64_t)) {
+    while (body == std::string::npos || start.size() < body + 4 + BLOB_GET_HEADER_SIZE) {
         char bytes[128];
         ssize_t n = recv(slow_get, bytes, sizeof(bytes), 0);
         assert(n > 0);
@@ -486,11 +486,13 @@ int main(int argc, char** argv) {
     }
     assert(start.starts_with("HTTP/1.1 200 OK\r\n"));
     std::string length = "\r\nContent-Length: " +
-                         std::to_string(large_size + HASH_SIZE + sizeof(uint64_t));
+                         std::to_string(large_size + BLOB_GET_HEADER_SIZE);
     assert(std::string_view(start).substr(0, body).ends_with(length));
     uint64_t size;
-    memcpy(&size, start.data() + body + 4 + HASH_SIZE, sizeof(size));
-    assert(be64toh(size) == large_size);
+    HashT hash;
+    assert(parse_blob_get_header(&hash, &size, reinterpret_cast<const uint8_t*>(start.data() + body + 4),
+                                 BLOB_GET_HEADER_SIZE) == 0);
+    assert(size == large_size);
     fast = connect_http(port);
     send_request(fast, probe);
     assert(read_response(fast).starts_with("HTTP/1.1 200 OK\r\n"));

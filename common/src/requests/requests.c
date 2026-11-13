@@ -355,6 +355,29 @@ int parse_blob_get_response(BlobGetStatus* status, const uint8_t* bytes, size_t 
     return 0;
 }
 
+void marshal_blob_get_header(uint8_t out[BLOB_GET_HEADER_SIZE], const HashT* hash, uint64_t size) {
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_BLOB_GET, 2);
+    write_uint(out + 4, 0, 2);
+    memcpy(out + BLOB_GET_RESPONSE_SIZE, hash->b, HASH_SIZE);
+    write_uint(out + BLOB_GET_RESPONSE_SIZE + HASH_SIZE, size, 8);
+}
+
+int parse_blob_get_header(HashT* hash, uint64_t* size, const uint8_t* bytes, size_t length) {
+    if (!hash || !size || !bytes || length != BLOB_GET_HEADER_SIZE ||
+        read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_BLOB_GET ||
+        read_uint(bytes + 4, 2) != 0) {
+        return -1;
+    }
+    uint64_t ciphertext_size = read_uint(bytes + BLOB_GET_RESPONSE_SIZE + HASH_SIZE, 8);
+    if (!ciphertext_size) {
+        return -1;
+    }
+    memcpy(hash->b, bytes + BLOB_GET_RESPONSE_SIZE, HASH_SIZE);
+    *size = ciphertext_size;
+    return 0;
+}
+
 size_t marshal_blob_put_response(
     uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status
 ) {

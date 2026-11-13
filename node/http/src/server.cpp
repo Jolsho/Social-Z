@@ -16,7 +16,6 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
-#include <endian.h>
 #include <cstring>
 #include <memory>
 #include <netinet/in.h>
@@ -237,7 +236,7 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
         auto& download = connection.download;
         memcpy(&download.file, msg.data->b, sizeof(download.file));
         download.fd = msg_take_fd(&msg);
-        metadata_size = HASH_SIZE + sizeof(uint64_t);
+        metadata_size = BLOB_GET_HEADER_SIZE;
         length = metadata_size + download.file.size;
     } else if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len != metadata_size) {
         connection.response = FAILED;
@@ -257,9 +256,7 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
     char* body = bytes.data() + header;
     if (opened) {
         const FSBlobRead& file = connection.download.file;
-        uint64_t size = htobe64(file.size);
-        memcpy(body, file.hash.b, HASH_SIZE);
-        memcpy(body + HASH_SIZE, &size, sizeof(size));
+        marshal_blob_get_header(reinterpret_cast<uint8_t*>(body), &file.hash, file.size);
     } else {
         memcpy(body, msg.data->b, metadata_size);
     }

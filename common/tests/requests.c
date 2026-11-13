@@ -113,6 +113,23 @@ static void blob_get_responses(void) {
         assert(parse_blob_get_response(&status, NULL, sizeof(expected)) == -1);
         assert(marshal_blob_get_response(bytes, (BlobGetStatus)3) == 0);
     }
+
+    HashT hash = {{0, 1, 0, REQUEST_BLOB_GET, 0, BLOB_GET_NOT_FOUND}};
+    uint64_t size = UINT64_C(0x0102030405060708);
+    uint8_t header[BLOB_GET_HEADER_SIZE];
+    marshal_blob_get_header(header, &hash, size);
+    const uint8_t prefix[] = {0, 1, 0, REQUEST_BLOB_GET, 0, 0};
+    const uint8_t length[] = {1, 2, 3, 4, 5, 6, 7, 8};
+    assert(memcmp(header, prefix, sizeof(prefix)) == 0);
+    assert(memcmp(header + BLOB_GET_RESPONSE_SIZE + HASH_SIZE, length, sizeof(length)) == 0);
+
+    HashT parsed;
+    uint64_t parsed_size;
+    assert(parse_blob_get_header(&parsed, &parsed_size, header, sizeof(header)) == 0);
+    assert(memcmp(parsed.b, hash.b, HASH_SIZE) == 0 && parsed_size == size);
+    assert(parse_blob_get_header(&parsed, &parsed_size, header, sizeof(header) - 1) == -1);
+    marshal_blob_get_header(header, &hash, 0);
+    assert(parse_blob_get_header(&parsed, &parsed_size, header, sizeof(header)) == -1);
 }
 
 static void blob_put_responses(void) {

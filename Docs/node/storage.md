@@ -19,7 +19,7 @@ PUT and DELETE require an owner signature.
 PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.
 The loopback HTTP actor accepts GET, PUT, and DELETE request bodies at `POST /social`.
 For GET, FS opens the blob and HTTP streams from the file descriptor.
-A successful HTTP GET body starts with the ciphertext hash and a big-endian 64-bit ciphertext size.
+A successful HTTP GET body starts with the GET reply prefix and status zero, followed by the ciphertext hash and a big-endian 64-bit ciphertext size.
 The ciphertext follows as a continuous stream.
 An absent blob returns the shared GET status as the entire response body.
 PUT replies carry the shared PUT status directly.
