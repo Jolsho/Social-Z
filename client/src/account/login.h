@@ -10,7 +10,6 @@
 #include "sz_client/client.h"
 #include "sz_common/requests/requests.h"
 #include "memory/buffers.h"
-#include "blob/blob_transfer.h"
 #include "blob/encrypted_blob_load.h"
 #include "contacts/contacts.h"
 #include "contacts/pending_contacts.h"
@@ -24,8 +23,8 @@ typedef enum LoginPhase {
 } LoginPhase;
 
 typedef struct LoginOperation {
-    BlobTransfer blob;
-    bool metadata_ready;
+    uint8_t response[ACCOUNT_RESPONSE_SIZE];
+    size_t response_size;
     char username[ACCOUNT_USERNAME_MAX + 1];
     Buffer password;
     AccountResponseMetadata metadata;

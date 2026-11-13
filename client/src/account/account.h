@@ -14,7 +14,6 @@ extern "C" {
 #define ACCOUNT_HEADER_SIZE 84
 #define LOGIN_PASSWORD_MAX 1024
 #define ACCOUNT_KEY_ENVELOPE_SIZE 113
-#define ENCRYPTED_ACCOUNT_HEADER_SIZE 238
 
 typedef struct AccountHeader {
     uint64_t first_contact_page;

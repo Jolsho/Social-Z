@@ -282,26 +282,22 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
         BLOB_GET_RESPONSE_SIZE) == 0 && get_status == BLOB_GET_NOT_FOUND);
 }
 
-static void check_executable(const char* executable, const char* data_dir, const KeyPair& owner) {
-    char owner_hex[2 * KEY_SIZE + 1];
-    sodium_bin2hex(owner_hex, sizeof(owner_hex), owner.pub.b, KEY_SIZE);
-    auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
-    std::ofstream config(config_path);
-    config << "http_port = 0\ndata_dir = " << data_dir
-           << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n";
-    config.close();
-    assert(config);
+static std::string lookup_account(uint16_t port, const char* username) {
+    uint8_t request[ACCOUNT_REQUEST_HEADER_SIZE + ACCOUNT_USERNAME_MAX];
+    size_t size = marshal_account_request(request, username);
+    assert(size);
+    std::string header = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
+    header += std::to_string(size) + "\r\n\r\n";
+    int fd = connect_http(port);
+    send_request(fd, header);
+    send_request(fd, {reinterpret_cast<const char*>(request), ACCOUNT_REQUEST_HEADER_SIZE - 1});
+    send_request(fd, {reinterpret_cast<const char*>(request + ACCOUNT_REQUEST_HEADER_SIZE - 1),
+                      size - ACCOUNT_REQUEST_HEADER_SIZE + 1});
+    return read_response(fd);
+}
 
-    pid_t enrollment = fork();
-    assert(enrollment >= 0);
-    if (enrollment == 0) {
-        execl(executable, executable, "enroll", config_path.c_str(), "alice", owner_hex, nullptr);
-        _exit(127);
-    }
-    int enrollment_status = 0;
-    assert(waitpid(enrollment, &enrollment_status, 0) == enrollment);
-    assert(WIFEXITED(enrollment_status) && WEXITSTATUS(enrollment_status) == 0);
-
+static pid_t launch_node(const char* executable, const std::filesystem::path& config_path,
+                         uint16_t& bound_port) {
     int output[2];
     assert(pipe2(output, O_CLOEXEC) == 0);
     pid_t parent = getpid();
@@ -327,12 +323,75 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(std::sscanf(line, "HTTP listening on 127.0.0.1:%u", &port) == 1);
     assert(port && port <= UINT16_MAX);
     fclose(stream);
+    bound_port = static_cast<uint16_t>(port);
+    return child;
+}
 
-    check_upload(static_cast<uint16_t>(port),
-                 std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
+static void stop_node_process(pid_t child) {
     assert(kill(child, SIGTERM) == 0);
     int status = 0;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void check_executable(const char* executable, const char* data_dir, const KeyPair& owner) {
+    char owner_hex[2 * KEY_SIZE + 1];
+    sodium_bin2hex(owner_hex, sizeof(owner_hex), owner.pub.b, KEY_SIZE);
+    auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
+    std::ofstream config(config_path);
+    config << "http_port = 0\ndata_dir = " << data_dir
+           << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n";
+    config.close();
+    assert(config);
+
+    pid_t enrollment = fork();
+    assert(enrollment >= 0);
+    if (enrollment == 0) {
+        execl(executable, executable, "enroll", config_path.c_str(), "alice", owner_hex, nullptr);
+        _exit(127);
+    }
+    int enrollment_status = 0;
+    assert(waitpid(enrollment, &enrollment_status, 0) == enrollment);
+    assert(WIFEXITED(enrollment_status) && WEXITSTATUS(enrollment_status) == 0);
+
+    uint16_t port;
+    pid_t child = launch_node(executable, config_path, port);
+    check_upload(port, std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
+    assert(lookup_account(port, "alice").starts_with("HTTP/1.1 404 "));
+    assert(lookup_account(port, "unknown").starts_with("HTTP/1.1 404 "));
+
+    HashT label;
+    account_header_label(&label);
+    std::string ciphertext(ENCRYPTED_ACCOUNT_HEADER_SIZE, '\0');
+    randombytes_buf(ciphertext.data(), ciphertext.size());
+    int upload = connect_http(port);
+    send_request(upload, put_header(owner, label, ciphertext));
+    send_request(upload, ciphertext);
+    auto stored = read_response(upload);
+    BlobPutStatus status;
+    assert(stored.starts_with("HTTP/1.1 200 OK\r\n"));
+    assert(parse_blob_put_response(
+        &status, reinterpret_cast<const uint8_t*>(stored.data() + stored.size() - BLOB_PUT_RESPONSE_SIZE),
+        BLOB_PUT_RESPONSE_SIZE) == 0 && status == BLOB_PUT_STORED);
+    stop_node_process(child);
+
+    child = launch_node(executable, config_path, port);
+    auto response = lookup_account(port, "alice");
+    assert(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    size_t header_end = response.find("\r\n\r\n");
+    assert(header_end != std::string::npos);
+    auto body = std::string_view(response).substr(header_end + 4);
+    assert(body.size() == ACCOUNT_RESPONSE_SIZE);
+
+    AccountResponseMetadata metadata;
+    assert(parse_account_response_metadata(
+        &metadata, reinterpret_cast<const uint8_t*>(body.data()), ACCOUNT_RESPONSE_METADATA_SIZE) == 0);
+    assert(memcmp(metadata.account.b, owner.pub.b, KEY_SIZE) == 0);
+    assert(metadata.size == ciphertext.size() && body.substr(ACCOUNT_RESPONSE_METADATA_SIZE) == ciphertext);
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, reinterpret_cast<const uint8_t*>(ciphertext.data()), ciphertext.size());
+    HashT hash = hash_finalize(&hasher);
+    assert(hash_is_equal(&hash, &metadata.hash));
+    stop_node_process(child);
 }
 
 int main(int argc, char** argv) {

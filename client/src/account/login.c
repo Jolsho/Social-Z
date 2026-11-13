@@ -7,18 +7,17 @@
 #include "networking/context.h"
 #include "account/login.h"
 #include "networking/dispatch.h"
-#include "blob/blob_transfer.h"
 #include "blob/blob_get.h"
 #include "feed/feed_directory_requests.h"
 #include "contacts/contact_page_requests.h"
 #include "contacts/contact_page_codec.h"
+#include "sz_common/hash.h"
 #include <sodium.h>
 #include <stdlib.h>
 
 CleanupResult login_cleanup(struct Client* cli, ContextID id) {
     if (cli->login_id == id) {
         LoginOperation* login = cli->net.states[id].context;
-        blob_discard_partial(cli, id, &login->blob);
         encrypted_blob_clear(cli, id, &login->page_blob);
 
         Buffer* password = &login->password;
@@ -112,7 +111,7 @@ static int login_send_request(struct Client* cli, ContextID id) {
     }
 
     Buffer* request = &cli->net.send_buffers[id];
-    uint32_t size = 6 + account_username_size(login->username);
+    uint32_t size = ACCOUNT_REQUEST_HEADER_SIZE + account_username_size(login->username);
 
     if (buffer_ensure_min_cap(&cli->pool, request, size) != CLIENT_OK) {
         networker_close_context(&cli->net, id);
@@ -314,54 +313,38 @@ int login_handle_response(
         return CLIENT_PARSE_DONE;
     }
 
-    if (!b) {
+    if (!b || len > sizeof(login->response) - login->response_size) {
         goto done;
     }
 
-    if (!login->metadata_ready) {
-        if (len != ACCOUNT_RESPONSE_METADATA_SIZE ||
-            parse_account_response_metadata(&login->metadata, b, (size_t)len) != 0 ||
-            login->metadata.size != ENCRYPTED_ACCOUNT_HEADER_SIZE) {
-            goto done;
-        }
-        login->metadata_ready = true;
-        // The node sends the encrypted header next; no second request is needed.
+    // A host slice can end anywhere in the metadata or ciphertext.
+    size_t previous = login->response_size;
+    memcpy(login->response + previous, b, (size_t)len);
+    login->response_size += (size_t)len;
+
+    if (previous < ACCOUNT_RESPONSE_METADATA_SIZE &&
+        login->response_size >= ACCOUNT_RESPONSE_METADATA_SIZE &&
+        (parse_account_response_metadata(&login->metadata, login->response,
+                                         ACCOUNT_RESPONSE_METADATA_SIZE) != 0 ||
+         login->metadata.size != ENCRYPTED_ACCOUNT_HEADER_SIZE)) {
+        goto done;
+    }
+    if (login->response_size < sizeof(login->response)) {
         return CLIENT_OK;
     }
-    if (len < HASH_SIZE || len > HASH_SIZE + sizeof(uint64_t) + ENCRYPTED_ACCOUNT_HEADER_SIZE ||
-        memcmp(b, login->metadata.hash.b, HASH_SIZE) != 0) {
-        goto done;
-    }
-    if (!login->blob.active) {
-        uint64_t size;
-        if (len < HASH_SIZE + sizeof(size)) {
-            goto done;
-        }
-        memcpy(&size, b + HASH_SIZE, sizeof(size));
-        if (size != login->metadata.size) {
-            goto done;
-        }
-    }
-
-    r = parse_blob(cli, id, &login->blob, b, len, NULL);
-    if (r == CLIENT_OK) {
-        return r;
-    }
-    if (r != CLIENT_PARSE_DONE) {
-        goto done;
-    }
-
-    StoreItem* item = store_get_item(&cli->blob_store, &login->metadata.hash);
-    r = CLIENT_ERR;
-
-    if (!item || item->size != ENCRYPTED_ACCOUNT_HEADER_SIZE || item->received != item->size) {
+    const uint8_t* ciphertext = login->response + ACCOUNT_RESPONSE_METADATA_SIZE;
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, ciphertext, ENCRYPTED_ACCOUNT_HEADER_SIZE);
+    HashT hash = hash_finalize(&hasher);
+    if (!hash_is_equal(&hash, &login->metadata.hash)) {
         goto done;
     }
     if (decrypt_account_header(
         &login->account, &login->keys, &login->metadata.account,
-        login->username, login->password.b, login->password.size, item->b, item->size
+        login->username, login->password.b, login->password.size,
+        ciphertext, ENCRYPTED_ACCOUNT_HEADER_SIZE
     ) == 0) {
-        memcpy(login->key_envelope, item->b, ACCOUNT_KEY_ENVELOPE_SIZE);
+        memcpy(login->key_envelope, ciphertext, ACCOUNT_KEY_ENVELOPE_SIZE);
         sodium_memzero(login->password.b, login->password.cap);
         buffer_pool_push(&cli->pool, login->password.b, login->password.cap);
         login->password = (Buffer){0};

@@ -175,13 +175,25 @@ static std::optional<BlobReply> begin_blob(
         parse_request(&request, msg.data->b, msg.data->len) != 0 ||
         (msg.code == FS_BLOB_OPEN && (!msg.reliable || request.kind != REQUEST_BLOB_GET)) ||
         (request.kind != REQUEST_BLOB_PUT && request.kind != REQUEST_BLOB_GET &&
-         request.kind != REQUEST_BLOB_DELETE)) {
+         request.kind != REQUEST_BLOB_DELETE && request.kind != REQUEST_ACCOUNT)) {
         return BlobReply{FS_BLOB_FAILED};
     }
 
-    const BlobRequest& blob = request.data.blob;
+    bool account = request.kind == REQUEST_ACCOUNT;
+    BlobRequest blob{};
+    if (account) {
+        auto owner = locals.by_username.find(request.data.username);
+        if (owner == locals.by_username.end()) {
+            return BlobReply{FS_ACCOUNT_MISSING};
+        }
+        blob.owner = owner->second;
+        account_header_label(&blob.label);
+    } else {
+        blob = request.data.blob;
+    }
+
     if (!locals.by_key.contains(blob.owner) ||
-        (request.kind != REQUEST_BLOB_GET && !verify_blob_request_signature(&request))) {
+        (!account && request.kind != REQUEST_BLOB_GET && !verify_blob_request_signature(&request))) {
         if (request.kind == REQUEST_BLOB_PUT) {
             return blob_put_reply(buffers, BLOB_PUT_REJECTED);
         }
@@ -247,6 +259,9 @@ static std::optional<BlobReply> begin_blob(
     if (session.fd < 0) {
         int error = errno;
         store.sessions.erase(msg.id);
+        if (account) {
+            return BlobReply{error == ENOENT ? FS_ACCOUNT_MISSING : FS_BLOB_FAILED};
+        }
         Vec* body = error == ENOENT ? grab_buff(buffers, BLOB_GET_RESPONSE_SIZE) : nullptr;
         if (body) {
             vec_grow_by(body, marshal_blob_get_response(body->b, BLOB_GET_NOT_FOUND));
@@ -262,6 +277,27 @@ static std::optional<BlobReply> begin_blob(
     session.size = file.st_size - HASH_SIZE;
     session.device = file.st_dev;
     session.inode = file.st_ino;
+    if (account) {
+        if (session.size != ENCRYPTED_ACCOUNT_HEADER_SIZE) {
+            close_blob(store, msg.id);
+            return BlobReply{FS_BLOB_FAILED};
+        }
+
+        Vec* body = grab_buff(buffers, ACCOUNT_RESPONSE_SIZE);
+        if (!body || !read_all(session.fd, body->b + ACCOUNT_RESPONSE_METADATA_SIZE, session.size)) {
+            put_buff(buffers, body);
+            close_blob(store, msg.id);
+            return BlobReply{FS_BLOB_FAILED};
+        }
+
+        AccountResponseMetadata metadata{
+            .account = blob.owner, .hash = session.hash, .size = ENCRYPTED_ACCOUNT_HEADER_SIZE,
+        };
+        marshal_account_response_metadata(body->b, &metadata);
+        vec_grow_by(body, ACCOUNT_RESPONSE_SIZE);
+        close_blob(store, msg.id);
+        return BlobReply{FS_BLOB_REPLY, body};
+    }
     if (msg.code == FS_BLOB_OPEN) {
         // Keep the original open for quota accounting. The receiver owns a separate fd.
         Vec* body = grab_buff(buffers, sizeof(FSBlobRead));

@@ -74,7 +74,7 @@ struct HttpConnection {
     BufferStore* buffers = nullptr;
     BlobRequestState blob;
     BlobDownload download;
-    std::array<char, 160> response_bytes;
+    std::array<char, 128 + ACCOUNT_RESPONSE_SIZE> response_bytes;
     std::string_view response;
     Clock::time_point deadline = Clock::now() + CONNECTION_TIMEOUT;
 };
@@ -192,7 +192,7 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
         vec_write(data, blob.header.data(), blob.header_size);
         code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
         blob.started = true;
-        blob.ended = blob.kind == REQUEST_BLOB_DELETE;
+        blob.ended = blob.kind == REQUEST_BLOB_DELETE || blob.kind == REQUEST_ACCOUNT;
     } else if (blob.upload_buffer && blob.upload_buffer->len &&
                (connection.request_done || blob.upload_buffer->len == blob.upload_buffer->cap)) {
         code = FS_BLOB_DATA;
@@ -213,6 +213,10 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
 }
 
 static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
+    if (msg.code == FS_ACCOUNT_MISSING) {
+        connection.response = NOT_FOUND;
+        return;
+    }
     if (connection.blob.kind == REQUEST_BLOB_DELETE) {
         if (msg.code == FS_BLOB_REPLY && !msg.data) {
             connection.response = NO_CONTENT;
@@ -225,6 +229,9 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
     bool get = connection.blob.kind == REQUEST_BLOB_GET;
     bool opened = get && msg.code == FS_BLOB_OPENED;
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
+    if (connection.blob.kind == REQUEST_ACCOUNT) {
+        metadata_size = ACCOUNT_RESPONSE_SIZE;
+    }
     uint64_t length = metadata_size;
     if (opened && msg.data && msg.data->len == sizeof(FSBlobRead) && msg.owned_fd) {
         auto& download = connection.download;
@@ -271,7 +278,8 @@ static void handle_blob_reply(HttpServer& server, Msg& msg) {
         // The buffer return and reply use separate queues and can arrive in either order.
         blob.waiting_reply = !blob.got_reply &&
             (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED ||
-             msg.code == FS_BLOB_OPENED || msg.code == FS_BLOB_DENIED);
+             msg.code == FS_BLOB_OPENED || msg.code == FS_BLOB_DENIED ||
+             msg.code == FS_ACCOUNT_MISSING);
         if (msg.code == FS_BLOB_DATA && connection.fd >= 0 &&
             !connection.request_done && connection.response.empty()) {
             // FS already reset the buffer cursor. Refill it on the next socket read.
@@ -508,6 +516,9 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                 // The shared header starts with version:u16 and request kind:u16.
                 uint16_t kind = (static_cast<uint16_t>(blob.header[2]) << 8) | blob.header[3];
                 switch (kind) {
+                case REQUEST_ACCOUNT:
+                    blob.header_limit = ACCOUNT_REQUEST_HEADER_SIZE;
+                    break;
                 case REQUEST_BLOB_GET:
                     blob.header_limit = BLOB_GET_REQUEST_SIZE;
                     break;
@@ -522,6 +533,17 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                     return -1;
                 }
                 blob.kind = static_cast<RequestKind>(kind);
+                continue;
+            }
+
+            if (blob.kind == REQUEST_ACCOUNT && blob.header_limit == ACCOUNT_REQUEST_HEADER_SIZE) {
+                // The username length follows the version and kind.
+                size_t length = (static_cast<size_t>(blob.header[4]) << 8) | blob.header[5];
+                if (!length || length > ACCOUNT_USERNAME_MAX) {
+                    connection.response = BAD_REQUEST;
+                    return -1;
+                }
+                blob.header_limit += length;
                 continue;
             }
 

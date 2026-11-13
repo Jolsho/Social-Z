@@ -43,6 +43,8 @@ FSAccountEnrollResult fs_enroll_account(const char* data_dir, const char* userna
 // REPLY ends the request. It contains the shared PUT or GET reply, or no body for DELETE.
 // MORE carries a nonfinal GET chunk. FAILED is a terminal actor error with no wire body.
 // DENIED means the owner or signature for DELETE was rejected.
+// ACCOUNT requests use REQUEST. REPLY carries the complete account response body.
+// ACCOUNT_MISSING means the username or its encrypted header is absent.
 typedef enum FSBlobMessage {
     FS_BLOB_REQUEST = 100,
     FS_BLOB_DATA,
@@ -56,6 +58,7 @@ typedef enum FSBlobMessage {
     FS_BLOB_RELEASE,
     FS_BLOB_OPENED,
     FS_BLOB_DENIED,
+    FS_ACCOUNT_MISSING,
 } FSBlobMessage;
 
 typedef struct FSBlobRead {

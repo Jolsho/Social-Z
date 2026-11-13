@@ -15,7 +15,10 @@ extern "C" {
 #endif
 
 #define ACCOUNT_USERNAME_MAX 64
+#define ACCOUNT_REQUEST_HEADER_SIZE 6
+#define ENCRYPTED_ACCOUNT_HEADER_SIZE 238
 #define ACCOUNT_RESPONSE_METADATA_SIZE 72
+#define ACCOUNT_RESPONSE_SIZE (ACCOUNT_RESPONSE_METADATA_SIZE + ENCRYPTED_ACCOUNT_HEADER_SIZE)
 #define REQUEST_HEADER_SIZE 4
 #define HASH_BATCH_HEADER_SIZE (REQUEST_HEADER_SIZE + KEY_SIZE + sizeof(uint32_t))
 #define HASH_BATCH_REQUEST_BASE_SIZE (HASH_BATCH_HEADER_SIZE + SIGNATURE_SIZE)
@@ -57,7 +60,7 @@ typedef struct Request {
 
 /* Every request starts with version:u16=1 and kind:u16, both big-endian.
  * ACCOUNT: username length:u16, then username bytes.
- * Account replies carry metadata followed by encrypted blob transfer chunks.
+ * Successful account replies carry account metadata followed by raw encrypted header bytes.
  * BLOB_GET: owner:32, label:32.
  * BLOB_DELETE: owner:32, label:32, signature:64.
  * BLOB_PUT: owner:32, label:32, ciphertext_hash:32, ciphertext_size:u64, signature:64.

@@ -34,13 +34,14 @@ CURRENT IMPLEMENTATION
     Shared blob locators and mutation signature helpers are implemented.
     Shared PUT size framing and stored/rejected reply codecs are implemented.
     Client blob_put queues signed ciphertext uploads and waits for a stored/rejected reply.
-    Node staging/commit handlers remain unfinished.
+    FS stages signed PUTs and commits them after verifying the ciphertext hash and size.
     Legacy post requests and the disabled post-feed response slot are removed.
     Feed-page codecs, file-backed package metadata parsing, and incremental package marshaling are implemented.
     feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its derived page label.
     Feed navigation is declared but awaits loading and scheduling decisions.
     Package and feed-page retrieval connect blob assembly, encrypted framing, and staged content parsing.
-    Node username resolution, blob request handlers, and client/node integration remain unfinished.
+    The node serves account lookup and blob GET, PUT, and DELETE over loopback HTTP.
+    The client can parse the account body. Its follow-up blob GET readers still need the continuous response format.
     The old common owner-update codec still uses identifier/index locators and needs reconciliation.
     The client owns a FeedCollection with directory metadata and loaded-page containers for each feed.
     Focused tests do not establish a complete application build or working end-to-end integration.
@@ -103,7 +104,7 @@ AGREED: HOST BOUNDARY AND OWNERSHIP
 
 
 AGREED: ACCOUNT AND KEYS
-    The username request returns account identity, ciphertext hash/size, then encrypted header chunks.
+    The username request returns account identity, ciphertext hash/size, then raw encrypted header bytes.
     No second client hash-fetch request is required.
     Passwords and secret keys never go to the node.
     Derive the unlock key locally using the envelope's bounded Argon2id parameters.

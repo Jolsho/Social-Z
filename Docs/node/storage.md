@@ -26,6 +26,10 @@ PUT replies carry the shared PUT status directly.
 A successful DELETE returns HTTP 204, including when the blob is already absent.
 A rejected owner or signature returns HTTP 403.
 
+An account lookup at `POST /social` resolves the username in FS and opens the owner's fixed account-header label.
+The response body contains the shared account metadata followed by the encrypted header bytes.
+An unknown username or absent account header returns HTTP 404.
+
 In a Linux Debug loopback benchmark, 16 simultaneous PUTs filled all 16 FS sessions and nearly all small GET lookups were rejected.
 At eight PUTs, GET lookup p95 was at most 2 ms, with occasional waits of up to 76 ms.
 The HTTP health check stayed below 0.4 ms at p95 across all runs.

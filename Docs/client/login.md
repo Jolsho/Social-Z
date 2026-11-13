@@ -24,11 +24,10 @@ A failed send can call client_cancel_login().
 
 Pass replies to client_parse_response() with the supplied ContextID.
 login_handle_response() in account/login.c parses response metadata through parse_account_response_metadata().
-It delegates blob assembly to parse_blob() in blob/blob_transfer.c.
 Incoming response memory is borrowed only during parsing.
-Retained metadata fields and chunks are copied into client-owned storage.
+The account response is assembled in a fixed client-owned buffer across arbitrary slices.
 Replies may arrive synchronously or asynchronously.
-The node resolves the username and sends metadata followed by encrypted header chunks.
+The node resolves the username and sends metadata followed by the encrypted header bytes.
 The account response can finish before its outgoing buffer is returned.
 After unlocking the header, login wipes the password and stages the recovered account and keys.
 client_poll() sends a directory blob GET on the same ContextID once the host returns the previous buffer.
@@ -66,11 +65,9 @@ The generic node operation framing is still separate work.
 
 Account request: version:u16=1, operation:u16=1, username_length:u16, username bytes.
 Response metadata: version:u16=1, operation:u16=1, account_key:32, blob_hash:32, blob_size:u32.
-The reply is exactly 72 bytes and requires blob_size=238.
-After the response metadata, the node sends the encrypted header using the existing chunk format.
-The first chunk carries the hash and native uint64_t total size before its payload.
-Continuations carry the whole-blob hash and payload.
-The client binds the expected hash and size before assembly and checks the completed ciphertext.
+The metadata is exactly 72 bytes and requires blob_size=238.
+The raw encrypted header follows immediately, for a total response body of 310 bytes.
+The client checks the ciphertext hash before attempting to decrypt the header.
 
 Usernames are passed through unchanged and limited to 64 bytes.
 Passwords are between 1 and 1024 bytes.
