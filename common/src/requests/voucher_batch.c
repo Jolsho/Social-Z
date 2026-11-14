@@ -104,3 +104,28 @@ bool verify_voucher_batch_request_signature(const uint8_t* bytes, size_t size) {
     memcpy(signature.b, bytes + size - SIGNATURE_SIZE, SIGNATURE_SIZE);
     return valid_signature(&owner, &signature, &hash);
 }
+
+size_t marshal_voucher_offer_reply(
+    uint8_t out[VOUCHER_OFFER_REPLY_SIZE], VoucherOfferStatus status, const HashT* packet_hash
+) {
+    if (!out || !packet_hash || status < VOUCHER_OFFER_SAVED || status > VOUCHER_OFFER_DENIED) {
+        return 0;
+    }
+
+    out[0] = (uint8_t)status;
+    memcpy(out + 1, packet_hash->b, HASH_SIZE);
+    return VOUCHER_OFFER_REPLY_SIZE;
+}
+
+int parse_voucher_offer_reply(
+    VoucherOfferStatus* status, HashT* packet_hash, const uint8_t* bytes, size_t size
+) {
+    if (!status || !packet_hash || !bytes || size != VOUCHER_OFFER_REPLY_SIZE ||
+        bytes[0] > VOUCHER_OFFER_DENIED) {
+        return -1;
+    }
+
+    *status = (VoucherOfferStatus)bytes[0];
+    memcpy(packet_hash->b, bytes + 1, HASH_SIZE);
+    return 0;
+}

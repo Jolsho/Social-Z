@@ -742,6 +742,11 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     3. Connect voucher offers over P2P.
     HTTP accepts the full 64-packet batch. FS acknowledges it after the outbox transaction commits.
     Forward an offer with the canonical CONTACT, FEED, and voucher packet.
+    The peer reply carries one status byte and the hash of the exact offer packet.
+    SAVED confirms durable acceptance, including a repeat of an already accepted offer.
+    RETRY keeps the offer queued. DENIED ends attempts for that packet.
+    Match replies against the expected authenticated peer and the in-flight packet hash.
+    A lost reply leaves the offer queued. Retry the exact bytes.
     At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
     Check both registry keys and the FEED permission's signed CONTACT parent binding.
     Verify which identities and request codes come from the connection before relying on them in FS.
@@ -770,7 +775,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Verify a local client request and a peer transfer can run on the same node configuration.
 
     Decide before the dependent work
-    Before step 3, define how P2P calls Ledger for the home node key and what acknowledges a durable offer.
+    Before wiring peer delivery, define how P2P calls Ledger for the home node key.
     Before step 3, decide how HTTP and P2P are enabled together and where peer identity/configuration comes from.
     Before step 4, define proof that the requesting peer may redeem a voucher for the named recipient.
     Before step 4, define peer transfer IDs, buffer return, and cancellation on permission revocation.

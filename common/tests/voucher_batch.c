@@ -275,6 +275,27 @@ static void batch_responses(void) {
     assert(parse_voucher_batch_response(NULL, bytes, VOUCHER_BATCH_RESPONSE_SIZE) == -1);
 }
 
+static void offer_replies(void) {
+    HashT hash = {{0x42}};
+    uint8_t bytes[VOUCHER_OFFER_REPLY_SIZE + 1];
+    for (int i = VOUCHER_OFFER_SAVED; i <= VOUCHER_OFFER_DENIED; ++i) {
+        VoucherOfferStatus status = (VoucherOfferStatus)i;
+        assert(marshal_voucher_offer_reply(bytes, status, &hash) == VOUCHER_OFFER_REPLY_SIZE);
+        assert(bytes[0] == i && memcmp(bytes + 1, hash.b, HASH_SIZE) == 0);
+
+        VoucherOfferStatus parsed;
+        HashT packet_hash;
+        assert(parse_voucher_offer_reply(&parsed, &packet_hash, bytes, VOUCHER_OFFER_REPLY_SIZE) == 0);
+        assert(parsed == status && hash_is_equal(&packet_hash, &hash));
+        assert(parse_voucher_offer_reply(&parsed, &packet_hash, bytes, sizeof(bytes)) == -1);
+        assert(parse_voucher_offer_reply(&parsed, &packet_hash, bytes, sizeof(bytes) - 2) == -1);
+        bytes[0] = 255;
+        assert(parse_voucher_offer_reply(&parsed, &packet_hash, bytes, VOUCHER_OFFER_REPLY_SIZE) == -1);
+        assert(parsed == status && hash_is_equal(&packet_hash, &hash));
+    }
+    assert(marshal_voucher_offer_reply(bytes, (VoucherOfferStatus)255, &hash) == 0);
+}
+
 int main(void) {
     KeyPair owner;
     assert(new_keypair(&owner) == 0);
@@ -282,5 +303,6 @@ int main(void) {
     packed_submissions_and_partial_input(&owner);
     signed_batches_and_streamed_packets(&owner);
     batch_responses();
+    offer_replies();
     return 0;
 }

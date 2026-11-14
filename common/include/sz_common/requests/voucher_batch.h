@@ -82,6 +82,31 @@ int parse_voucher_batch_response(
     VoucherBatchStatus* status, const uint8_t* bytes, size_t size
 );
 
+// Peer packet codes. An OFFER body is one encoded VoucherSubmission.
+enum {
+    PEER_VOUCHER_OFFER = 20,
+    PEER_VOUCHER_OFFER_REPLY = 21,
+};
+
+typedef enum VoucherOfferStatus {
+    VOUCHER_OFFER_SAVED = 0,
+    VOUCHER_OFFER_RETRY = 1,
+    VOUCHER_OFFER_DENIED = 2,
+} VoucherOfferStatus;
+
+#define VOUCHER_OFFER_REPLY_SIZE (1 + HASH_SIZE)
+
+// Reply body: status:u8 followed by the hash of the exact encoded offer.
+// SAVED confirms durable acceptance, including a previously accepted duplicate.
+// RETRY leaves the sender's offer queued. DENIED is a permanent rejection.
+// Match the reply to the expected authenticated peer and an in-flight offer.
+size_t marshal_voucher_offer_reply(
+    uint8_t out[VOUCHER_OFFER_REPLY_SIZE], VoucherOfferStatus status, const HashT* packet_hash
+);
+int parse_voucher_offer_reply(
+    VoucherOfferStatus* status, HashT* packet_hash, const uint8_t* bytes, size_t size
+);
+
 #ifdef __cplusplus
 }
 #endif
