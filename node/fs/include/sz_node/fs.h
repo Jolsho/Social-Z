@@ -6,6 +6,7 @@
 
 #pragma once
 #include "sz_node/actor.h"
+#include "sz_common/requests/voucher_batch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,7 +64,40 @@ typedef enum FSBlobMessage {
     FS_ACCOUNT_MISSING,
     FS_PERMISSION_BATCH,
     FS_VOUCHER_BATCH,
+
+    // Internal P2P requests and replies use codes outside the peer packet's int16_t range.
+    FS_OUTBOX_PULL = 65536,
+    FS_OUTBOX_UPDATE,
+    FS_OUTBOX_REPLY,
+    FS_OUTBOX_FAILED,
 } FSBlobMessage;
+
+typedef struct FSOutboxID {
+    Key owner;
+    HashT packet_hash;
+} FSOutboxID;
+
+#define FS_OUTBOX_PAGE_CAP 8
+
+// A reliable PULL carries an FSOutboxID cursor. An all-zero cursor starts a scan.
+// REPLY carries this header followed by count entries. An empty page may still have more.
+typedef struct FSOutboxPage {
+    FSOutboxID next;
+    uint8_t more;
+    uint8_t count;
+} FSOutboxPage;
+
+typedef struct FSOutboxEntry {
+    FSOutboxID id;
+    uint8_t packet[VOUCHER_SUBMISSION_SIZE];
+} FSOutboxEntry;
+
+// A reliable UPDATE carries one outcome. Zero removes the entry. Otherwise defer until UTC seconds.
+// REPLY has no body and confirms a durable update. An absent ID is a successful no-op.
+typedef struct FSOutboxUpdate {
+    FSOutboxID id;
+    uint64_t retry_at;
+} FSOutboxUpdate;
 
 typedef struct FSBlobRead {
     HashT hash;

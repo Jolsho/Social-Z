@@ -126,6 +126,8 @@ private:
     void handle_fs_path(Msg* msg);
     BlobReply handle_permission_batch(const Msg& msg);
     BlobReply handle_voucher_batch(const Msg& msg);
+    BlobReply pull_outbox(const Msg& msg);
+    BlobReply update_outbox(const Msg& msg);
 
 public:
     FS(Actor* chans, FSConfig* conf);

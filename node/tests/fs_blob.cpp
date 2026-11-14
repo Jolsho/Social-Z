@@ -22,6 +22,7 @@
 struct BlobActorTest {
     SZT* node = new_sz();
     Actor* rpc;
+    Actor* peer;
     ActorThread* fs;
     std::thread router;
     EventBuffer* events = new_event_buffer(2);
@@ -33,8 +34,10 @@ struct BlobActorTest {
         ActorConfig fs_actor = default_actor_config(ACTOR_FS, 8);
         ActorConfig rpc_actor = default_actor_config(ACTOR_RPC, 8);
         rpc = new_actor(node, &rpc_actor);
+        ActorConfig peer_actor = default_actor_config(ACTOR_P2P, 8);
+        peer = new_actor(node, &peer_actor);
         Actor* actor = new_actor(node, &fs_actor);
-        assert(rpc && actor);
+        assert(rpc && peer && actor);
 
         FSConfig config{
             .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
@@ -59,31 +62,33 @@ struct BlobActorTest {
     }
 
     std::vector<uint8_t> exchange(int code, ConnID id, int expected = 0,
-                                  std::span<const uint8_t> bytes = {}, int* fd = nullptr) {
+                                  std::span<const uint8_t> bytes = {}, int* fd = nullptr,
+                                  Actors from = ACTOR_RPC) {
+        Actor* actor = from == ACTOR_P2P ? peer : rpc;
         Vec* input = nullptr;
         if (!bytes.empty()) {
             input = new_vec(bytes.size());
             assert(input && vec_write(input, bytes.data(), bytes.size()));
         }
-        poll_actor(rpc, events, incoming, outgoing, 0);
+        poll_actor(actor, events, incoming, outgoing, 0);
         assert(!incoming->size_);
         Msg* msg = consume_msg(outgoing);
         assert(msg);
-        bool reliable = code == FS_BLOB_OPEN || code == FS_BLOB_RELEASE;
-        *msg = Msg{.too = ACTOR_FS, .from = ACTOR_RPC, .reliable = reliable, .id = id, .code = code,
+        bool reliable = code == FS_BLOB_OPEN || code == FS_BLOB_RELEASE || from == ACTOR_P2P;
+        *msg = Msg{.too = ACTOR_FS, .from = from, .reliable = reliable, .id = id, .code = code,
                    .priority = PRIORITY_WORK, .data = input};
-        update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
+        update_actor(actor, &incoming->cursor_, &outgoing->cursor_);
 
         bool returned = false;
         bool received = expected == 0;
         std::vector<uint8_t> response;
         for (int i = 0; i < 5 && (!returned || !received); i++) {
-            poll_actor(rpc, events, incoming, outgoing, 1000);
+            poll_actor(actor, events, incoming, outgoing, 1000);
             assert(events->size >= 0);
             while (Msg* reply = consume_msg(incoming)) {
-                assert(reply->too == ACTOR_RPC);
+                assert(reply->too == from);
                 if (reply->is_wiped) {
-                    assert(!returned && reply->from == ACTOR_RPC && reply->data == input);
+                    assert(!returned && reply->from == from && reply->data == input);
                     if (reliable) {
                         assert(reply->id == id && reply->code == (expected ? expected : code));
                     }
@@ -105,7 +110,7 @@ struct BlobActorTest {
                 free_vec(reply->data);
                 reply->data = nullptr;
             }
-            update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
+            update_actor(actor, &incoming->cursor_, &outgoing->cursor_);
         }
         assert(returned && received);
         return response;
@@ -204,6 +209,70 @@ static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPa
     expect_get(test, update, 9, replacement);
 }
 
+static void queue_outbox(BlobActorTest& test, const KeyPair& owner) {
+    uint8_t bytes[VOUCHER_BATCH_HEADER_SIZE + 9 * VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE];
+    Request request{};
+    request.kind = REQUEST_QUEUE_VOUCHERS;
+    request.data.voucher_batch = {.owner = owner.pub, .count = 9};
+    assert(marshal_voucher_batch_request(bytes, &request) == VOUCHER_BATCH_HEADER_SIZE);
+    for (size_t i = 0; i < 9; ++i) {
+        uint8_t* packet = bytes + VOUCHER_BATCH_HEADER_SIZE + i * VOUCHER_SUBMISSION_SIZE;
+        memset(packet, i, VOUCHER_SUBMISSION_SIZE);
+    }
+    assert(sign_voucher_batch_request(bytes, sizeof(bytes), &owner.priv) == 0);
+    auto reply = test.exchange(FS_VOUCHER_BATCH, 20, FS_BLOB_REPLY, bytes);
+    VoucherBatchStatus status;
+    assert(parse_voucher_batch_response(&status, reply.data(), reply.size()) == 0);
+    assert(status == VOUCHER_BATCH_QUEUED);
+}
+
+static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restarted) {
+    FSOutboxID cursor{};
+    auto pull = [&] {
+        return test.exchange(FS_OUTBOX_PULL, 21, FS_OUTBOX_REPLY,
+            {reinterpret_cast<const uint8_t*>(&cursor), sizeof(cursor)}, nullptr, ACTOR_P2P);
+    };
+    auto update = [&](const FSOutboxID& id, uint64_t retry_at) {
+        FSOutboxUpdate value{.id = id, .retry_at = retry_at};
+        assert(test.exchange(FS_OUTBOX_UPDATE, 22, FS_OUTBOX_REPLY,
+            {reinterpret_cast<const uint8_t*>(&value), sizeof(value)}, nullptr, ACTOR_P2P).empty());
+    };
+
+    auto reply = pull();
+    FSOutboxPage page;
+    assert(reply.size() == sizeof(page) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
+    memcpy(&page, reply.data(), sizeof(page));
+    assert(page.count == FS_OUTBOX_PAGE_CAP && page.more == !restarted);
+    FSOutboxEntry entry;
+    memcpy(&entry, reply.data() + sizeof(page), sizeof(entry));
+    assert(entry.id.owner == owner.pub);
+    for (size_t i = 0; i < page.count; ++i) {
+        FSOutboxEntry item;
+        memcpy(&item, reply.data() + sizeof(page) + i * sizeof(item), sizeof(item));
+        Hasher hasher = new_hasher();
+        hash_update(&hasher, item.packet, sizeof(item.packet));
+        HashT hash = hash_finalize(&hasher);
+        assert(hash_is_equal(&hash, &item.id.packet_hash));
+    }
+    if (restarted) {
+        return;
+    }
+
+    // Deleting the cursor entry must still allow a pull of the entry after it.
+    cursor = page.next;
+    update(cursor, 0);
+    update(cursor, 0);
+    reply = pull();
+    assert(reply.size() == sizeof(page) + sizeof(FSOutboxEntry));
+    memcpy(&page, reply.data(), sizeof(page));
+    assert(page.count == 1 && !page.more);
+
+    // Restore the removed packet and defer a different one across restart.
+    queue_outbox(test, owner);
+    update(entry.id, UINT64_MAX);
+    queue_outbox(test, owner); // An exact retry must preserve the retry time.
+}
+
 int main() {
     char root[] = "/tmp/sz-fs-blob-XXXXXX";
     assert(mkdtemp(root));
@@ -242,6 +311,8 @@ int main() {
     if (writer == 0) {
         {
             BlobActorTest test(root);
+            queue_outbox(test, keys);
+            check_outbox(test, keys, false);
             auto chunks = std::span<const uint8_t>(bytes);
             test.request(put, 1);
             test.exchange(FS_BLOB_DATA, 1, 0, chunks.first(12 * 1024));
@@ -283,6 +354,7 @@ int main() {
     assert(waitpid(writer, &status, 0) == writer && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     {
         BlobActorTest test(root);
+        check_outbox(test, keys, true);
         expect_get(test, put, 6, bytes);
         check_open_blob(test, put, keys, bytes);
 

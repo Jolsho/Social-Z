@@ -28,9 +28,9 @@ void FS::handle_internal_msgs() {
             bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
                 msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
             bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH;
+            std::optional<BlobReply> reply;
             if (blob_request || batch_request) {
                 if (msg->from == ACTOR_RPC) {
-                    std::optional<BlobReply> reply;
                     if (msg->code == FS_PERMISSION_BATCH) {
                         reply = handle_permission_batch(*msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
@@ -38,22 +38,27 @@ void FS::handle_internal_msgs() {
                     } else {
                         reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                     }
-                    if (reply) {
-                        return_code = reply->code;
-                        *consume_msg(free_out_msgs_) = Msg{
-                            .too = msg->from,
-                            .from = ACTOR_FS,
-                            .reliable = msg->reliable,
-                            .id = msg->id,
-                            .code = reply->code,
-                            .owned_fd = reply->owned_fd,
-                            .priority = PRIORITY_WORK,
-                            .data = reply->body,
-                        };
-                    }
+                }
+            } else if (msg->code == FS_OUTBOX_PULL || msg->code == FS_OUTBOX_UPDATE) {
+                if (msg->from == ACTOR_P2P && msg->reliable) {
+                    reply = msg->code == FS_OUTBOX_PULL ? pull_outbox(*msg) : update_outbox(*msg);
                 }
             } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
                 handle_fs_path(msg);
+            }
+
+            if (reply) {
+                return_code = reply->code;
+                *consume_msg(free_out_msgs_) = Msg{
+                    .too = msg->from,
+                    .from = ACTOR_FS,
+                    .reliable = msg->reliable,
+                    .id = msg->id,
+                    .code = reply->code,
+                    .owned_fd = reply->owned_fd,
+                    .priority = PRIORITY_WORK,
+                    .data = reply->body,
+                };
             }
         }
 

@@ -644,7 +644,10 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Failed attempts retain exact bytes for vouchers_queue_retry; acknowledged batches are skipped.
     HTTP accepts complete signed batches and FS persists the packets in its local LMDB.
     Each local account can queue up to 1,024 distinct packets.
-    P2P will read due entries in small batches and record retries or remove acknowledged entries through FS.
+    FS exposes a cursor-based pull for P2P, with at most eight due entries per reply.
+    An empty reply can still have a continuation cursor if the scanned entries are deferred.
+    FS can store a retry time or remove an acknowledged entry by owner and packet hash.
+    A pull leaves the entry queued. P2P will track in-flight offers while it waits for peer replies.
     Application orchestration and P2P forwarding remain unwired.
     Prepare the package locally to obtain its hash before saving its reference.
     Stage bounded uploads and verify exact hashes and lengths before committing their content.

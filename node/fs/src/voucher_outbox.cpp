@@ -4,14 +4,21 @@
  */
 
 #include "manager.h"
+#include <endian.h>
 
 static constexpr size_t OUTBOX_LIMIT = 1024; // Entries per local account.
+static constexpr size_t OUTBOX_SCAN_LIMIT = 64;
+static constexpr size_t OUTBOX_KEY_SIZE = 1 + KEY_SIZE + HASH_SIZE;
+static_assert(sizeof(FSOutboxID) == OUTBOX_KEY_SIZE - 1);
+
+// A deferred entry appends an 8-byte big-endian retry time to the original packet.
+static constexpr size_t OUTBOX_DEFERRED_SIZE = VOUCHER_SUBMISSION_SIZE + sizeof(uint64_t);
 
 static VoucherBatchStatus store_vouchers(
     LMDB* db, const VoucherBatch& batch, const uint8_t* packet
 ) {
     // Keys are 'O' || owner || hash(encoded packet). The shorter prefix finds one owner's queue.
-    uint8_t key_bytes[1 + KEY_SIZE + HASH_SIZE] = {'O'};
+    uint8_t key_bytes[OUTBOX_KEY_SIZE] = {'O'};
     memcpy(key_bytes + 1, batch.owner.b, KEY_SIZE);
     constexpr size_t owner_size = 1 + KEY_SIZE;
 
@@ -89,4 +96,125 @@ BlobReply FS::handle_voucher_batch(const Msg& msg) {
 
     vec_grow_by(reply, marshal_voucher_batch_response(reply->b, status));
     return {FS_BLOB_REPLY, reply};
+}
+
+BlobReply FS::pull_outbox(const Msg& msg) {
+    if (!msg.id || !msg.data || !msg.data->b ||
+        msg.data->len != sizeof(FSOutboxID) || msg.data->len > msg.data->cap) {
+        return {FS_OUTBOX_FAILED};
+    }
+
+    uint8_t key_bytes[OUTBOX_KEY_SIZE] = {'O'};
+    memcpy(key_bytes + 1, msg.data->b, sizeof(FSOutboxID));
+    const FSOutboxID start{};
+    bool from_start = memcmp(key_bytes + 1, &start, sizeof(start)) == 0;
+    MDB_val key{from_start ? 1u : sizeof(key_bytes), key_bytes};
+    MDB_val value;
+
+    MDB_txn* txn;
+    if (mdb_txn_begin(db_->env_, nullptr, MDB_RDONLY, &txn) != 0) {
+        return {FS_OUTBOX_FAILED};
+    }
+
+    Vec* reply = grab_buff(buffers_, sizeof(FSOutboxPage) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
+    MDB_cursor* cursor;
+    if (!reply || mdb_cursor_open(txn, db_->dbi_, &cursor) != 0) {
+        mdb_txn_abort(txn);
+        put_buff(buffers_, reply);
+        return {FS_OUTBOX_FAILED};
+    }
+
+    FSOutboxPage page{};
+    vec_grow_by(reply, sizeof(page));
+    int result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+    // A cursor points to the last scanned key. It may have been removed since the last pull.
+    if (!from_start && result == 0 && key.mv_size == sizeof(key_bytes) &&
+        memcmp(key.mv_data, key_bytes, sizeof(key_bytes)) == 0) {
+        result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+    }
+
+    time_t now = time(nullptr);
+    if (now < 0) {
+        result = MDB_BAD_TXN;
+    }
+    size_t scanned = 0;
+    while (result == 0 && key.mv_size == sizeof(key_bytes) &&
+           static_cast<const uint8_t*>(key.mv_data)[0] == 'O') {
+        if (page.count == FS_OUTBOX_PAGE_CAP || scanned == OUTBOX_SCAN_LIMIT) {
+            page.more = 1;
+            break;
+        }
+        if (value.mv_size != VOUCHER_SUBMISSION_SIZE && value.mv_size != OUTBOX_DEFERRED_SIZE) {
+            result = MDB_CORRUPTED;
+            break;
+        }
+
+        FSOutboxEntry entry;
+        memcpy(&entry.id, static_cast<const uint8_t*>(key.mv_data) + 1, sizeof(entry.id));
+        page.next = entry.id;
+        ++scanned;
+
+        const auto* stored = static_cast<const uint8_t*>(value.mv_data);
+        uint64_t retry_at = 0;
+        if (value.mv_size == OUTBOX_DEFERRED_SIZE) {
+            memcpy(&retry_at, stored + VOUCHER_SUBMISSION_SIZE, sizeof(retry_at));
+        }
+        if (be64toh(retry_at) <= static_cast<uint64_t>(now)) {
+            memcpy(entry.packet, stored, sizeof(entry.packet));
+            vec_write(reply, &entry, sizeof(entry));
+            ++page.count;
+        }
+        result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+    }
+
+    mdb_cursor_close(cursor);
+    mdb_txn_abort(txn);
+    if (result != 0 && result != MDB_NOTFOUND) {
+        put_buff(buffers_, reply);
+        return {FS_OUTBOX_FAILED};
+    }
+
+    memcpy(reply->b, &page, sizeof(page));
+    return {FS_OUTBOX_REPLY, reply};
+}
+
+BlobReply FS::update_outbox(const Msg& msg) {
+    if (!msg.id || !msg.data || !msg.data->b ||
+        msg.data->len != sizeof(FSOutboxUpdate) || msg.data->len > msg.data->cap) {
+        return {FS_OUTBOX_FAILED};
+    }
+
+    FSOutboxUpdate update;
+    memcpy(&update, msg.data->b, sizeof(update));
+    uint8_t key_bytes[OUTBOX_KEY_SIZE] = {'O'};
+    memcpy(key_bytes + 1, &update.id, sizeof(update.id));
+
+    MDB_txn* txn;
+    if (mdb_txn_begin(db_->env_, nullptr, 0, &txn) != 0) {
+        return {FS_OUTBOX_FAILED};
+    }
+
+    MDB_val key{sizeof(key_bytes), key_bytes};
+    MDB_val value;
+    int result = mdb_get(txn, db_->dbi_, &key, &value);
+    if (result == 0 && update.retry_at == 0) {
+        result = mdb_del(txn, db_->dbi_, &key, nullptr);
+    } else if (result == 0 &&
+               (value.mv_size == VOUCHER_SUBMISSION_SIZE || value.mv_size == OUTBOX_DEFERRED_SIZE)) {
+        uint8_t stored[OUTBOX_DEFERRED_SIZE];
+        uint64_t retry_at = htobe64(update.retry_at);
+        memcpy(stored, value.mv_data, VOUCHER_SUBMISSION_SIZE);
+        memcpy(stored + VOUCHER_SUBMISSION_SIZE, &retry_at, sizeof(retry_at));
+        value = {sizeof(stored), stored};
+        result = mdb_put(txn, db_->dbi_, &key, &value, 0);
+    } else if (result == 0) {
+        result = MDB_CORRUPTED;
+    }
+
+    if (result == 0) {
+        result = mdb_txn_commit(txn);
+    } else {
+        mdb_txn_abort(txn);
+    }
+    return {result == 0 || result == MDB_NOTFOUND ? FS_OUTBOX_REPLY : FS_OUTBOX_FAILED};
 }
