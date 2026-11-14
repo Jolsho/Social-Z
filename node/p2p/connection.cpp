@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include <cerrno>
 #include <unistd.h>
 #include "connection.h"
 #include "pkt.h"
@@ -20,8 +21,7 @@ void conn::clear(Connection& conn) {
     conn.failure_count_ = 0;
     conn.status_ = Status::Dead;
 
-    conn.rpkt_.buff_->len = 0;
-    memset(conn.rpkt_.buff_->b, 0, conn.rpkt_.buff_->cap);
+    conn.rpkt_.wipe();
 }
 
 bool conn::enable_epollout(Connection& conn, Actor* a) {
@@ -38,61 +38,54 @@ bool conn::disable_epollout(Connection& conn, Actor* a) {
     return ctl_epoll(a, &event, EPOLL_CTL_MOD) == -1;
 }
 
-Error conn::read_(
-    Connection& conn,
-    BufferStore* buffs
-) {
+Error conn::read_(Connection& conn, BufferStore* buffers) {
+    Packet& packet = conn.rpkt_;
     while (true) {
+        uint64_t* offset = &packet.prefix_cursor_;
+        uint64_t target = Packet::PREFIX_LEN;
+        uint8_t* bytes = packet.get_prefix_cursor();
 
-        // READING PREFIX
-        if (conn.rpkt_.prefix_cursor_ < Packet::PREFIX_LEN) {
-            size_t n = read(conn.fd_, conn.rpkt_.get_prefix_cursor(), Packet::PREFIX_LEN);
-            if (n <= 0) break;
-            conn.rpkt_.prefix_cursor_ += n;
-
-            if (conn.rpkt_.prefix_cursor_ == Packet::PREFIX_LEN) {
-                uint64_t len;
-                conn.rpkt_.get_len(&len) ;
-
-                if (len > Packet::MAX_LEN) {
-                    conn.rpkt_.wipe();
-                    conn.status_ = conn::Status::Failed;
-                    return { -1, conn.id_, E_OVERSIZED, conn.keys_.remote_auth_,  "read_() :: MAX Pkt size " };
-                }
-            } else {
-                break;
+        if (*offset == target) {
+            packet.get_len(&target);
+            if (!target || target > Packet::MAX_LEN) {
+                return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid peer packet size"};
             }
+
+            if (!packet.buff_) {
+                packet.buff_ = grab_buff(buffers, target);
+                if (!packet.buff_) {
+                    return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "No peer packet buffer"};
+                }
+            }
+
+            offset = &packet.body_cursor_;
+            if (*offset == target) {
+                // The first inbound handshake packet selects the key used by syn_ack().
+                if (conn.status_ == Status::CryptoSynAck) {
+                    packet.buff_->len = target;
+                    return ESUCCESS;
+                }
+
+                if (packet.decrypt_body(conn.keys_.rx_) != 0) {
+                    return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Peer packet authentication failed"};
+                }
+                return ESUCCESS;
+            }
+            bytes = packet.get_body_cursor();
         }
 
-
-        // READING BODY
-        uint64_t target;
-        conn.rpkt_.get_len(&target) ;
-
-        if (target > 0 && !conn.rpkt_.buff_) {
-            conn.rpkt_.buff_ = grab_buff(buffs, target);
+        ssize_t count = read(conn.fd_, bytes, target - *offset);
+        if (count > 0) {
+            *offset += count;
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return ESUCCESS;
+        } else {
+            return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Peer socket closed or read failed"};
         }
-        if (conn.rpkt_.body_cursor_ > Packet::PREFIX_LEN) {
-            ssize_t n = read(conn.fd_, conn.rpkt_.get_body_cursor(), target - conn.rpkt_.body_cursor_);
-            if (n <= 0) break;
-            conn.rpkt_.body_cursor_ += n;
-            if (conn.rpkt_.body_cursor_ < target) break;
-        }
-
-        // DECRYPT BODY
-        int r = conn.rpkt_.decrypt_body(conn.keys_.rx_);
-        if (r != 0) {
-            conn.rpkt_.wipe();
-            conn.failure_count_++;
-            put_buff(buffs, conn.rpkt_.buff_);
-            return { r, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "read_() :: decrypt" };
-        }
-
-        return ESUCCESS;
     }
-    return ESUCCESS;
 }
-
 
 int conn::write_(Connection& conn, P2P& man) {
     if (!conn.wpkt_.buff_ && conn.pending_ids_.size() > 0) {

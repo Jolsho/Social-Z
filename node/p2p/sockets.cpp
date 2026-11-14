@@ -84,20 +84,26 @@ void P2P::remove_socket(ConnID id) {
     Connection &conn = connections_[id];
     if (conn.status_ == conn::Status::Dead) return;
 
-    conn.status_ = conn::Status::Dead;
     lru_.remove(conn.lru_node_);
     close(conn.fd_);
-    conn::clear(conn);
     sock_ids_.erase(conn.fd_);
     put_back_id(id);
-    key_to_conn_.erase(conn.keys_.remote_auth_);
+    auto peer = key_to_conn_.find(conn.keys_.remote_auth_);
+    if (peer != key_to_conn_.end() && peer->second == id) {
+        key_to_conn_.erase(peer);
+    }
 
+    conn::clear(conn);
     put_buff(buffers_, conn.rpkt_.buff_);
     put_buff(buffers_, conn.wpkt_.buff_);
+    conn.rpkt_.buff_ = nullptr;
+    conn.wpkt_.buff_ = nullptr;
+    conn.wpkt_.wipe();
 
     for (const int mid: conn.pending_ids_) {
         messenger_.next(mid);
     }
+    conn.pending_ids_.clear();
 }
 
 int dial(const char* ip, uint16_t port) {

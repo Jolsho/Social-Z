@@ -145,7 +145,7 @@ endif()
 
 if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_peer_packet_test tests/peer_packet.cpp)
-    target_include_directories(sz_peer_packet_test PRIVATE p2p)
+    target_include_directories(sz_peer_packet_test PRIVATE p2p utils/include)
     target_compile_options(sz_peer_packet_test PRIVATE -UNDEBUG)
     target_link_libraries(sz_peer_packet_test PRIVATE node common sodium)
     add_test(NAME node.peer_packet COMMAND sz_peer_packet_test)

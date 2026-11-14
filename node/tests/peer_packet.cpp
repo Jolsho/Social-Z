@@ -3,10 +3,54 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "pkt.h"
+#include "connection.h"
 #include "sz_common/requests/voucher_batch.h"
 #include <cassert>
 #include <sodium.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static void read_packet_parts(Packet& sent, const Key& session, const uint8_t* body, size_t size) {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets) == 0);
+    BufferStore* buffers = new_buffer_store(nullptr);
+    assert(buffers);
+
+    Connection conn{};
+    conn.fd_ = sockets[1];
+    conn.status_ = conn::Status::Live;
+    conn.keys_.rx_ = session;
+    auto receive = [&] {
+        Error error = conn::read_(conn, buffers);
+        assert(!is_err(&error));
+    };
+
+    auto* prefix = sent.get_prefix_cursor();
+    assert(write(sockets[0], prefix, 5) == 5);
+    receive();
+    assert(conn.rpkt_.prefix_cursor_ == 5 && !conn.rpkt_.buff_);
+
+    size_t rest = Packet::PREFIX_LEN - 5;
+    assert(write(sockets[0], prefix + 5, rest) == static_cast<ssize_t>(rest));
+    assert(write(sockets[0], sent.buff_->b, 3) == 3);
+    receive();
+    Vec* pending = conn.rpkt_.buff_;
+    assert(pending && conn.rpkt_.body_cursor_ == 3 && !conn.rpkt_.is_done());
+    receive(); // A read with nothing available keeps the partial packet.
+    assert(conn.rpkt_.buff_ == pending && conn.rpkt_.body_cursor_ == 3);
+
+    assert(write(sockets[0], sent.buff_->b + 3, size - 3) == static_cast<ssize_t>(size - 3));
+    receive();
+    assert(conn.rpkt_.is_done() && pending->len == size && memcmp(pending->b, body, size) == 0);
+
+    conn.rpkt_.wipe();
+    close(sockets[0]);
+    Error error = conn::read_(conn, buffers);
+    assert(is_err(&error));
+    put_buff(buffers, pending);
+    close(sockets[1]);
+    delete_buffer_store(buffers);
+}
 
 int main() {
     assert(sodium_init() >= 0);
@@ -27,6 +71,7 @@ int main() {
     sent.set_code(PEER_VOUCHER_OFFER);
     sent.set_too(ACTOR_FS);
     assert(sent.encrypt_body(session) == 0);
+    read_packet_parts(sent, session, body, sizeof(body));
 
     Packet received(incoming);
     size_t first = 5;

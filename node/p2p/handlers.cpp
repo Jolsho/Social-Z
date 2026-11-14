@@ -10,7 +10,6 @@
 #include "pkt.h"
 #include "sz_common/crypto.h"
 #include "sz_node/utils/error.h"
-#include <format>
 
 Error P2P::writeable_conn(Connection& conn) {
     int mid = conn::write_(conn, *this);
@@ -61,63 +60,56 @@ Error P2P::writeable_conn(Connection& conn) {
 }
 
 Error P2P::readable_conn(Connection& conn) {
+    Packet& packet = conn.rpkt_;
+    while (true) {
+        Error error = conn::read_(conn, buffers_);
+        if (!is_err(&error)) {
+            if (!packet.buff_ || !packet.buff_->len) {
+                return ESUCCESS; // An incomplete packet still owns its buffer.
+            }
 
-    Error e = conn::read_(conn, buffers_); 
+            if (conn.status_ == conn::Status::CryptoSynAck) {
+                error = conn::syn_ack(conn, *this);
+            } else if (conn.status_ == conn::Status::CryptoAck) {
+                error = conn::ack(conn, *this);
+            } else if (conn.status_ == conn::Status::Live && packet.is_done()) {
+                PktCode code;
+                Actors destination;
+                packet.get_code(&code);
+                packet.get_too(&destination);
 
-    if (!is_err(&e) && conn.rpkt_.is_done() && conn.status_ == conn::Status::Live) {
-
-        PktCode code;
-        conn.rpkt_.get_code(&code);
-
-        Actors too;
-        conn.rpkt_.get_too(&too);
-
-        uint64_t len;
-        conn.rpkt_.get_len(&len);
-
-        // MAKE SURE ITS NOT A (CTRL || INTERNAL) Code
-        if (too >= ACTOR_COUNT) {
-            e = Error{ 
-                .r = -1, 
-                .id = conn.id_, 
-                .code = E_UNAUTHORIZED, 
-                .key = conn.keys_.remote_auth_,
-                .msg = std::format("read_() :: bad too code :: {}", code).c_str()
-            };
-
-        } else if (too == ACTOR_P2P) {
-            e = p2p_protocols(conn);
-
-        } else if (Msg* msg = consume_msg(free_out_msgs_)) {
-            msg->priority = PRIORITY_WORK;
-            msg->too = too;
-            msg->code = code;
-            msg->data = grab_buff(buffers_, len);
-
-            // ROUTE TO HANDLER THREAD
-            msg->id = conn.id_;
-            vec_write(msg->data, conn.rpkt_.get_body_cursor(), len);
-        } else {
-            e = { 
-                -1, conn.id_, 
-                E_INTERNAL, 
-                conn.keys_.remote_auth_,
-                "connection::read_() :: to_main_ is full."
-            };
+                if (destination == ACTOR_P2P) {
+                    error = p2p_protocols(conn);
+                } else if (destination != ACTOR_FS) {
+                    error = {-1, conn.id_, E_UNAUTHORIZED, conn.keys_.remote_auth_,
+                             "Invalid peer destination"};
+                } else if (msg_has_room(free_out_msgs_, PRIORITY_WORK)) {
+                    // Transfer the completed body and take a new buffer for the next packet.
+                    *consume_msg(free_out_msgs_) = Msg{
+                        .too = destination,
+                        .from = ACTOR_P2P,
+                        .id = conn.id_,
+                        .code = code,
+                        .priority = PRIORITY_WORK,
+                        .data = packet.buff_,
+                    };
+                    packet.buff_ = nullptr;
+                } else {
+                    error = {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_,
+                             "Peer actor queue is full"};
+                }
+            }
         }
-    } else if (conn.status_ == conn::Status::CryptoSynAck) {
-        e = conn::syn_ack(conn, *this);
 
-    } else if (conn.status_ == conn::Status::CryptoAck) {
-        e = conn::ack(conn, *this);
+        packet.wipe();
+        put_buff(buffers_, packet.buff_);
+        packet.buff_ = nullptr;
+        if (is_err(&error)) {
+            return error;
+        }
+
+        // Drain the socket before returning to edge-triggered epoll.
     }
-
-    if (is_err(&e) || conn.rpkt_.is_done()) {
-        conn.rpkt_.wipe();
-        put_buff(buffers_, conn.rpkt_.buff_);
-    }
-
-    return e;
 }
 
 Error P2P::p2p_protocols(Connection& c) {
@@ -157,7 +149,7 @@ Error P2P::p2p_protocols(Connection& c) {
 
 
 void P2P::handle_error(Error e) {
-    if (key_is_zero(&e.key)) {
+    if (key_is_zero(&e.key) && e.id < connections_.size()) {
         e.key = connections_[e.id].keys_.remote_auth_;
     }
     // TODO --> if E == E_BAD_ANON record IP
@@ -167,16 +159,19 @@ void P2P::handle_error(Error e) {
     // we just make sure to pass the ip and key and error
 
 
-    Citizen& citizen = citizens_.map_.at(e.key);
-    citizen.record_infringement(e.code);
-
-    if (!citizen.is_trustworthy()) {
-        if (e.id == 0) {
-            auto it =  key_to_conn_.find(e.key);
-            if (it != key_to_conn_.end())
-                remove_socket(it->second);
-        } else {
-            remove_socket(e.id);
+    auto entry = citizens_.map_.find(e.key);
+    if (entry != citizens_.map_.end()) {
+        Citizen& citizen = entry->second;
+        citizen.record_infringement(e.code);
+        if (!citizen.is_trustworthy()) {
+            if (e.id == 0) {
+                auto it = key_to_conn_.find(e.key);
+                if (it != key_to_conn_.end()) {
+                    remove_socket(it->second);
+                }
+            } else {
+                remove_socket(e.id);
+            }
         }
     }
     log_msg(logr_, e.msg, e.r, e.code);
