@@ -724,7 +724,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     When Bob logs in, his client pulls the ready voucher, unwraps the package key, and updates the feed.
 
     1. Make the existing boundaries visible.
-    Start in node/fs/src/handlers.cpp. Keep message ownership and buffer return in one place.
+    Start in node/storage/dispatch.cpp. Keep message ownership and buffer return in one place.
     Make the RPC blob path and the older FS_PATH path easy to follow at that dispatch point.
     Keep the actor routing, priorities, buffer ownership, fd ownership, and wire formats intact in this step.
     Trace each old opcode from producer to consumer before deleting it.
@@ -788,11 +788,11 @@ PROPOSED: NODE MIGRATION AND CLEANUP
 
     Code to trace
     node/main.cpp:60 starts the two configurations.
-    node/http/src/server.cpp:516 chooses the fixed request header size.
-    node/p2p/src/handlers.cpp:63 forwards received packets to actors.
-    node/fs/src/handlers.cpp:27 dispatches blob requests and older peer requests.
-    node/fs/src/blob_requests.cpp:319 finalizes a staged blob write.
-    node/fs/src/perms.cpp:72 and node/fs/src/vouch.cpp:24 handle older peer messages.
+    node/http/server.cpp:537 chooses the fixed request header size.
+    node/p2p/handlers.cpp:63 forwards received packets to actors.
+    node/storage/dispatch.cpp:27 dispatches blob requests and older peer requests.
+    node/storage/blobs.cpp:319 finalizes a staged blob write.
+    node/storage/legacy_permissions.cpp:72 and node/storage/legacy_vouchers.cpp:24 handle older peer messages.
     node/db/src/poll.cpp:38 consumes incoming DB actor messages.
 
 

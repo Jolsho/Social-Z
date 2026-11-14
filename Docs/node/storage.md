@@ -4,7 +4,9 @@ FS is supposed to let people share content under explicit permissions.
 A node can keep the bytes locally and arrange transfers with remote nodes.
 Permissions and vouchers describe the relationships around those transfers.
 
-FS manages stored blobs and the rules for sharing them.
+The storage actor manages stored blobs and the rules for sharing them.
+Its polling loop and message dispatch live in storage/actor.cpp and storage/dispatch.cpp.
+Blob, permission, and voucher operations receive their storage and buffer dependencies from the dispatcher.
 Files are identified by their hashes.
 The hash is also used to derive the storage path.
 LMDB holds records used by the storage service.
@@ -56,10 +58,10 @@ Permission records identify a giver and recipient.
 They carry a public signed CONTACT or FEED kind.
 CONTACT has no encrypted body; FEED carries 139 opaque encrypted bytes.
 FS advances by the decoded permission length before reading trailing fields, rather than using sizeof(Perm).
-Voucher admission requires a FEED permission; contact-first peer admission remains to be integrated.
-The service has local and remote paths for giving permissions.
-It also handles requests, settlement, and revocation.
-Pending permissions are grouped by expiration time.
+Voucher admission checks both registered CONTACT and FEED permissions.
+The admission handler is available through the internal P2P actor interface.
+Forwarding over live peer connections remains pending.
+Older local and remote permission exchange handlers live in legacy_permissions.cpp.
 
 FS works with P2P to reach remote peers.
 It sends notifications and errors back through actor messages.
@@ -82,23 +84,21 @@ Shared open file handles avoid opening a separate descriptor for every session.
 
 ## References
 
-- [node/fs/src/vouch.cpp:24](../../node/fs/src/vouch.cpp#L24) validates a voucher and its permission.
-- [node/fs/src/vouch.cpp:118](../../node/fs/src/vouch.cpp#L118) starts the local redemption path.
-- [node/fs/src/vouch.cpp:196](../../node/fs/src/vouch.cpp#L196) handles remote redemption.
-- [node/fs/src/vouch.cpp:275](../../node/fs/src/vouch.cpp#L275) handles incoming file chunks.
-- [node/fs/src/handlers.cpp:75](../../node/fs/src/handlers.cpp#L75) produces outbound transfer messages.
-- [node/fs/src/perms.cpp:18](../../node/fs/src/perms.cpp#L18) starts the local permission grant path.
-- [node/fs/src/perms.cpp:289](../../node/fs/src/perms.cpp#L289) handles local revocation.
-- [node/fs/src/fs_types.h:41](../../node/fs/src/fs_types.h#L41) defines transfer session state.
+- [dispatch.cpp:13](../../node/storage/dispatch.cpp#L13) dispatches requests and returns input buffers.
+- [blobs.cpp:319](../../node/storage/blobs.cpp#L319) commits staged blob writes.
+- [permissions.cpp:23](../../node/storage/permissions.cpp#L23) applies signed registry updates.
+- [voucher_outbox.cpp:78](../../node/storage/voucher_outbox.cpp#L78) handles outgoing batches.
+- [voucher_admission.cpp:84](../../node/storage/voucher_admission.cpp#L84) checks and saves incoming offers.
+- [legacy_vouchers.cpp:215](../../node/storage/legacy_vouchers.cpp#L215) handles remote redemption on the older path.
 
 ## TODO
 
 - Align FS requests with the database operations that store their records.
-  [node/fs/src/vouch.cpp:111](../../node/fs/src/vouch.cpp#L111)
+  [node/storage/legacy_vouchers.cpp:111](../../node/storage/legacy_vouchers.cpp#L111)
   [node/db/src/server.cpp:58](../../node/db/src/server.cpp#L58)
 
 - Finish transfer handling so queued sessions advance through all chunks.
-  [node/fs/src/handlers.cpp:75](../../node/fs/src/handlers.cpp#L75)
+  [node/storage/dispatch.cpp:152](../../node/storage/dispatch.cpp#L152)
 
 - The existing FS source notes discuss sequence numbers for permissions.
-  [node/fs/note.txt:2](../../node/fs/note.txt#L2)
+  [node/storage/note.txt:2](../../node/storage/note.txt#L2)

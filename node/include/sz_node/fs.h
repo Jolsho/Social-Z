@@ -12,8 +12,6 @@
 extern "C" {
 #endif
 
-typedef struct FS FS;
-
 typedef struct FSConfig {
     size_t      msgs_cap;
     size_t      map_size;

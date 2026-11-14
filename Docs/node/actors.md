@@ -5,7 +5,7 @@ Services should communicate through explicit requests instead of shared internal
 This keeps networking, storage, and logging responsibilities separate.
 
 Actors separate the node into services which communicate through messages.
-The API directory implements the actor interface and central routing loop.
+The runtime directory implements actor queues, message routing, and shutdown.
 Public headers live under include/sz_node.
 
 ## Messages
@@ -28,7 +28,7 @@ It then updates the queues to publish the work.
 
 ## Utils
 
-Utilities support channels, database access, errors, and shutdown.
+Utilities support database access and errors.
 Other helpers track keys, time, and reusable buffers.
 Log accumulators collect messages before forwarding them to LOG.
 
@@ -57,14 +57,14 @@ Telemetry reports queue behavior so congestion can be observed.
 - [node/include/sz_node/actor.h:121](../../node/include/sz_node/actor.h#L121) declares polling and update operations.
 - [node/include/sz_node/msgT.h:17](../../node/include/sz_node/msgT.h#L17) defines message priorities.
 - [node/include/sz_node/msgT.h:24](../../node/include/sz_node/msgT.h#L24) defines the message fields.
-- [node/api/sz.c:93](../../node/api/sz.c#L93) begins central message dispatch.
-- [node/log/src/logger.cpp:72](../../node/log/src/logger.cpp#L72) parses incoming log records.
-- [node/log/src/logger.cpp:85](../../node/log/src/logger.cpp#L85) runs the log service loop.
+- [node/runtime/sz.c:122](../../node/runtime/sz.c#L122) begins central message dispatch.
+- [node/log/logger.cpp:72](../../node/log/logger.cpp#L72) parses incoming log records.
+- [node/log/logger.cpp:85](../../node/log/logger.cpp#L85) runs the log service loop.
 
 ## TODO
 
 - Complete runtime startup for all required actor identities.
-  [node/api/sz.c:63](../../node/api/sz.c#L63)
+  [node/main.cpp:51](../../node/main.cpp#L51)
 
 - Keep buffer return and cleanup rules consistent between services.
 

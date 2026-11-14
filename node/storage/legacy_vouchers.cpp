@@ -8,8 +8,8 @@
 #include "sz_common/crypto.h"
 #include "sz_common/codec.h"
 #include "sz_node/fs.h"
-#include "manager.h"
-#include "fs_types.h"
+#include "storage_actor.h"
+#include "legacy_transfer.h"
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
@@ -21,7 +21,7 @@
 
 
 /// We are being given a voucher.
-void FS::voucher(const Msg* msg, Error& e) {
+void StorageActor::voucher(const Msg* msg, Error& e) {
     Perm p{};
     size_t permission_size = unmarshal_perm(msg->data->c, vec_remaining(msg->data), &p);
     if (!permission_size ||
@@ -136,7 +136,7 @@ void FS::voucher(const Msg* msg, Error& e) {
 };
 
 
-void FS::redeem_local(const Msg* msg, Error& e) {
+void StorageActor::redeem_local(const Msg* msg, Error& e) {
     Voucher v{};
     if (!unmarshal_voucher(msg->data->c, vec_remaining(msg->data), &v)) {
         e.code = E_MALFORMED;
@@ -212,7 +212,7 @@ void FS::redeem_local(const Msg* msg, Error& e) {
 }
 
 /// Someone is redeeming a voucher we sent them.
-void FS::redeem_remote(const Msg* msg, Error& e) {
+void StorageActor::redeem_remote(const Msg* msg, Error& e) {
     if (vec_remaining(msg->data) < VOUCHER_SIZE + SID_SZ) {
         e.code = E_MALFORMED;
         e.msg = "redeem_remote() :: msg too small";
@@ -297,7 +297,7 @@ void FS::redeem_remote(const Msg* msg, Error& e) {
 
 
 /// We are receiving a reward for a voucher we redeemed.
-void FS::reward(const Msg* msg, Error& e) {
+void StorageActor::reward(const Msg* msg, Error& e) {
     if (vec_remaining(msg->data) <= sizeof(uint64_t) + SID_SZ) {
         e.code = E_MALFORMED;
         e.msg = "reward() :: msg too small";

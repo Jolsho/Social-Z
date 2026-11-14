@@ -22,7 +22,12 @@ TCP connections and encrypted communication with peers.
 
 ### [storage](storage.md)
 
-Blob storage, transfer sessions, permissions, and vouchers.
+Local accounts, blob storage, the permission registry, and voucher queues.
+The storage actor dispatches messages to operations in the same directory.
+
+### http
+
+Loopback HTTP entry point for account and blob operations, permission updates, and voucher submissions.
 
 ### [database](database.md)
 
@@ -33,12 +38,11 @@ Structured records and database request handling.
 The existing ledger code contains state trees and commitment proofs.
 The [ledger notes](../../Notes/node/ledger.txt) describe its planned rewrite.
 
-### [API, utilities, and logging](actors.md)
+### [Runtime, utilities, and logging](actors.md)
 
 Actor interfaces, message routing, shared helpers, and logging.
 
-The node does have a TCP listener through the P2P component.
-The HTTP interface is handled by the separate proxy code.
+HTTP and P2P have separate startup paths today.
 
 ## How the services cooperate
 
@@ -54,17 +58,16 @@ Replies can use the connection ID to identify the original exchange.
 
 ## References
 
-- [node/main.cpp:14](../../node/main.cpp#L14) creates the runtime and starts service threads.
-- [node/api/sz.c:40](../../node/api/sz.c#L40) registers an actor with the runtime.
-- [node/api/sz.c:56](../../node/api/sz.c#L56) runs the central message router.
+- [node/main.cpp:22](../../node/main.cpp#L22) creates the runtime and starts service threads.
+- [node/runtime/sz.c:100](../../node/runtime/sz.c#L100) registers an actor with the runtime.
+- [node/runtime/sz.c:122](../../node/runtime/sz.c#L122) runs the central message router.
 - [node/include/sz_node/actor.h:54](../../node/include/sz_node/actor.h#L54) lists actor identities.
 - [node/include/sz_node/msgT.h:24](../../node/include/sz_node/msgT.h#L24) defines the message envelope.
 
 ## TODO
 
 - Complete actor registration and startup for the chosen runtime.
-  [node/main.cpp:14](../../node/main.cpp#L14)
-  [node/api/sz.c:63](../../node/api/sz.c#L63)
+  [node/main.cpp:51](../../node/main.cpp#L51)
 
 - Connect the ledger actor to its processing loop.
   [node/main.cpp:26](../../node/main.cpp#L26)

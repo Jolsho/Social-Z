@@ -2,7 +2,7 @@
 
 option(EXECUTABLE   "Default Build"     ON)
 option(DB           "Add DB Actor"      OFF)
-option(FS           "Add FS Actor"      OFF)
+option(FS           "Add storage actor" OFF)
 option(LOG          "Add LOG Actor"     OFF)
 option(P2P          "Add P2P Actor"     OFF)
 option(LEDGER       "Add Ledger Actor"  OFF)
@@ -22,7 +22,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/Dependencies.cmake)
 
 if(HTTP)
     if(NOT FS)
-        message(FATAL_ERROR "The HTTP actor requires FS")
+        message(FATAL_ERROR "The HTTP actor requires the storage actor")
     endif()
     set(LLHTTP_BUILD_SHARED_LIBS OFF)
     set(LLHTTP_BUILD_STATIC_LIBS ON)
@@ -35,10 +35,10 @@ endif()
 
 ## CORE ##################################
 
-file(GLOB API_SRCS CONFIGURE_DEPENDS "api/*.c")
+file(GLOB RUNTIME_SRCS CONFIGURE_DEPENDS "runtime/*.c")
 file(GLOB UTIL_SRCS CONFIGURE_DEPENDS "utils/src/*.c")
 
-add_library(node STATIC ${API_SRCS} ${UTIL_SRCS})
+add_library(node STATIC ${RUNTIME_SRCS} ${UTIL_SRCS})
 
 set_target_properties(node PROPERTIES OUTPUT_NAME "sz_node")
 
@@ -54,8 +54,7 @@ target_link_libraries(node PRIVATE common liblmdb sqlite blst)
 
 if(HTTP)
     find_package(Threads REQUIRED)
-    target_sources(node PRIVATE http/src/server.cpp http/src/download.cpp)
-    target_include_directories(node PUBLIC http/include)
+    target_sources(node PRIVATE http/server.cpp http/download.cpp)
     target_link_libraries(node PRIVATE llhttp_static Threads::Threads)
 endif()
 
@@ -77,48 +76,24 @@ if(DB)
 endif()
 
 
-## FILE SYSTEM ################
+## STORAGE ####################
 if(FS)
-    file(GLOB_RECURSE FS_SOURCES CONFIGURE_DEPENDS "fs/src/*.cpp")
-    target_sources(node PRIVATE ${FS_SOURCES})
-    target_include_directories(node 
-        PUBLIC 
-            ${CMAKE_CURRENT_SOURCE_DIR}/fs/include
-
-        PRIVATE 
-            ${CMAKE_CURRENT_SOURCE_DIR}/fs/src
-    )
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/fs/include/sz_node/fs.h DESTINATION include/sz_node/)
+    file(GLOB STORAGE_SOURCES CONFIGURE_DEPENDS "storage/*.cpp")
+    target_sources(node PRIVATE ${STORAGE_SOURCES})
 endif()
 
 
 ## Peer 2 Peer Networker ################
 if(P2P)
-    file(GLOB_RECURSE P2P_SOURCES CONFIGURE_DEPENDS "p2p/src/*.cpp")
+    file(GLOB P2P_SOURCES CONFIGURE_DEPENDS "p2p/*.cpp")
     target_sources(node PRIVATE ${P2P_SOURCES})
-    target_include_directories(node 
-        PUBLIC 
-            ${CMAKE_CURRENT_SOURCE_DIR}/p2p/include
-
-        PRIVATE 
-            ${CMAKE_CURRENT_SOURCE_DIR}/p2p/src
-    )
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/p2p/include/sz_node/p2p.h DESTINATION include/sz_node/)
 endif()
 
 
 ## LOGGER ################
 if(LOG)
-    file(GLOB_RECURSE LOG_SOURCES CONFIGURE_DEPENDS "log/src/*.cpp")
+    file(GLOB LOG_SOURCES CONFIGURE_DEPENDS "log/*.cpp")
     target_sources(node PRIVATE ${LOG_SOURCES})
-    target_include_directories(node 
-        PUBLIC 
-            ${CMAKE_CURRENT_SOURCE_DIR}/log/include
-
-        PRIVATE 
-            ${CMAKE_CURRENT_SOURCE_DIR}/log/src
-    )
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/log/include/sz_node/log.h DESTINATION include/sz_node/)
 endif()
 
 
@@ -170,7 +145,7 @@ endif()
 
 if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_peer_packet_test tests/peer_packet.cpp)
-    target_include_directories(sz_peer_packet_test PRIVATE p2p/src)
+    target_include_directories(sz_peer_packet_test PRIVATE p2p)
     target_compile_options(sz_peer_packet_test PRIVATE -UNDEBUG)
     target_link_libraries(sz_peer_packet_test PRIVATE node common sodium)
     add_test(NAME node.peer_packet COMMAND sz_peer_packet_test)
@@ -187,7 +162,7 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(node.fs_actor PROPERTIES LABELS node TIMEOUT 15)
 
     add_executable(sz_fs_blob_test tests/fs_blob.cpp)
-    target_include_directories(sz_fs_blob_test PRIVATE fs/src utils/include)
+    target_include_directories(sz_fs_blob_test PRIVATE storage utils/include)
     target_compile_options(sz_fs_blob_test PRIVATE -UNDEBUG)
     target_link_libraries(sz_fs_blob_test PRIVATE node common Threads::Threads)
     add_test(NAME node.fs_blob COMMAND sz_fs_blob_test)

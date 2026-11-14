@@ -51,18 +51,18 @@ A live connection can carry work requested by other actors.
 
 ## References
 
-- [node/p2p/src/manager.cpp:37](../../node/p2p/src/manager.cpp#L37) sets up the TCP server.
-- [node/p2p/src/conn_types.h:14](../../node/p2p/src/conn_types.h#L14) defines handshake and connection states.
-- [node/p2p/src/manager.h:34](../../node/p2p/src/manager.h#L34) groups connection and peer lookup state.
-- [node/p2p/src/handshake.cpp:36](../../node/p2p/src/handshake.cpp#L36) begins the incoming authorization path.
-- [node/p2p/src/pkt.h:25](../../node/p2p/src/pkt.h#L25) defines the packet prefix layout.
-- [node/p2p/src/handlers.cpp:163](../../node/p2p/src/handlers.cpp#L163) contains peer error handling notes.
+- [node/p2p/manager.cpp:37](../../node/p2p/manager.cpp#L37) sets up the TCP server.
+- [node/p2p/conn_types.h:14](../../node/p2p/conn_types.h#L14) defines handshake and connection states.
+- [node/p2p/manager.h:34](../../node/p2p/manager.h#L34) groups connection and peer lookup state.
+- [node/p2p/handshake.cpp:36](../../node/p2p/handshake.cpp#L36) begins the incoming authorization path.
+- [node/p2p/pkt.h:25](../../node/p2p/pkt.h#L25) defines the packet prefix layout.
+- [node/p2p/handlers.cpp:163](../../node/p2p/handlers.cpp#L163) contains peer error handling notes.
 
 ## TODO
 
 - Complete broadcast retry handling.
-  [node/p2p/src/handlers.cpp:33](../../node/p2p/src/handlers.cpp#L33)
+  [node/p2p/handlers.cpp:33](../../node/p2p/handlers.cpp#L33)
 
 - Record failed or rejected peer activity where the handlers call for it.
-  [node/p2p/src/handlers.cpp:142](../../node/p2p/src/handlers.cpp#L142)
-  [node/p2p/src/handlers.cpp:163](../../node/p2p/src/handlers.cpp#L163)
+  [node/p2p/handlers.cpp:142](../../node/p2p/handlers.cpp#L142)
+  [node/p2p/handlers.cpp:163](../../node/p2p/handlers.cpp#L163)

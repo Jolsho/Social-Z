@@ -3,14 +3,14 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "manager.h"
+#include "storage_actor.h"
 #include "sz_node/utils/path.hpp"
 #include "sz_node/utils/shutdown.h"
 #include <filesystem>
 #include <memory>
 
 static void* start(void* context) {
-    std::unique_ptr<FS> fs(static_cast<FS*>(context));
+    std::unique_ptr<StorageActor> fs(static_cast<StorageActor*>(context));
     fs->poll_loop();
     return nullptr;
 }
@@ -20,7 +20,7 @@ ActorThread* start_fs(Actor* actor, FSConfig* conf) {
         return nullptr;
     }
     try {
-        auto fs = std::make_unique<FS>(actor, conf);
+        auto fs = std::make_unique<StorageActor>(actor, conf);
         if (!fs->ready()) {
             return nullptr;
         }
@@ -35,7 +35,7 @@ ActorThread* start_fs(Actor* actor, FSConfig* conf) {
     }
 }
 
-FS::FS(Actor* chans, FSConfig* conf) :
+StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
     allotted_space(conf->allotted_space),
     fs_root_(cpy_apnd(conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir,
                      "/fs/f_tree")),
@@ -70,7 +70,7 @@ FS::FS(Actor* chans, FSConfig* conf) :
     events_ = new_event_buffer(chans_->events_size);
 }
 
-FS::~FS() {
+StorageActor::~StorageActor() {
     for (const auto& [hash, file] : open_files_) {
         close(file.fd);
     }
@@ -81,7 +81,7 @@ FS::~FS() {
     delete_buffer_store(buffers_);
 }
 
-void FS::poll_loop() {
+void StorageActor::poll_loop() {
     while (!should_shutdown()) {
         poll_actor(chans_, events_, in_msgs_, free_out_msgs_, 200);
         if (events_->size < 0) {

@@ -3,7 +3,9 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "manager.h"
+#include "vouchers.h"
+#include "accounts.h"
+#include "sz_node/utils/db.h"
 #include <endian.h>
 
 static constexpr size_t OUTBOX_LIMIT = 1024; // Entries per local account.
@@ -73,13 +75,15 @@ static VoucherBatchStatus store_vouchers(
     return result == MDB_MAP_FULL ? VOUCHER_BATCH_OUTBOX_FULL : VOUCHER_BATCH_DENIED;
 }
 
-BlobReply FS::handle_voucher_batch(const Msg& msg) {
+BlobReply handle_voucher_batch(
+    LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg
+) {
     const Vec* input = msg.data;
     if (!msg.id || !input || !input->b || input->len > input->cap) {
         return {FS_BLOB_FAILED};
     }
 
-    Vec* reply = grab_buff(buffers_, VOUCHER_BATCH_RESPONSE_SIZE);
+    Vec* reply = grab_buff(buffers, VOUCHER_BATCH_RESPONSE_SIZE);
     if (!reply) {
         return {FS_BLOB_FAILED};
     }
@@ -89,16 +93,16 @@ BlobReply FS::handle_voucher_batch(const Msg& msg) {
     if (input->len >= VOUCHER_BATCH_HEADER_SIZE &&
         parse_request(&request, input->b, VOUCHER_BATCH_HEADER_SIZE) == 0 &&
         request.kind == REQUEST_QUEUE_VOUCHERS &&
-        locals_.by_key.contains(request.data.voucher_batch.owner) &&
+        accounts.by_key.contains(request.data.voucher_batch.owner) &&
         verify_voucher_batch_request_signature(input->b, input->len)) {
-        status = store_vouchers(db_, request.data.voucher_batch, input->b + VOUCHER_BATCH_HEADER_SIZE);
+        status = store_vouchers(db, request.data.voucher_batch, input->b + VOUCHER_BATCH_HEADER_SIZE);
     }
 
     vec_grow_by(reply, marshal_voucher_batch_response(reply->b, status));
     return {FS_BLOB_REPLY, reply};
 }
 
-BlobReply FS::pull_outbox(const Msg& msg) {
+BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
     if (!msg.id || !msg.data || !msg.data->b ||
         msg.data->len != sizeof(FSOutboxID) || msg.data->len > msg.data->cap) {
         return {FS_OUTBOX_FAILED};
@@ -112,15 +116,15 @@ BlobReply FS::pull_outbox(const Msg& msg) {
     MDB_val value;
 
     MDB_txn* txn;
-    if (mdb_txn_begin(db_->env_, nullptr, MDB_RDONLY, &txn) != 0) {
+    if (mdb_txn_begin(db->env_, nullptr, MDB_RDONLY, &txn) != 0) {
         return {FS_OUTBOX_FAILED};
     }
 
-    Vec* reply = grab_buff(buffers_, sizeof(FSOutboxPage) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
+    Vec* reply = grab_buff(buffers, sizeof(FSOutboxPage) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
     MDB_cursor* cursor;
-    if (!reply || mdb_cursor_open(txn, db_->dbi_, &cursor) != 0) {
+    if (!reply || mdb_cursor_open(txn, db->dbi_, &cursor) != 0) {
         mdb_txn_abort(txn);
-        put_buff(buffers_, reply);
+        put_buff(buffers, reply);
         return {FS_OUTBOX_FAILED};
     }
 
@@ -170,7 +174,7 @@ BlobReply FS::pull_outbox(const Msg& msg) {
     mdb_cursor_close(cursor);
     mdb_txn_abort(txn);
     if (result != 0 && result != MDB_NOTFOUND) {
-        put_buff(buffers_, reply);
+        put_buff(buffers, reply);
         return {FS_OUTBOX_FAILED};
     }
 
@@ -178,7 +182,7 @@ BlobReply FS::pull_outbox(const Msg& msg) {
     return {FS_OUTBOX_REPLY, reply};
 }
 
-BlobReply FS::update_outbox(const Msg& msg) {
+BlobReply update_outbox(LMDB* db, const Msg& msg) {
     if (!msg.id || !msg.data || !msg.data->b ||
         msg.data->len != sizeof(FSOutboxUpdate) || msg.data->len > msg.data->cap) {
         return {FS_OUTBOX_FAILED};
@@ -190,15 +194,15 @@ BlobReply FS::update_outbox(const Msg& msg) {
     memcpy(key_bytes + 1, &update.id, sizeof(update.id));
 
     MDB_txn* txn;
-    if (mdb_txn_begin(db_->env_, nullptr, 0, &txn) != 0) {
+    if (mdb_txn_begin(db->env_, nullptr, 0, &txn) != 0) {
         return {FS_OUTBOX_FAILED};
     }
 
     MDB_val key{sizeof(key_bytes), key_bytes};
     MDB_val value;
-    int result = mdb_get(txn, db_->dbi_, &key, &value);
+    int result = mdb_get(txn, db->dbi_, &key, &value);
     if (result == 0 && update.retry_at == 0) {
-        result = mdb_del(txn, db_->dbi_, &key, nullptr);
+        result = mdb_del(txn, db->dbi_, &key, nullptr);
     } else if (result == 0 &&
                (value.mv_size == VOUCHER_SUBMISSION_SIZE || value.mv_size == OUTBOX_DEFERRED_SIZE)) {
         uint8_t stored[OUTBOX_DEFERRED_SIZE];
@@ -206,7 +210,7 @@ BlobReply FS::update_outbox(const Msg& msg) {
         memcpy(stored, value.mv_data, VOUCHER_SUBMISSION_SIZE);
         memcpy(stored + VOUCHER_SUBMISSION_SIZE, &retry_at, sizeof(retry_at));
         value = {sizeof(stored), stored};
-        result = mdb_put(txn, db_->dbi_, &key, &value, 0);
+        result = mdb_put(txn, db->dbi_, &key, &value, 0);
     } else if (result == 0) {
         result = MDB_CORRUPTED;
     }

@@ -4,11 +4,13 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "manager.h"
+#include "storage_actor.h"
+#include "permissions.h"
+#include "vouchers.h"
 #include "sz_common/paths.h"
 #include <algorithm>
 
-void FS::handle_internal_msgs() {
+void StorageActor::handle_internal_msgs() {
     while (Msg* msg = consume_msg(in_msgs_)) {
         Msg* returned = nullptr;
         int return_code = msg->code;
@@ -32,20 +34,21 @@ void FS::handle_internal_msgs() {
             if (blob_request || batch_request) {
                 if (msg->from == ACTOR_RPC) {
                     if (msg->code == FS_PERMISSION_BATCH) {
-                        reply = handle_permission_batch(*msg);
+                        reply = handle_permission_batch(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
-                        reply = handle_voucher_batch(*msg);
+                        reply = handle_voucher_batch(db_, locals_, buffers_, *msg);
                     } else {
                         reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                     }
                 }
             } else if (msg->code == FS_OUTBOX_PULL || msg->code == FS_OUTBOX_UPDATE) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
-                    reply = msg->code == FS_OUTBOX_PULL ? pull_outbox(*msg) : update_outbox(*msg);
+                    reply = msg->code == FS_OUTBOX_PULL
+                        ? pull_outbox(db_, buffers_, *msg) : update_outbox(db_, *msg);
                 }
             } else if (msg->code == FS_VOUCHER_OFFER) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
-                    reply = admit_voucher_offer(*msg);
+                    reply = admit_voucher_offer(db_, locals_, blobs_.max_put_bytes, buffers_, *msg);
                 }
             } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
                 handle_fs_path(msg);
@@ -83,7 +86,7 @@ void FS::handle_internal_msgs() {
     }
 }
 
-void FS::handle_fs_path(Msg* msg) {
+void StorageActor::handle_fs_path(Msg* msg) {
     Error error{.id = msg->id};
     FS_PATH path;
     msg->data->c = msg->data->b;
@@ -146,7 +149,7 @@ void FS::handle_fs_path(Msg* msg) {
     }
 }
 
-void FS::handle_outbound() {
+void StorageActor::handle_outbound() {
     const int MAX_OUTS_PER_ROUND = 8;
     for (int i = 0; i < MAX_OUTS_PER_ROUND && !outbound_.empty(); i++) {
         Session& s = outbound_.front();

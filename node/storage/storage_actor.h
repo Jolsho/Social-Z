@@ -12,7 +12,7 @@
 #include "sz_node/utils/db.h"
 #include "accounts.h"
 #include "blob_store.h"
-#include "fs_types.h"
+#include "legacy_transfer.h"
 #include <cstdio>
 #include <deque>
 #include <string>
@@ -21,9 +21,7 @@
 #include "sz_node/utils/error.h"
 #include "sz_node/utils/time.h"
 
-std::array<uint8_t, 1 + HASH_SIZE> permission_registry_key(const Key& owner, const HashT& hash);
-
-class FS {
+class StorageActor {
 private:
 
     size_t                      total_fs_size = 0;
@@ -126,15 +124,10 @@ private:
     void handle_outbound();
     void handle_internal_msgs();
     void handle_fs_path(Msg* msg);
-    BlobReply handle_permission_batch(const Msg& msg);
-    BlobReply handle_voucher_batch(const Msg& msg);
-    BlobReply pull_outbox(const Msg& msg);
-    BlobReply update_outbox(const Msg& msg);
-    BlobReply admit_voucher_offer(const Msg& msg);
 
 public:
-    FS(Actor* chans, FSConfig* conf);
-    ~FS();
+    StorageActor(Actor* chans, FSConfig* conf);
+    ~StorageActor();
     bool ready() const {
         return db_ && buffers_ && in_msgs_ && free_out_msgs_ && events_ && blobs_.dir_fd >= 0;
     }

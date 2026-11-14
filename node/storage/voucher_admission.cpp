@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "manager.h"
+#include "vouchers.h"
+#include "accounts.h"
+#include "permissions.h"
+#include "sz_node/utils/db.h"
 #include "sz_common/crypto.h"
 
 static constexpr size_t INCOMING_VOUCHER_LIMIT = 1024;
@@ -78,13 +81,16 @@ static VoucherOfferStatus save_voucher_offer(
     return VOUCHER_OFFER_RETRY;
 }
 
-BlobReply FS::admit_voucher_offer(const Msg& msg) {
+BlobReply admit_voucher_offer(
+    LMDB* db, const LocalAccounts& accounts, uint64_t max_blob_size,
+    BufferStore* buffers, const Msg& msg
+) {
     const Vec* input = msg.data;
     if (!msg.id || !input || !input->b || input->len != FS_VOUCHER_OFFER_SIZE ||
         input->len > input->cap) {
         return {FS_VOUCHER_OFFER_FAILED};
     }
-    Vec* reply = grab_buff(buffers_, VOUCHER_OFFER_REPLY_SIZE);
+    Vec* reply = grab_buff(buffers, VOUCHER_OFFER_REPLY_SIZE);
     if (!reply) {
         return {FS_VOUCHER_OFFER_FAILED};
     }
@@ -101,12 +107,12 @@ BlobReply FS::admit_voucher_offer(const Msg& msg) {
         status = VOUCHER_OFFER_RETRY;
     } else if (parse_voucher_submission(&offer, bytes, VOUCHER_SUBMISSION_SIZE) > 0) {
         const Voucher& voucher = offer.voucher;
-        if (locals_.by_key.contains(voucher.recipient) &&
-            voucher.package_size && voucher.package_size <= blobs_.max_put_bytes &&
+        if (accounts.by_key.contains(voucher.recipient) &&
+            voucher.package_size && voucher.package_size <= max_blob_size &&
             voucher.expires_at > static_cast<uint64_t>(now) &&
             offer.contact.giver == voucher.recipient && offer.feed.giver == voucher.recipient &&
             offer.contact.recipient == voucher.sender && offer.feed.recipient == voucher.sender) {
-            status = save_voucher_offer(db_, offer, packet_hash, input->b);
+            status = save_voucher_offer(db, offer, packet_hash, input->b);
         }
     }
 
