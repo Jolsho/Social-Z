@@ -43,6 +43,10 @@ void FS::handle_internal_msgs() {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
                     reply = msg->code == FS_OUTBOX_PULL ? pull_outbox(*msg) : update_outbox(*msg);
                 }
+            } else if (msg->code == FS_VOUCHER_OFFER) {
+                if (msg->from == ACTOR_P2P && msg->reliable) {
+                    reply = admit_voucher_offer(*msg);
+                }
             } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
                 handle_fs_path(msg);
             }

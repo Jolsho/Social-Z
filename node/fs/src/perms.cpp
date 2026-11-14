@@ -485,6 +485,19 @@ void FS::settle_local(const Msg* msg, Error& e) {
     vec_write(m->data, &flags, sizeof(uint8_t));
     vec_write(m->data, sig.b, SIGNATURE_SIZE);
 };
+
+std::array<uint8_t, 1 + HASH_SIZE> permission_registry_key(const Key& owner, const HashT& hash) {
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, owner.b, KEY_SIZE);
+    hash_update(&hasher, hash.b, HASH_SIZE);
+    HashT scoped = hash_finalize(&hasher);
+
+    // Prefix separates this registry from the older 32-byte FS keys.
+    std::array<uint8_t, 1 + HASH_SIZE> key{'P'};
+    memcpy(key.data() + 1, scoped.b, HASH_SIZE);
+    return key;
+}
+
 BlobReply FS::handle_permission_batch(const Msg& msg) {
     const Vec* input = msg.data;
     if (!msg.id || !input || !input->b || input->len > input->cap ||
@@ -515,20 +528,13 @@ BlobReply FS::handle_permission_batch(const Msg& msg) {
     if (parse_request(&request, input->b, input->len) == 0 && batch.count &&
         locals_.by_key.contains(batch.owner) && valid_hash_batch_request(&request) &&
         mdb_txn_begin(db_->env_, nullptr, 0, &txn) == 0) {
-        // Prefix separates this registry from the older 32-byte FS keys.
-        uint8_t key[1 + HASH_SIZE] = {'P'};
         int result = 0;
         for (uint32_t i = 0; i < batch.count && result == 0; ++i) {
-            Hasher hasher = new_hasher();
-            hash_update(&hasher, batch.owner.b, KEY_SIZE);
-            hash_update(&hasher, hashes[i].b, HASH_SIZE);
-            HashT scoped = hash_finalize(&hasher);
-
-            memcpy(key + 1, scoped.b, HASH_SIZE);
+            auto key = permission_registry_key(batch.owner, hashes[i]);
             if (kind == REQUEST_NEW_PERMISSIONS) {
-                result = put(db_, key, sizeof(key), key, 0, txn);
+                result = put(db_, key.data(), key.size(), key.data(), 0, txn);
             } else {
-                result = del(db_, key, sizeof(key), txn);
+                result = del(db_, key.data(), key.size(), txn);
                 if (result == MDB_NOTFOUND) {
                     result = 0;
                 }

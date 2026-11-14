@@ -21,6 +21,8 @@
 #include "sz_node/utils/error.h"
 #include "sz_node/utils/time.h"
 
+std::array<uint8_t, 1 + HASH_SIZE> permission_registry_key(const Key& owner, const HashT& hash);
+
 class FS {
 private:
 
@@ -128,6 +130,7 @@ private:
     BlobReply handle_voucher_batch(const Msg& msg);
     BlobReply pull_outbox(const Msg& msg);
     BlobReply update_outbox(const Msg& msg);
+    BlobReply admit_voucher_offer(const Msg& msg);
 
 public:
     FS(Actor* chans, FSConfig* conf);

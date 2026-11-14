@@ -70,7 +70,14 @@ typedef enum FSBlobMessage {
     FS_OUTBOX_UPDATE,
     FS_OUTBOX_REPLY,
     FS_OUTBOX_FAILED,
+    FS_VOUCHER_OFFER,
+    FS_VOUCHER_OFFER_REPLY,
+    FS_VOUCHER_OFFER_FAILED,
 } FSBlobMessage;
+
+// Internal offer: authenticated source node key followed by one encoded submission.
+// REPLY carries a peer voucher reply body. FAILED has no body.
+#define FS_VOUCHER_OFFER_SIZE (KEY_SIZE + VOUCHER_SUBMISSION_SIZE)
 
 typedef struct FSOutboxID {
     Key owner;

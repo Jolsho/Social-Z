@@ -6,6 +6,7 @@
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
 #include "accounts.h"
+#include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <cassert>
@@ -273,6 +274,73 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
     queue_outbox(test, owner); // An exact retry must preserve the retry time.
 }
 
+static void check_incoming_offer(
+    BlobActorTest& test, const KeyPair& sender, const KeyPair& recipient, bool restarted
+) {
+    VoucherSubmission offer{};
+    offer.contact.kind = PERMISSION_CONTACT;
+    offer.feed.kind = PERMISSION_FEED;
+    offer.contact.giver = offer.feed.giver = recipient.pub;
+    offer.contact.recipient = offer.feed.recipient = sender.pub;
+    HashT hashes[2] = {hash_perm(&offer.contact), {}};
+    offer.feed.contact_hash = hashes[0];
+    hashes[1] = hash_perm(&offer.feed);
+    assert(sign_hash(&recipient.priv, &offer.contact.signature, &hashes[0]) == 0);
+    assert(sign_hash(&recipient.priv, &offer.feed.signature, &hashes[1]) == 0);
+
+    Voucher& voucher = offer.voucher;
+    voucher.sender = sender.pub;
+    voucher.recipient = recipient.pub;
+    voucher.package_size = 4096;
+    voucher.expires_at = 4000000000ULL;
+    voucher.permission_hash = hashes[1];
+    HashT digest = hash_voucher(&voucher);
+    assert(sign_hash(&sender.priv, &voucher.signature, &digest) == 0);
+
+    auto permissions = [&](RequestKind kind, HashT* entries, uint32_t count) {
+        Request request{};
+        request.kind = kind;
+        request.data.hash_batch = {.owner = recipient.pub, .hashes = entries, .count = count};
+        assert(sign_hash_batch_request(&request, &recipient.priv) == 0);
+        uint8_t bytes[HASH_BATCH_REQUEST_BASE_SIZE + 2 * HASH_SIZE];
+        size_t size = marshal_hash_batch_request(bytes, &request);
+        auto reply = test.exchange(FS_PERMISSION_BATCH, 23, FS_BLOB_REPLY, {bytes, size});
+        HashBatchStatus status;
+        assert(parse_hash_batch_response(&status, kind, reply.data(), reply.size()) == 0);
+        assert(status == HASH_BATCH_APPLIED);
+    };
+    auto submit = [&](VoucherOfferStatus expected) {
+        uint8_t input[FS_VOUCHER_OFFER_SIZE] = {1}; // The peer key is outside the offer hash.
+        assert(marshal_voucher_submission(input + KEY_SIZE, &offer) == VOUCHER_SUBMISSION_SIZE);
+        auto reply = test.exchange(
+            FS_VOUCHER_OFFER, 24, FS_VOUCHER_OFFER_REPLY, input, nullptr, ACTOR_P2P
+        );
+        VoucherOfferStatus status;
+        HashT packet_hash;
+        assert(parse_voucher_offer_reply(&status, &packet_hash, reply.data(), reply.size()) == 0);
+        Hasher hasher = new_hasher();
+        hash_update(&hasher, input + KEY_SIZE, VOUCHER_SUBMISSION_SIZE);
+        HashT actual = hash_finalize(&hasher);
+        assert(status == expected && hash_is_equal(&packet_hash, &actual));
+    };
+
+    if (!restarted) {
+        submit(VOUCHER_OFFER_DENIED);
+        permissions(REQUEST_NEW_PERMISSIONS, hashes, 2);
+        voucher.signature.b[0] ^= 1;
+        submit(VOUCHER_OFFER_DENIED);
+        voucher.signature.b[0] ^= 1;
+    }
+    submit(VOUCHER_OFFER_SAVED);
+    if (restarted) {
+        for (HashT& hash : hashes) {
+            permissions(REQUEST_REVOKE_PERMISSIONS, &hash, 1);
+            submit(VOUCHER_OFFER_DENIED);
+            permissions(REQUEST_NEW_PERMISSIONS, &hash, 1);
+        }
+    }
+}
+
 int main() {
     char root[] = "/tmp/sz-fs-blob-XXXXXX";
     assert(mkdtemp(root));
@@ -313,6 +381,7 @@ int main() {
             BlobActorTest test(root);
             queue_outbox(test, keys);
             check_outbox(test, keys, false);
+            check_incoming_offer(test, keys, other, false);
             auto chunks = std::span<const uint8_t>(bytes);
             test.request(put, 1);
             test.exchange(FS_BLOB_DATA, 1, 0, chunks.first(12 * 1024));
@@ -355,6 +424,7 @@ int main() {
     {
         BlobActorTest test(root);
         check_outbox(test, keys, true);
+        check_incoming_offer(test, keys, other, true);
         expect_get(test, put, 6, bytes);
         check_open_blob(test, put, keys, bytes);
 

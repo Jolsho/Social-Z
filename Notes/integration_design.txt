@@ -461,7 +461,7 @@ PERMISSIONS AND VOUCHERS
     Registration and revocation are idempotent; callers split batches that exceed a networking pool buffer.
     FS stores H(giver_public_key || hash_perm(permission)) in its local registry.
     HTTP accepts signed register and revoke batches of up to 2,040 hashes.
-    P2P admission still needs to read this registry.
+    The FS voucher admission handler reads this registry for both permissions.
     Registration and revocation derive the giver from the verified requesting owner.
     Admission derives the same registry key from the presented permission and verifies its giver and signature.
     Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
@@ -749,7 +749,11 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     A lost reply leaves the offer queued. Retry the exact bytes.
     At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
     Check both registry keys and the FEED permission's signed CONTACT parent binding.
-    Verify which identities and request codes come from the connection before relying on them in FS.
+    FS admission stores the authenticated source node key and the full packet in LMDB.
+    Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
+    The admission handler is wired to an internal P2P actor message. Peer forwarding remains unwired.
+    Before forwarding to FS, bind the authenticated source node to the voucher sender's home node.
+    Check that binding through the Ledger lookup used for peer delivery.
     Share admission rules for same-node and cross-node delivery.
     Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
 
