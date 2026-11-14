@@ -29,6 +29,8 @@
 using Clock = std::chrono::steady_clock;
 static constexpr size_t MAX_REQUEST_BYTES = 16 * 1024;
 static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_SU);
+static_assert(VOUCHER_BATCH_MAX_SIZE <= BUFF_SU);
+static_assert(HASH_BATCH_HEADER_SIZE == VOUCHER_BATCH_HEADER_SIZE);
 static constexpr uint16_t READ_SIZE = 4096;
 static constexpr uint32_t READ_EVENTS = EPOLLIN | EPOLLRDHUP;
 static constexpr auto CONNECTION_TIMEOUT = std::chrono::seconds(10);
@@ -108,15 +110,16 @@ struct HttpServer {
     }
 };
 
-static bool is_permission_batch(RequestKind kind) {
-    return kind == REQUEST_NEW_PERMISSIONS || kind == REQUEST_REVOKE_PERMISSIONS;
+static bool is_batch_request(RequestKind kind) {
+    return kind == REQUEST_NEW_PERMISSIONS || kind == REQUEST_REVOKE_PERMISSIONS ||
+        kind == REQUEST_QUEUE_VOUCHERS;
 }
 
 static bool read_http_request(HttpConnection& connection) {
     char bytes[READ_SIZE];
     RequestKind kind = connection.blob.kind;
     bool capped = !connection.headers_done ||
-        (kind != REQUEST_BLOB_PUT && !is_permission_batch(kind));
+        (kind != REQUEST_BLOB_PUT && !is_batch_request(kind));
     size_t available = capped ? MAX_REQUEST_BYTES - connection.received : sizeof(bytes);
     if (const Vec* upload = connection.blob.upload_buffer; upload && kind == REQUEST_BLOB_PUT) {
         // Decoded body bytes cannot exceed the number of socket bytes read here.
@@ -135,7 +138,7 @@ static bool read_http_request(HttpConnection& connection) {
     connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
     llhttp_errno_t result = llhttp_execute(&connection.parser, bytes, n);
     kind = connection.blob.kind;
-    if (result == HPE_OK && kind != REQUEST_BLOB_PUT && !is_permission_batch(kind) &&
+    if (result == HPE_OK && kind != REQUEST_BLOB_PUT && !is_batch_request(kind) &&
         connection.received == MAX_REQUEST_BYTES) {
         connection.response = TOO_LARGE;
     } else if (result != HPE_OK && !connection.request_done && connection.response.empty()) {
@@ -191,10 +194,10 @@ static void submit_blob_step(HttpServer& server, ConnID id, HttpConnection& conn
             (blob.kind != REQUEST_BLOB_PUT && !connection.request_done)) {
             return;
         }
-        if (is_permission_batch(blob.kind)) {
+        if (is_batch_request(blob.kind)) {
             data = blob.upload_buffer;
             blob.upload_buffer = nullptr;
-            code = FS_PERMISSION_BATCH;
+            code = blob.kind == REQUEST_QUEUE_VOUCHERS ? FS_VOUCHER_BATCH : FS_PERMISSION_BATCH;
         } else {
             data = grab_buff(server.buffers, BUFF_XXS);
             if (!data) {
@@ -244,7 +247,9 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
     if (connection.blob.kind == REQUEST_ACCOUNT) {
         metadata_size = ACCOUNT_RESPONSE_SIZE;
-    } else if (is_permission_batch(connection.blob.kind)) {
+    } else if (connection.blob.kind == REQUEST_QUEUE_VOUCHERS) {
+        metadata_size = VOUCHER_BATCH_RESPONSE_SIZE;
+    } else if (is_batch_request(connection.blob.kind)) {
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
@@ -544,6 +549,7 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                     break;
                 case REQUEST_NEW_PERMISSIONS:
                 case REQUEST_REVOKE_PERMISSIONS:
+                case REQUEST_QUEUE_VOUCHERS:
                     blob.header_limit = HASH_BATCH_HEADER_SIZE;
                     break;
                 default:
@@ -565,17 +571,20 @@ ActorThread* start_http(Actor* actor, const HttpConfig* config, uint16_t* bound_
                 continue;
             }
 
-            if (is_permission_batch(blob.kind)) {
+            if (is_batch_request(blob.kind)) {
                 // The count is big-endian and determines the complete signed body size.
                 uint32_t count = 0;
                 for (size_t i = HASH_BATCH_HEADER_SIZE - sizeof(count); i < HASH_BATCH_HEADER_SIZE; ++i) {
                     count = (count << 8) | blob.header[i];
                 }
-                if (!count || count > PERMISSION_BATCH_MAX_COUNT) {
+                bool vouchers = blob.kind == REQUEST_QUEUE_VOUCHERS;
+                uint32_t max_count = vouchers ? VOUCHER_BATCH_MAX_COUNT : PERMISSION_BATCH_MAX_COUNT;
+                if (!count || count > max_count) {
                     connection.response = BAD_REQUEST;
                     return -1;
                 }
-                size_t total = HASH_BATCH_REQUEST_BASE_SIZE + count * HASH_SIZE;
+                size_t entry_size = vouchers ? VOUCHER_SUBMISSION_SIZE : HASH_SIZE;
+                size_t total = blob.header_limit + count * entry_size + SIGNATURE_SIZE;
                 blob.upload_buffer = grab_buff(connection.buffers, total);
                 if (!blob.upload_buffer) {
                     connection.response = FAILED;

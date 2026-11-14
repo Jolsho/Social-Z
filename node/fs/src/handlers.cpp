@@ -27,11 +27,14 @@ void FS::handle_internal_msgs() {
         if (!msg->is_wiped) {
             bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
                 msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
-            if (blob_request || msg->code == FS_PERMISSION_BATCH) {
+            bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH;
+            if (blob_request || batch_request) {
                 if (msg->from == ACTOR_RPC) {
                     std::optional<BlobReply> reply;
                     if (msg->code == FS_PERMISSION_BATCH) {
                         reply = handle_permission_batch(*msg);
+                    } else if (msg->code == FS_VOUCHER_BATCH) {
+                        reply = handle_voucher_batch(*msg);
                     } else {
                         reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                     }

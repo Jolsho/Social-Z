@@ -46,6 +46,7 @@ FSAccountEnrollResult fs_enroll_account(const char* data_dir, const char* userna
 // ACCOUNT requests use REQUEST. REPLY carries the complete account response body.
 // ACCOUNT_MISSING means the username or its encrypted header is absent.
 // PERMISSION_BATCH carries the complete signed request. REPLY carries its batch status.
+// VOUCHER_BATCH carries the complete signed outbox request. REPLY carries its queue status.
 typedef enum FSBlobMessage {
     FS_BLOB_REQUEST = 100,
     FS_BLOB_DATA,
@@ -61,6 +62,7 @@ typedef enum FSBlobMessage {
     FS_BLOB_DENIED,
     FS_ACCOUNT_MISSING,
     FS_PERMISSION_BATCH,
+    FS_VOUCHER_BATCH,
 } FSBlobMessage;
 
 typedef struct FSBlobRead {

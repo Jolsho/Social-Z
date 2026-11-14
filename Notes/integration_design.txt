@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-11-12.
+Updated 2026-11-13.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -642,7 +642,10 @@ PROPOSED: PUBLICATION AND REDEMPTION
     The sender node handles forwarding and retries independently of the client's connection.
     Caller-owned VoucherQueue holds one flat recipient cursor and one signed pooled batch, plus the host's send copy.
     Failed attempts retain exact bytes for vouchers_queue_retry; acknowledged batches are skipped.
-    Client batching is implemented; application orchestration and node outbox storage/forwarding remain unwired.
+    HTTP accepts complete signed batches and FS persists the packets in its local LMDB.
+    Each local account can queue up to 1,024 distinct packets.
+    P2P will read due entries in small batches and record retries or remove acknowledged entries through FS.
+    Application orchestration and P2P forwarding remain unwired.
     Prepare the package locally to obtain its hash before saving its reference.
     Stage bounded uploads and verify exact hashes and lengths before committing their content.
     Track pending voucher delivery alongside publication so failures can be retried.
@@ -699,6 +702,12 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     The recipient's FS checks the offered CONTACT and FEED permissions against its own registry.
     The recipient's FS owns queued redemption, storage reservations, and ready vouchers.
     P2P owns peer connections, packet I/O, and transport backpressure.
+    Ledger resolves the recipient's user key to their home node's peer key.
+    P2P can cache that mapping in memory and refresh it through Ledger on a miss or expiry.
+    P2P owns the separate mapping from peer key to one or more IP addresses.
+    Once P2P has the peer key, reuse an active connection to that peer if available.
+    Otherwise try the peer's cached addresses and refresh the address list if they all fail.
+    Authenticate each new connection against the resolved peer key.
     Carry the authenticated node identity from the connection where FS needs it.
     User keys in signed records identify users. Node keys identify peer connections.
     The sender's FS opens the authorized source blob. The recipient's FS commits the verified copy.
@@ -728,8 +737,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Test persistence across restart, owner isolation, and an all-or-nothing rejection.
 
     3. Connect voucher offers over P2P.
-    Persist the sender's bounded outbox before acknowledging its signed client batch.
-    Account for the full 64-packet batch in HTTP. It exceeds the current 16 KiB non-PUT limit.
+    HTTP accepts the full 64-packet batch. FS acknowledges it after the outbox transaction commits.
     Forward an offer with the canonical CONTACT, FEED, and voucher packet.
     At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
     Check both registry keys and the FEED permission's signed CONTACT parent binding.
@@ -759,7 +767,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Verify a local client request and a peer transfer can run on the same node configuration.
 
     Decide before the dependent work
-    Before step 3, settle how recipient user keys resolve to peer nodes and what acknowledges a durable offer.
+    Before step 3, define how P2P calls Ledger for the home node key and what acknowledges a durable offer.
     Before step 3, decide how HTTP and P2P are enabled together and where peer identity/configuration comes from.
     Before step 4, define proof that the requesting peer may redeem a voucher for the named recipient.
     Before step 4, define peer transfer IDs, buffer return, and cancellation on permission revocation.
@@ -781,7 +789,7 @@ OPEN DECISIONS
     How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
     How do mutations handle replay, concurrent replacement, and recreation after deletion?
     Which old owner-update revision rules remain useful under generic blob operations?
-    What are username normalization, uniqueness, registration, recovery, and home-node lookup rules?
+    What are username normalization, uniqueness, registration, and recovery rules?
     What is the first package blob's text and attachment-reference format?
     Define recipient redemption proof and the package's owner-scoped locator.
     How does the client acknowledge a saved feed entry and trigger package exchange?

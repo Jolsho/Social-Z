@@ -9,6 +9,7 @@
 #include "sz_common/buffers.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdio>
@@ -298,6 +299,19 @@ static std::string lookup_account(uint16_t port, const char* username) {
     return read_response(fd);
 }
 
+static std::string post_signed_batch(uint16_t port, std::string_view body) {
+    int fd = connect_http(port);
+    send_request(fd, "POST /social HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n");
+    send_http_chunk(fd, body.substr(0, 3));
+    send_http_chunk(fd, body.substr(3));
+    send_request(fd, "0\r\n\r\n");
+
+    std::string response = read_response(fd);
+    size_t header_end = response.find("\r\n\r\n");
+    assert(response.starts_with("HTTP/1.1 200 ") && header_end != std::string::npos);
+    return response.substr(header_end + 4);
+}
+
 static HashBatchStatus update_permissions(
     uint16_t port, const KeyPair& owner, RequestKind kind, std::span<HashT> hashes,
     bool corrupt = false
@@ -314,19 +328,44 @@ static HashBatchStatus update_permissions(
 
     std::string body(HASH_BATCH_REQUEST_BASE_SIZE + hashes.size_bytes(), '\0');
     assert(marshal_hash_batch_request(reinterpret_cast<uint8_t*>(body.data()), &request) == body.size());
-    int fd = connect_http(port);
-    send_request(fd, "POST /social HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n");
-    send_http_chunk(fd, std::string_view(body).substr(0, 3));
-    send_http_chunk(fd, std::string_view(body).substr(3));
-    send_request(fd, "0\r\n\r\n");
-
-    std::string response = read_response(fd);
-    size_t header_end = response.find("\r\n\r\n");
-    assert(response.starts_with("HTTP/1.1 200 ") && header_end != std::string::npos);
-    auto reply = std::string_view(response).substr(header_end + 4);
+    auto reply = post_signed_batch(port, body);
     HashBatchStatus status;
     assert(parse_hash_batch_response(
         &status, kind, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
+    ) == 0);
+    return status;
+}
+
+static VoucherBatchStatus queue_vouchers(
+    uint16_t port, const KeyPair& owner, uint32_t first, uint32_t count, bool corrupt = false
+) {
+    std::string body(VOUCHER_BATCH_HEADER_SIZE + count * VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE, '\0');
+    auto* bytes = reinterpret_cast<uint8_t*>(body.data());
+    Request request{};
+    request.kind = REQUEST_QUEUE_VOUCHERS;
+    request.data.voucher_batch = {.owner = owner.pub, .count = count};
+    assert(marshal_voucher_batch_request(bytes, &request) == VOUCHER_BATCH_HEADER_SIZE);
+
+    VoucherSubmission packet{};
+    packet.contact.kind = PERMISSION_CONTACT;
+    packet.feed.kind = PERMISSION_FEED;
+    packet.voucher.sender = owner.pub;
+    for (uint32_t i = 0; i < count; ++i) {
+        packet.voucher.expires_at = 4000000000ULL;
+        packet.voucher.package_size = first + i;
+        assert(marshal_voucher_submission(
+            bytes + VOUCHER_BATCH_HEADER_SIZE + i * VOUCHER_SUBMISSION_SIZE, &packet
+        ) == VOUCHER_SUBMISSION_SIZE);
+    }
+    assert(sign_voucher_batch_request(bytes, body.size(), &owner.priv) == 0);
+    if (corrupt) {
+        body.back() ^= 1;
+    }
+
+    auto reply = post_signed_batch(port, body);
+    VoucherBatchStatus status;
+    assert(parse_voucher_batch_response(
+        &status, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
     ) == 0);
     return status;
 }
@@ -431,6 +470,15 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(update_permissions(port, unknown, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_REJECTED);
 
+    assert(queue_vouchers(port, unknown, 1, 1) == VOUCHER_BATCH_DENIED);
+    assert(queue_vouchers(port, owner, 1024, 1, true) == VOUCHER_BATCH_DENIED);
+    for (uint32_t first = 1; first < 1024; first += VOUCHER_BATCH_MAX_COUNT) {
+        uint32_t count = std::min<uint32_t>(VOUCHER_BATCH_MAX_COUNT, 1024 - first);
+        assert(queue_vouchers(port, owner, first, count) == VOUCHER_BATCH_QUEUED);
+    }
+    // Reject the whole batch when only its first entry would fit.
+    assert(queue_vouchers(port, owner, 1024, 2) == VOUCHER_BATCH_OUTBOX_FULL);
+
     check_upload(port, std::filesystem::path(data_dir) / "fs/f_tree/blobs", owner);
     assert(lookup_account(port, "alice").starts_with("HTTP/1.1 404 "));
     assert(lookup_account(port, "unknown").starts_with("HTTP/1.1 404 "));
@@ -456,6 +504,10 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(!permission_registered(data_dir, unknown.pub, permissions[0]));
 
     child = launch_node(executable, config_path, port);
+    assert(queue_vouchers(port, owner, 1, VOUCHER_BATCH_MAX_COUNT) == VOUCHER_BATCH_QUEUED);
+    assert(queue_vouchers(port, owner, 1025, 1) == VOUCHER_BATCH_QUEUED);
+    assert(queue_vouchers(port, owner, 1024, 1) == VOUCHER_BATCH_OUTBOX_FULL);
+    assert(queue_vouchers(port, bob, 1, 1) == VOUCHER_BATCH_QUEUED);
     assert(update_permissions(port, owner, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_APPLIED);
     for (int attempt = 0; attempt < 2; ++attempt) {
