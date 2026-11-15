@@ -5,6 +5,7 @@
  */
 
 #include <cerrno>
+#include <sys/socket.h>
 #include <unistd.h>
 #include "connection.h"
 #include "pkt.h"
@@ -21,6 +22,7 @@ void conn::clear(Connection& conn) {
     conn.failure_count_ = 0;
     conn.status_ = Status::Dead;
 
+    conn.sending_id_ = -1;
     conn.rpkt_.wipe();
 }
 
@@ -87,59 +89,86 @@ Error conn::read_(Connection& conn, BufferStore* buffers) {
     }
 }
 
-int conn::write_(Connection& conn, P2P& man) {
-    if (!conn.wpkt_.buff_ && conn.pending_ids_.size() > 0) {
-        int mid = conn.pending_ids_.front();
-        const Msg& m = man.messenger_.get_msg(mid);
+Error conn::write_packet(Connection& conn, bool& complete) {
+    Packet& packet = conn.wpkt_;
+    uint64_t size;
+    packet.get_len(&size);
+    complete = false;
 
-        conn.wpkt_.set_code(m.code);
-        conn.wpkt_.set_too(m.too);
+    while (packet.prefix_cursor_ < Packet::PREFIX_LEN || packet.body_cursor_ < size) {
+        bool prefix = packet.prefix_cursor_ < Packet::PREFIX_LEN;
+        auto& offset = prefix ? packet.prefix_cursor_ : packet.body_cursor_;
+        uint64_t end = prefix ? Packet::PREFIX_LEN : size;
+        const uint8_t* bytes = prefix ? packet.get_prefix_cursor() : packet.get_body_cursor();
 
-        conn.wpkt_.set_key(man.keys_.pub);
-        conn.wpkt_.set_version(conn.version_);
-
-        if (m.data->len > 0) {
-            conn.wpkt_.set_len(m.data->len);
-            conn.wpkt_.buff_ = grab_buff(man.buffers_, m.data->len);
-            memcpy(conn.wpkt_.buff_->b, m.data->b, m.data->len);
+        ssize_t written = send(conn.fd_, bytes, end - offset, MSG_NOSIGNAL);
+        if (written > 0) {
+            offset += written;
+        } else if (written < 0 && errno == EINTR) {
+            continue;
+        } else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return ESUCCESS;
+        } else {
+            return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Peer socket write failed"};
         }
     }
 
-    uint8_t* cursor;
-    uint64_t total;
-    uint64_t* offset;
+    complete = true;
+    return ESUCCESS;
+}
 
-    if (conn.wpkt_.prefix_cursor_ < Packet::PREFIX_LEN) {
-        total = Packet::PREFIX_LEN;
-        offset = &conn.wpkt_.prefix_cursor_;
-        cursor = conn.wpkt_.get_prefix_cursor();
-    } else {
-        conn.wpkt_.get_len(&total);
-        offset = &conn.wpkt_.body_cursor_;
-        cursor = conn.wpkt_.get_body_cursor();
+Error conn::write_(Connection& conn, P2P& man, int& completed_id) {
+    Packet& packet = conn.wpkt_;
+    completed_id = -1;
+
+    while (true) {
+        if (!packet.buff_) {
+            if (conn.status_ != Status::Live || conn.pending_ids_.empty()) {
+                disable_epollout(conn, man.chans_);
+                return ESUCCESS;
+            }
+
+            int id = conn.pending_ids_.front();
+            const Msg& msg = man.messenger_.get_msg(id);
+            if (!msg.data || !msg.data->len || msg.data->len > msg.data->cap ||
+                msg.data->len > Packet::MAX_LEN) {
+                return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Invalid outgoing peer packet"};
+            }
+
+            packet.buff_ = grab_buff(man.buffers_, msg.data->len);
+            if (!packet.buff_) {
+                return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "No outgoing peer packet buffer"};
+            }
+
+            packet.set_code(msg.code);
+            packet.set_too(msg.too);
+            packet.set_key(man.keys_.pub);
+            packet.set_version(conn.version_);
+            packet.set_len(msg.data->len);
+            memcpy(packet.buff_->b, msg.data->b, msg.data->len);
+
+            // Encrypt once. A partial send must resume from the same ciphertext and nonce.
+            if (packet.encrypt_body(conn.keys_.tx_) != 0) {
+                return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Peer packet encryption failed"};
+            }
+            conn.sending_id_ = id;
+        }
+
+        bool complete;
+        Error error = write_packet(conn, complete);
+        if (is_err(&error) || !complete) {
+            return error;
+        }
+
+        put_buff(man.buffers_, packet.buff_);
+        packet.buff_ = nullptr;
+        packet.wipe();
+
+        if (conn.sending_id_ >= 0) {
+            completed_id = conn.sending_id_;
+            conn.sending_id_ = -1;
+            conn.pending_ids_.pop_front();
+            return ESUCCESS;
+        }
     }
-
-    uint64_t written = write(conn.fd_, cursor, total - *offset);
-    if (written < 0 && (errno = EAGAIN || errno == EWOULDBLOCK)) {
-        return -1;
-    } else if (written < 0) {
-        conn.failure_count_++;
-    }
-    *offset += written;
-
-    if (*offset == total) {
-        put_buff(man.buffers_, conn.wpkt_.buff_);
-        conn.wpkt_.buff_ = NULL;
-        int mid = conn.pending_ids_.front();
-        conn.pending_ids_.erase(conn.pending_ids_.begin());
-
-        conn.wpkt_.wipe();
-
-        if (conn.pending_ids_.size() == 0) 
-            disable_epollout(conn, man.chans_);
-
-        return mid;
-    }
-
-    return -1;
 }

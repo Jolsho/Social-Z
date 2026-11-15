@@ -52,11 +52,70 @@ static void read_packet_parts(Packet& sent, const Key& session, const uint8_t* b
     delete_buffer_store(buffers);
 }
 
+static void write_packet_parts(const Key& session) {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets) == 0);
+    int send_buffer = 4096;
+    assert(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) == 0);
+    BufferStore* buffers = new_buffer_store(nullptr);
+    assert(buffers);
+
+    Connection sender{}, receiver{};
+    sender.fd_ = sockets[0];
+    sender.keys_.tx_ = session;
+    receiver.fd_ = sockets[1];
+    receiver.status_ = conn::Status::Live;
+    receiver.keys_.rx_ = session;
+
+    uint8_t body[Packet::MAX_LEN];
+    randombytes_buf(body, sizeof(body));
+    Packet& packet = sender.wpkt_;
+    packet.buff_ = grab_buff(buffers, sizeof(body));
+    assert(packet.buff_ && vec_write(packet.buff_, body, sizeof(body)));
+    packet.set_len(sizeof(body));
+    packet.set_code(PEER_VOUCHER_OFFER);
+    packet.set_too(ACTOR_FS);
+    assert(packet.encrypt_body(sender.keys_.tx_) == 0);
+
+    bool complete;
+    Error error = conn::write_packet(sender, complete);
+    assert(!is_err(&error) && !complete);
+    assert(packet.prefix_cursor_ == Packet::PREFIX_LEN);
+    uint64_t cursor = packet.body_cursor_;
+    assert(cursor > 0 && cursor < sizeof(body));
+    error = conn::write_packet(sender, complete);
+    assert(!is_err(&error) && !complete && packet.body_cursor_ == cursor);
+
+    for (int attempt = 0; attempt < 32 && !complete; ++attempt) {
+        error = conn::read_(receiver, buffers);
+        assert(!is_err(&error) && !receiver.rpkt_.is_done());
+        error = conn::write_packet(sender, complete);
+        assert(!is_err(&error));
+    }
+    assert(complete);
+    error = conn::read_(receiver, buffers);
+    assert(!is_err(&error) && receiver.rpkt_.is_done());
+    assert(receiver.rpkt_.buff_->len == sizeof(body));
+    assert(memcmp(receiver.rpkt_.buff_->b, body, sizeof(body)) == 0);
+
+    // A closed peer fails the next send without advancing its cursor or raising SIGPIPE.
+    close(sockets[1]);
+    packet.prefix_cursor_ = packet.body_cursor_ = 0;
+    error = conn::write_packet(sender, complete);
+    assert(is_err(&error) && !complete && packet.prefix_cursor_ == 0);
+
+    put_buff(buffers, packet.buff_);
+    put_buff(buffers, receiver.rpkt_.buff_);
+    close(sockets[0]);
+    delete_buffer_store(buffers);
+}
+
 int main() {
     assert(sodium_init() >= 0);
     Key session{}, sender{};
     randombytes_buf(session.b, KEY_SIZE);
     randombytes_buf(sender.b, KEY_SIZE);
+    write_packet_parts(session);
 
     uint8_t body[VOUCHER_SUBMISSION_SIZE];
     randombytes_buf(body, sizeof(body));

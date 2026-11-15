@@ -14,17 +14,22 @@ Error conn::syn(Connection& conn, P2P& man) {
 
     // BUILD RESPONSE
     conn.wpkt_.buff_ = grab_buff(man.buffers_, HANDSHAKE_LEN);
+    if (!conn.wpkt_.buff_) {
+        return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "No handshake send buffer"};
+    }
 
     conn.wpkt_.set_code(ACTOR_P2P);
     conn.wpkt_.set_version(conn.version_);
     conn.wpkt_.set_key(man.keys_.pub);
     conn.wpkt_.set_len(HANDSHAKE_LEN);
+    memset(conn.wpkt_.buff_->b, 0, HANDSHAKE_LEN);
     vec_write(conn.wpkt_.buff_, conn.keys_.session_.pub.b, KEY_SIZE);
 
     // ENCRYPT RESPONSE
     int r = conn.wpkt_.encrypt_body(conn.keys_.tx_);
     if (r != 0) {
         put_buff(man.buffers_, conn.wpkt_.buff_);
+        conn.wpkt_.buff_ = nullptr;
         return {r, conn.id_, E_INTERNAL, "syn(), encrypt"};
     }
 
@@ -94,17 +99,22 @@ Error conn::syn_ack(Connection& conn, P2P& man) {
 
     // BUILD RESPONSE
     conn.wpkt_.buff_ = grab_buff(man.buffers_, HANDSHAKE_LEN);
+    if (!conn.wpkt_.buff_) {
+        return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "No handshake send buffer"};
+    }
 
     conn.wpkt_.set_code(ACTOR_P2P);
     conn.wpkt_.set_version(conn.version_);
     conn.wpkt_.set_key(man.keys_.pub);
     conn.wpkt_.set_len(HANDSHAKE_LEN);
+    memset(conn.wpkt_.buff_->b, 0, HANDSHAKE_LEN);
     vec_write(conn.wpkt_.buff_, conn.keys_.session_.pub.b, KEY_SIZE);
 
     // ENCRYPT RESPONSE
     r = conn.wpkt_.encrypt_body(conn.keys_.tx_);
     if (r != 0) {
         put_buff(man.buffers_, conn.wpkt_.buff_);
+        conn.wpkt_.buff_ = nullptr;
         return {r, conn.id_, E_INTERNAL, "syn_ack(), encrypt"};
     }
 

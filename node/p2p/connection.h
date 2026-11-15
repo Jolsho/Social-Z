@@ -11,7 +11,9 @@
 namespace conn {
 
 static constexpr size_t MAX_PENDING_OUT = 32;
-int write_(Connection& c, P2P& netman);
+Error write_(Connection& c, P2P& netman, int& completed_id);
+// Flush an already encrypted packet. A blocked socket keeps both cursors intact.
+Error write_packet(Connection& conn, bool& complete);
 Error read_(Connection& c, BufferStore* buffs);
 
 inline bool is_epollout_enabled(Connection& c) { 

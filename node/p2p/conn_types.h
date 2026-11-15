@@ -42,6 +42,7 @@ struct Connection {
     ConnKeys        keys_;
 
     std::deque<int> pending_ids_;
+    int          sending_id_ = -1; // Handshake packets have no messenger entry.
     Packet      wpkt_;
     Packet      rpkt_;
 

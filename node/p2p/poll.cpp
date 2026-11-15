@@ -81,7 +81,10 @@ void P2P::poll_loop() {
             }
             if (ev.events & EPOLLOUT) {
                 Error e = writeable_conn(conn);
-                if (is_err(&e)) handle_error(e);
+                if (is_err(&e)) {
+                    handle_error(e);
+                    remove_socket(id);
+                }
             }
         }
 

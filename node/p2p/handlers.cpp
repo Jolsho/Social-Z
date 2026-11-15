@@ -12,50 +12,48 @@
 #include "sz_node/utils/error.h"
 
 Error P2P::writeable_conn(Connection& conn) {
-    int mid = conn::write_(conn, *this);
-    if (mid >= 0) {
-        while (true) {
-            auto next = messenger_.next(mid);
+    while (msg_has_room(free_out_msgs_, PRIORITY_CONT)) {
+        int mid;
+        Error error = conn::write_(conn, *this, mid);
+        if (is_err(&error) || mid < 0) {
+            return error;
+        }
 
-            if (next.has_value()) {
-                auto [key, msg] = next.value();
-                
-                ConnID id;
-                if (connect(key, &id).has_value()) {
-                    //messenger_.push_to_retry(mid, key);
-                    continue;
+        bool scheduled = false;
+        while (auto next = messenger_.next(mid)) {
+            Key key = std::get<0>(*next);
+            ConnID id;
+            auto result = connect(key, &id);
+            if (result && is_err(&*result)) {
+                continue;
+            }
+
+            Connection& target = connections_[id];
+            if (target.pending_ids_.size() >= conn::MAX_PENDING_OUT) {
+                continue;
+            }
+            target.pending_ids_.push_back(mid);
+            if (target.status_ == conn::Status::Live && !conn::is_epollout_enabled(target)) {
+                conn::enable_epollout(target, chans_);
+            }
+            scheduled = true;
+            break;
+        }
+
+        if (!scheduled) {
+            auto sent = messenger_.remove(mid);
+            if (sent && sent->data) {
+                if (sent->from == ACTOR_P2P) {
+                    put_buff(buffers_, sent->data);
+                } else {
+                    sent->priority = PRIORITY_CONT;
+                    *consume_msg(free_out_msgs_) = *sent;
                 }
-
-                Connection &conn = connections_[id];
-
-                if (conn.pending_ids_.size() >= conn::MAX_PENDING_OUT)  {
-                    // TODO messenger_.push_to_retry(mid, key);
-                    continue;
-                }
-                conn.pending_ids_.push_back(mid);
-
-                if (conn.status_ == conn::Status::Live && !conn::is_epollout_enabled(conn)) {
-                        conn.events_ = conn::enable_epollout(conn, chans_);
-                }
-                break;
-
-            } else {
-
-                auto m = messenger_.remove(mid);
-                if (!m.has_value()) break;
-
-                if (m->data) {
-                    if (m->from != ACTOR_P2P) {
-                        m->priority = PRIORITY_CONT;
-                        *consume_msg(free_out_msgs_) = m.value();
-                    } else {
-                        put_buff(buffers_, m->data);
-                    }
-                }
-                break;
             }
         }
     }
+    // Recheck writability after the actor has had a chance to return buffers.
+    conn::enable_epollout(conn, chans_);
     return ESUCCESS;
 }
 
@@ -228,7 +226,7 @@ Error P2P::handle_msg(Msg* msg) {
                 conn.pending_ids_.push_back(mid);
 
                 if (conn.status_ == conn::Status::Live && !conn::is_epollout_enabled(conn)) {
-                        conn.events_ = conn::enable_epollout(conn, chans_);
+                        conn::enable_epollout(conn, chans_);
                 }
                 /*
                     TODO -- 
