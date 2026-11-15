@@ -10,6 +10,7 @@
 struct NodeConfig {
     bool http_enabled = false;
     uint16_t http_port = 0;
+    uint16_t offers_per_turn = 0;
     FSConfig fs{};
     std::string data_dir;
 };

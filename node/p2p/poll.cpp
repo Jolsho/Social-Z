@@ -86,6 +86,9 @@ bool P2P::poll_once(int timeout_ms) {
         }
     }
 
+    if (conf_.deliver_vouchers) {
+        poll_outbox(now);
+    }
     flush(logr_, free_out_msgs_);
     update_actor(chans_, &in_msgs_->cursor_, &free_out_msgs_->cursor_);
     return true;

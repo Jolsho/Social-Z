@@ -232,6 +232,12 @@ void P2P::handle_error(Error e) {
 
 Error P2P::handle_msg(Msg* msg) {
     if (msg->from == ACTOR_FS && !msg->is_wiped &&
+        (msg->code == FS_OUTBOX_REPLY || msg->code == FS_OUTBOX_FAILED)) {
+        handle_outbox_reply(*msg);
+        return ESUCCESS;
+    }
+
+    if (msg->from == ACTOR_FS && !msg->is_wiped &&
         (msg->code == FS_VOUCHER_OFFER_REPLY || msg->code == FS_VOUCHER_OFFER_FAILED)) {
         return_voucher_admission(*msg);
         return ESUCCESS;

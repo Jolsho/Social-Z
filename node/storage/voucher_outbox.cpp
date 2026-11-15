@@ -5,6 +5,7 @@
 
 #include "vouchers.h"
 #include "accounts.h"
+#include "sz_common/crypto.h"
 #include "sz_node/utils/db.h"
 #include <endian.h>
 
@@ -104,15 +105,35 @@ BlobReply handle_voucher_batch(
 
 BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
     if (!msg.id || !msg.data || !msg.data->b ||
-        msg.data->len != sizeof(FSOutboxID) || msg.data->len > msg.data->cap) {
+        msg.data->len != sizeof(FSOutboxPull) || msg.data->len > msg.data->cap) {
+        return {FS_OUTBOX_FAILED};
+    }
+
+    FSOutboxPull pull;
+    memcpy(&pull, msg.data->b, sizeof(pull));
+    if (!pull.limit || pull.limit > FS_OUTBOX_PAGE_CAP) {
         return {FS_OUTBOX_FAILED};
     }
 
     uint8_t key_bytes[OUTBOX_KEY_SIZE] = {'O'};
-    memcpy(key_bytes + 1, msg.data->b, sizeof(FSOutboxID));
-    const FSOutboxID start{};
-    bool from_start = memcmp(key_bytes + 1, &start, sizeof(start)) == 0;
-    MDB_val key{from_start ? 1u : sizeof(key_bytes), key_bytes};
+    memcpy(key_bytes + 1, &pull.after, sizeof(pull.after));
+    MDB_val key{sizeof(key_bytes), key_bytes};
+    if (pull.next_owner) {
+        key.mv_size = 1;
+        if (!key_is_zero(&pull.after.owner)) {
+            // Seeking to the successor of the owner prefix skips all of its remaining rows.
+            key.mv_size += KEY_SIZE;
+            for (size_t i = KEY_SIZE; i > 0; --i) {
+                if (++key_bytes[i] != 0) {
+                    break;
+                }
+                if (i == 1) {
+                    key_bytes[0] = 'P';
+                    key.mv_size = 1;
+                }
+            }
+        }
+    }
     MDB_val value;
 
     MDB_txn* txn;
@@ -120,7 +141,7 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
         return {FS_OUTBOX_FAILED};
     }
 
-    Vec* reply = grab_buff(buffers, sizeof(FSOutboxPage) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
+    Vec* reply = grab_buff(buffers, sizeof(FSOutboxPage) + pull.limit * sizeof(FSOutboxEntry));
     MDB_cursor* cursor;
     if (!reply || mdb_cursor_open(txn, db->dbi_, &cursor) != 0) {
         mdb_txn_abort(txn);
@@ -129,10 +150,13 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
     }
 
     FSOutboxPage page{};
+    if (!pull.next_owner) {
+        page.next = pull.after;
+    }
     vec_grow_by(reply, sizeof(page));
     int result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
     // A cursor points to the last scanned key. It may have been removed since the last pull.
-    if (!from_start && result == 0 && key.mv_size == sizeof(key_bytes) &&
+    if (!pull.next_owner && result == 0 && key.mv_size == sizeof(key_bytes) &&
         memcmp(key.mv_data, key_bytes, sizeof(key_bytes)) == 0) {
         result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
     }
@@ -141,10 +165,17 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
     if (now < 0) {
         result = MDB_BAD_TXN;
     }
+    Key owner = pull.after.owner;
+    if (pull.next_owner && result == 0 && key.mv_size == sizeof(key_bytes) &&
+        static_cast<const uint8_t*>(key.mv_data)[0] == 'O') {
+        memcpy(owner.b, static_cast<const uint8_t*>(key.mv_data) + 1, KEY_SIZE);
+    }
+
     size_t scanned = 0;
     while (result == 0 && key.mv_size == sizeof(key_bytes) &&
-           static_cast<const uint8_t*>(key.mv_data)[0] == 'O') {
-        if (page.count == FS_OUTBOX_PAGE_CAP || scanned == OUTBOX_SCAN_LIMIT) {
+           static_cast<const uint8_t*>(key.mv_data)[0] == 'O' &&
+           memcmp(static_cast<const uint8_t*>(key.mv_data) + 1, owner.b, KEY_SIZE) == 0) {
+        if (page.count == pull.limit || scanned == OUTBOX_SCAN_LIMIT) {
             page.more = 1;
             break;
         }

@@ -228,10 +228,11 @@ static void queue_outbox(BlobActorTest& test, const KeyPair& owner) {
 }
 
 static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restarted) {
-    FSOutboxID cursor{};
+    FSOutboxPull page_request{.limit = FS_OUTBOX_PAGE_CAP, .next_owner = true};
     auto pull = [&] {
         return test.exchange(FS_OUTBOX_PULL, 21, FS_OUTBOX_REPLY,
-            {reinterpret_cast<const uint8_t*>(&cursor), sizeof(cursor)}, nullptr, ACTOR_P2P);
+            {reinterpret_cast<const uint8_t*>(&page_request), sizeof(page_request)},
+            nullptr, ACTOR_P2P);
     };
     auto update = [&](const FSOutboxID& id, uint64_t retry_at) {
         FSOutboxUpdate value{.id = id, .retry_at = retry_at};
@@ -260,9 +261,10 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
     }
 
     // Deleting the cursor entry must still allow a pull of the entry after it.
-    cursor = page.next;
-    update(cursor, 0);
-    update(cursor, 0);
+    page_request.after = page.next;
+    page_request.next_owner = false;
+    update(page.next, 0);
+    update(page.next, 0);
     reply = pull();
     assert(reply.size() == sizeof(page) + sizeof(FSOutboxEntry));
     memcpy(&page, reply.data(), sizeof(page));

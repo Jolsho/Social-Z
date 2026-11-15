@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
     ActorConfig conf = default_actor_config(ACTOR_DB, config.http_enabled ? 64 : 256);
     DBConfig db_conf{};
     LogConfig log_conf{};
-    P2PConfig p2p_conf{.identity = &identity};
+    P2PConfig p2p_conf{.identity = &identity, .offers_per_turn = config.offers_per_turn};
 
     if (!config.http_enabled) {
         db = start_db(new_actor(szt, &conf), &db_conf);
@@ -88,6 +88,7 @@ int main(int argc, char** argv) {
         log = start_log(new_actor(szt, &conf), &log_conf);
 
         conf.id = ACTOR_P2P;
+        p2p_conf.deliver_vouchers = fs != nullptr;
         p2p = start_p2p(new_actor(szt, &conf), &p2p_conf);
     }
     sodium_memzero(&identity, sizeof(identity));

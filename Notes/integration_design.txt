@@ -773,7 +773,9 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
     An individual offer and its reply can now travel over an authenticated peer connection.
     The loopback test provides the forwarding account-to-peer binding explicitly.
-    The durable outbox still needs to start sends and apply their results.
+    P2P rotates through accounts. offers_per_turn controls the turn size and defaults to 8.
+    During one account's turn, up to four peers can have an outstanding offer.
+    A matching SAVED or DENIED removes it. RETRY, disconnects, and unavailable routes defer it.
     Before forwarding to FS, bind the authenticated forwarding node to the voucher sender's home node.
     Check that binding through the Ledger lookup used for peer delivery.
     Share admission rules for same-node and cross-node delivery.

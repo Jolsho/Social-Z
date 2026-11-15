@@ -71,6 +71,10 @@ void P2P::remove_socket(ConnID id) {
         return;
     }
 
+    if (OutboxOffer* offer = active_outbox_offer(id)) {
+        offer->phase = OutboxPhase::Retry;
+    }
+
     close(conn.fd_);
     auto peer = key_to_conn_.find(conn.keys_.remote_auth_);
     if (peer != key_to_conn_.end() && peer->second == id) {

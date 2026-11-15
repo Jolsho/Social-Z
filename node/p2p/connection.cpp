@@ -24,7 +24,6 @@ void conn::clear(Connection& conn) {
     conn.status_ = Status::Dead;
 
     conn.sending_id_ = -1;
-    conn.outgoing_offer_.reset();
     // An admission already handed to FS keeps the slot reserved until its reply.
     conn.rpkt_.wipe();
 }

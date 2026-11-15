@@ -5,6 +5,7 @@
  */
 
 #pragma once
+#include "sz_node/fs.h"
 #include "sz_node/p2p.h"
 #include "conn_types.h"
 #include "citizens.h"
@@ -16,6 +17,27 @@
 static constexpr size_t MAX_CONNECTIONS     = 32;
 static constexpr size_t CONNECTION_TIMEOUT  = 20;
 static constexpr size_t NEGOTIATION_TIMEOUT = 5;
+
+enum class OutboxPhase { Queued, AwaitingReply, Remove, Retry, Updating, Done };
+
+struct OutboxOffer {
+    FSOutboxEntry entry;
+    Key peer;
+    OutboxPhase phase;
+    ConnID conn;
+    std::chrono::steady_clock::time_point deadline;
+};
+
+struct OutboxDelivery {
+    // Pages stay with the same owner until its turn runs out or its queue is exhausted.
+    FSOutboxID cursor{};
+    std::array<OutboxOffer, FS_OUTBOX_PAGE_CAP> offers;
+    size_t count = 0;
+    size_t remaining = 0;
+    bool more = false;
+    bool pulling = false;
+    std::chrono::steady_clock::time_point next_pull{};
+};
 
 class P2P {
     P2PConfig conf_;
@@ -34,7 +56,8 @@ public:
     std::array<Connection, MAX_CONNECTIONS + 1>     connections_{};
     std::unordered_map<Key, ConnID, KeyHash>        key_to_conn_;
     CitizenMap                                      citizens_;
-    std::unordered_map<Key, Key, KeyHash>           voucher_forwarders_; // Account to trusted peer.
+    std::unordered_map<Key, Key, KeyHash>           account_peers_; // Account to home peer.
+    OutboxDelivery                                  outbox_;
 
     MsgBuffer*  free_out_msgs_;
     MsgBuffer*  in_msgs_;
@@ -69,8 +92,11 @@ public:
     // On acceptance, P2P takes msg.data. Socket completion is independent of peer acknowledgement.
     bool queue_peer_packet(ConnID id, Msg& msg);
     void return_peer_packet(Msg& msg, int result);
-    // Takes the offer on success. A connection holds one attempt until its reply is consumed.
-    bool queue_voucher_offer(ConnID id, Vec*& offer);
+    void poll_outbox(std::chrono::steady_clock::time_point now);
+    bool request_outbox(ConnID id, int code, const void* data, size_t size);
+    ConnID send_outbox_offer(OutboxOffer& offer);
+    OutboxOffer* active_outbox_offer(ConnID id);
+    void handle_outbox_reply(Msg& msg);
     Error handle_voucher_packet(Connection& conn, PktCode code);
     void return_voucher_admission(Msg& msg);
     Error handle_msg(Msg* msg);

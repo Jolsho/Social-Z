@@ -85,8 +85,15 @@ typedef struct FSOutboxID {
 
 #define FS_OUTBOX_PAGE_CAP 8
 
-// A reliable PULL carries an FSOutboxID cursor. An all-zero cursor starts a scan.
-// REPLY carries this header followed by count entries. An empty page may still have more.
+// Start at the first owner with a zero cursor and next_owner set.
+// Otherwise seek past that owner, or continue after the cursor within the same owner.
+typedef struct FSOutboxPull {
+    FSOutboxID after;
+    uint8_t limit;
+    bool next_owner;
+} FSOutboxPull;
+
+// A page covers one owner. An empty page can still have a nonzero cursor and more rows.
 typedef struct FSOutboxPage {
     FSOutboxID next;
     uint8_t more;

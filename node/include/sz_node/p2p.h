@@ -29,6 +29,8 @@ typedef struct P2PConfig {
     size_t      wave;
     size_t      broad_msgs; 
     const KeyPair* identity; // Optional startup identity, copied before start_p2p returns.
+    bool        deliver_vouchers; // Requires a running storage actor.
+    uint16_t    offers_per_turn; // Zero uses the default of 8.
 } P2PConfig;
 
 ActorThread* start_p2p(Actor* actor, P2PConfig* conf);

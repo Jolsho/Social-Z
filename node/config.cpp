@@ -65,19 +65,30 @@ bool load_node_config(const char* path, NodeConfig& config) {
                 continue;
             } else if (key == "max_put_bytes" && read_byte_limit(value, max_put_bytes)) {
                 continue;
+            } else if (key == "offers_per_turn" && !config.offers_per_turn && !value.empty()) {
+                const char* end = value.data() + value.size();
+                auto limit = std::from_chars(value.data(), end, config.offers_per_turn);
+                if (limit.ec == std::errc{} && limit.ptr == end && config.offers_per_turn) {
+                    continue;
+                }
             }
         }
 
         std::fprintf(stderr, "%s:%zu: invalid or duplicate config entry\n", path, line_number);
         return false;
     }
-    if (file.bad() || !has_port || config.data_dir.empty()) {
-        std::fprintf(stderr, "%s: expected http_port and data_dir\n", path);
+    if (file.bad() || config.data_dir.empty()) {
+        std::fprintf(stderr, "%s: expected data_dir\n", path);
         return false;
     }
 
-#ifdef SZ_NODE_HTTP
-    config.http_enabled = true;
+#ifndef SZ_NODE_HTTP
+    if (has_port) {
+        std::fprintf(stderr, "Build socialz with -DHTTP=ON to use http_port\n");
+        return false;
+    }
+#endif
+    config.http_enabled = has_port;
     config.fs = FSConfig{
         .msgs_cap = 64, .map_size = 16 * 1024 * 1024,
         .concurrent_sessions = 16, .allotted_space = disk_quota ? disk_quota : 512 * 1024 * 1024,
@@ -85,10 +96,6 @@ bool load_node_config(const char* path, NodeConfig& config) {
         .max_put_bytes = max_put_bytes,
     };
     return true;
-#else
-    std::fprintf(stderr, "Build socialz with -DHTTP=ON to use http_port\n");
-    return false;
-#endif
 }
 
 int enroll_configured_account(const char* path, const char* username, const char* public_key) {

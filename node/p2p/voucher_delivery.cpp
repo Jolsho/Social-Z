@@ -8,24 +8,6 @@
 #include "sz_common/hash.h"
 #include "sz_node/fs.h"
 
-bool P2P::queue_voucher_offer(ConnID id, Vec*& offer) {
-    if (!id || id >= connections_.size() || connections_[id].outgoing_offer_ ||
-        !offer || !offer->b || offer->len != VOUCHER_SUBMISSION_SIZE || offer->len > offer->cap) {
-        return false;
-    }
-
-    Hasher hasher = new_hasher();
-    hash_update(&hasher, offer->b, offer->len);
-    Msg msg{.too = ACTOR_P2P, .from = ACTOR_P2P, .code = PEER_VOUCHER_OFFER, .data = offer};
-    if (!queue_peer_packet(id, msg)) {
-        return false;
-    }
-
-    connections_[id].outgoing_offer_ = VoucherOfferAttempt{.hash = hash_finalize(&hasher)};
-    offer = nullptr;
-    return true;
-}
-
 Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
     const Vec& packet = *conn.rpkt_.buff_;
     if (code == PEER_VOUCHER_OFFER_REPLY) {
@@ -35,9 +17,9 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
             return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid voucher offer reply"};
         }
 
-        auto& attempt = conn.outgoing_offer_;
-        if (attempt && !attempt->reply && hash_is_equal(&attempt->hash, &hash)) {
-            attempt->reply = status;
+        auto* offer = active_outbox_offer(conn.id_);
+        if (offer && hash_is_equal(&offer->entry.id.packet_hash, &hash)) {
+            offer->phase = status == VOUCHER_OFFER_RETRY ? OutboxPhase::Retry : OutboxPhase::Remove;
         }
         return ESUCCESS;
     }
@@ -49,8 +31,8 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
     VoucherOfferStatus status = VOUCHER_OFFER_DENIED;
     VoucherSubmission offer;
     if (parse_voucher_submission(&offer, packet.b, packet.len) > 0) {
-        auto forwarding = voucher_forwarders_.find(offer.voucher.sender);
-        if (forwarding == voucher_forwarders_.end()) {
+        auto forwarding = account_peers_.find(offer.voucher.sender);
+        if (forwarding == account_peers_.end()) {
             status = VOUCHER_OFFER_RETRY;
         } else if (forwarding->second == conn.keys_.remote_auth_) {
             status = VOUCHER_OFFER_RETRY;

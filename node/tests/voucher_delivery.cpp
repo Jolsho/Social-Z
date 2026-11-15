@@ -6,10 +6,13 @@
 
 #include "manager.h"
 #include "sz_common/crypto.h"
+#include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
+#include "sz_node/utils/db.h"
 #include <cassert>
+#include <endian.h>
 #include <filesystem>
 #include <netinet/in.h>
 #include <sodium.h>
@@ -35,20 +38,10 @@ static VoucherSubmission prepare_offer(
     voucher.package_size = 1024;
     voucher.expires_at = time(nullptr) + 60;
     voucher.permission_hash = permissions[1];
-    HashT hash = hash_voucher(&voucher);
-    assert(sign_hash(&sender.priv, &voucher.signature, &hash) == 0);
     return offer;
 }
 
-static void register_permissions(Actor* rpc, const KeyPair& owner, HashT (&hashes)[2]) {
-    Request request{};
-    request.kind = REQUEST_NEW_PERMISSIONS;
-    request.data.hash_batch = {.owner = owner.pub, .hashes = hashes, .count = 2};
-    assert(sign_hash_batch_request(&request, &owner.priv) == 0);
-    Vec* body = new_vec(HASH_BATCH_REQUEST_BASE_SIZE + 2 * HASH_SIZE);
-    assert(body);
-    vec_grow_by(body, marshal_hash_batch_request(body->b, &request));
-
+static void submit_to_storage(Actor* rpc, FSBlobMessage code, Vec* body) {
     EventBuffer* events = new_event_buffer(2);
     MsgBuffer* incoming = new_msg_buffer(4);
     MsgBuffer* outgoing = new_msg_buffer(4);
@@ -56,7 +49,7 @@ static void register_permissions(Actor* rpc, const KeyPair& owner, HashT (&hashe
     poll_actor(rpc, events, incoming, outgoing, 0);
     *consume_msg(outgoing) = Msg{
         .too = ACTOR_FS, .from = ACTOR_RPC, .reliable = true,
-        .id = 1, .code = FS_PERMISSION_BATCH, .priority = PRIORITY_WORK, .data = body,
+        .id = 1, .code = code, .priority = PRIORITY_WORK, .data = body,
     };
     update_actor(rpc, &incoming->cursor_, &outgoing->cursor_);
 
@@ -68,10 +61,17 @@ static void register_permissions(Actor* rpc, const KeyPair& owner, HashT (&hashe
                 assert(msg->data == body);
                 returned = true;
             } else {
-                HashBatchStatus status;
-                assert(msg->code == FS_BLOB_REPLY && parse_hash_batch_response(
-                    &status, request.kind, msg->data->b, msg->data->len
-                ) == 0 && status == HASH_BATCH_APPLIED);
+                assert(msg->code == FS_BLOB_REPLY && msg->data);
+                if (code == FS_PERMISSION_BATCH) {
+                    HashBatchStatus status;
+                    assert(parse_hash_batch_response(
+                        &status, REQUEST_NEW_PERMISSIONS, msg->data->b, msg->data->len
+                    ) == 0 && status == HASH_BATCH_APPLIED);
+                } else {
+                    VoucherBatchStatus status;
+                    assert(parse_voucher_batch_response(&status, msg->data->b, msg->data->len)
+                        == 0 && status == VOUCHER_BATCH_QUEUED);
+                }
                 acknowledged = true;
             }
             free_vec(msg->data);
@@ -85,77 +85,232 @@ static void register_permissions(Actor* rpc, const KeyPair& owner, HashT (&hashe
     delete_msg_buffer(outgoing);
 }
 
+static void register_permissions(Actor* rpc, const KeyPair& owner, HashT (&hashes)[2]) {
+    Request request{};
+    request.kind = REQUEST_NEW_PERMISSIONS;
+    request.data.hash_batch = {.owner = owner.pub, .hashes = hashes, .count = 2};
+    assert(sign_hash_batch_request(&request, &owner.priv) == 0);
+    Vec* body = new_vec(HASH_BATCH_REQUEST_BASE_SIZE + 2 * HASH_SIZE);
+    assert(body);
+    vec_grow_by(body, marshal_hash_batch_request(body->b, &request));
+    submit_to_storage(rpc, FS_PERMISSION_BATCH, body);
+}
+
+static HashT queue_offer(Actor* rpc, const KeyPair& owner, VoucherSubmission& offer) {
+    HashT hash = hash_voucher(&offer.voucher);
+    assert(sign_hash(&owner.priv, &offer.voucher.signature, &hash) == 0);
+
+    constexpr size_t size = VOUCHER_BATCH_HEADER_SIZE + VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE;
+    Vec* body = new_vec(size);
+    assert(body);
+    Request request{};
+    request.kind = REQUEST_QUEUE_VOUCHERS;
+    request.data.voucher_batch = {.owner = owner.pub, .count = 1};
+    vec_grow_by(body, marshal_voucher_batch_request(body->b, &request));
+    vec_grow_by(body, marshal_voucher_submission(body->c, &offer));
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, body->b + VOUCHER_BATCH_HEADER_SIZE, VOUCHER_SUBMISSION_SIZE);
+    vec_grow_by(body, SIGNATURE_SIZE);
+    assert(body->len == size && sign_voucher_batch_request(body->b, size, &owner.priv) == 0);
+    submit_to_storage(rpc, FS_VOUCHER_BATCH, body);
+    return hash_finalize(&hasher);
+}
+
+static void check_outbox(const std::string& dir, const Key& owner,
+                         const std::array<HashT, 4>& hashes, uint64_t started) {
+    LMDB* db = new_lmdb((dir + "/fs/lmdb").c_str(), 0);
+    assert(db);
+    MDB_txn* txn = start_rd_txn(db);
+    uint8_t key[1 + KEY_SIZE + HASH_SIZE] = {'O'};
+    memcpy(key + 1, owner.b, KEY_SIZE);
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        memcpy(key + 1 + KEY_SIZE, hashes[i].b, HASH_SIZE);
+        MDB_val id{sizeof(key), key}, stored;
+        int result = mdb_get(txn, db->dbi_, &id, &stored);
+        if (i == 1 || i == 2) { // DENIED and SAVED.
+            assert(result == MDB_NOTFOUND);
+        } else { // RETRY and disconnect preserve the exact offer with a retry time.
+            uint64_t retry_at;
+            assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at));
+            const auto* value = static_cast<const uint8_t*>(stored.mv_data);
+            memcpy(&retry_at, value + VOUCHER_SUBMISSION_SIZE, sizeof(retry_at));
+            assert(be64toh(retry_at) > started);
+            Hasher hasher = new_hasher();
+            hash_update(&hasher, value, VOUCHER_SUBMISSION_SIZE);
+            HashT hash = hash_finalize(&hasher);
+            assert(hash_is_equal(&hash, &hashes[i]));
+        }
+    }
+    mdb_txn_abort(txn);
+    close_lmdb(db);
+}
+
+static void check_saved_offer(const std::string& dir, const Key& recipient, const HashT& hash) {
+    LMDB* db = new_lmdb((dir + "/fs/lmdb").c_str(), 0);
+    assert(db);
+    uint8_t key[1 + KEY_SIZE + HASH_SIZE] = {'I'};
+    memcpy(key + 1, recipient.b, KEY_SIZE);
+    memcpy(key + 1 + KEY_SIZE, hash.b, HASH_SIZE);
+    MDB_txn* txn = start_rd_txn(db);
+    assert(exists(db, key, sizeof(key), txn) == 0);
+    mdb_txn_abort(txn);
+    close_lmdb(db);
+}
+
+static void add_route(P2P& sender, P2P& peer, const Key& recipient) {
+    sockaddr_in address{};
+    socklen_t size = sizeof(address);
+    assert(getsockname(peer.listen_fd_, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+    Citizen destination{};
+    memcpy(destination.ip_v4, "127.0.0.1", sizeof("127.0.0.1"));
+    destination.port_ = ntohs(address.sin_port);
+    sender.citizens_.map_.emplace(peer.keys_.pub, destination);
+    peer.citizens_.map_.emplace(sender.keys_.pub, Citizen{});
+    sender.account_peers_.emplace(recipient, peer.keys_.pub);
+}
+
 int main() {
     assert(sodium_init() >= 0);
     char dir[] = "/tmp/sz-voucher-delivery-XXXXXX";
     assert(mkdtemp(dir));
-    KeyPair sender, recipient, client_key, server_key;
-    for (KeyPair* keys : {&sender, &recipient, &client_key, &server_key}) {
+    KeyPair sender, sister, recipient, other_recipient, client_key, server_key, other_peer;
+    for (auto* keys : {&sender, &sister, &recipient, &other_recipient,
+                      &client_key, &server_key, &other_peer}) {
         assert(new_keypair(keys) == 0);
     }
-    assert(fs_enroll_account(dir, "bob", &recipient.pub) == FS_ACCOUNT_ENROLLED);
+    // Alice sorts first in the durable outbox.
+    if (memcmp(sender.pub.b, sister.pub.b, KEY_SIZE) > 0) {
+        std::swap(sender, sister);
+    }
+    std::string client_dir = std::string(dir) + "/alice";
+    std::string server_dir = std::string(dir) + "/bob";
+    assert(fs_enroll_account(client_dir.c_str(), "alice", &sender.pub) == FS_ACCOUNT_ENROLLED);
+    assert(fs_enroll_account(client_dir.c_str(), "sister", &sister.pub) == FS_ACCOUNT_ENROLLED);
+    assert(fs_enroll_account(server_dir.c_str(), "bob", &recipient.pub) == FS_ACCOUNT_ENROLLED);
     SZT* client_node = new_sz();
     SZT* server_node = new_sz();
-    assert(client_node && server_node);
+    SZT* other_node = new_sz();
+    assert(client_node && server_node && other_node);
     ActorConfig config = default_actor_config(ACTOR_P2P, 8);
     Actor* client_actor = new_actor(client_node, &config);
     Actor* server_actor = new_actor(server_node, &config);
+    Actor* other_actor = new_actor(other_node, &config);
     config.id = ACTOR_RPC;
-    Actor* rpc = new_actor(server_node, &config);
+    Actor* client_rpc = new_actor(client_node, &config);
+    Actor* server_rpc = new_actor(server_node, &config);
     config.id = ACTOR_FS;
-    Actor* fs = new_actor(server_node, &config);
-    assert(client_actor && server_actor && rpc && fs);
+    Actor* client_fs = new_actor(client_node, &config);
+    Actor* server_fs = new_actor(server_node, &config);
+    assert(client_actor && server_actor && other_actor && client_rpc && server_rpc &&
+           client_fs && server_fs);
 
-    FSConfig storage{.concurrent_sessions = 4, .data_dir = dir};
-    ActorThread* worker = start_fs(fs, &storage);
-    assert(worker);
-    std::thread router([&] { assert(run(server_node) == 0); });
+    FSConfig client_storage{.concurrent_sessions = 4, .data_dir = client_dir.c_str()};
+    FSConfig server_storage{.concurrent_sessions = 4, .data_dir = server_dir.c_str()};
+    ActorThread* client_worker = start_fs(client_fs, &client_storage);
+    ActorThread* server_worker = start_fs(server_fs, &server_storage);
+    assert(client_worker && server_worker);
+    std::thread client_router([&] { assert(run(client_node) == 0); });
+    std::thread server_router([&] { assert(run(server_node) == 0); });
 
     HashT hashes[2];
     VoucherSubmission offer = prepare_offer(sender, recipient, hashes);
-    register_permissions(rpc, recipient, hashes);
+    register_permissions(server_rpc, recipient, hashes);
+    std::array<HashT, 4> queued;
+    uint64_t started = time(nullptr);
     {
-        P2PConfig client_config{.ip = "127.0.0.1", .identity = &client_key};
+        P2PConfig client_config{
+            .ip = "127.0.0.1", .identity = &client_key, .deliver_vouchers = true,
+            .offers_per_turn = 3,
+        };
         P2PConfig server_config{.ip = "127.0.0.1", .identity = &server_key};
+        P2PConfig other_config{.ip = "127.0.0.1", .identity = &other_peer};
         P2P client(client_actor, &client_config), server(server_actor, &server_config);
-        assert(client.start_server() == 0 && server.start_server() == 0);
-        sockaddr_in address{};
-        socklen_t size = sizeof(address);
-        assert(getsockname(server.listen_fd_, reinterpret_cast<sockaddr*>(&address), &size) == 0);
-        Citizen destination{};
-        memcpy(destination.ip_v4, "127.0.0.1", sizeof("127.0.0.1"));
-        destination.port_ = ntohs(address.sin_port);
-        client.citizens_.map_.emplace(server_key.pub, destination);
-        server.citizens_.map_.emplace(client_key.pub, Citizen{});
+        P2P other(other_actor, &other_config);
+        assert(client.start_server() == 0 && server.start_server() == 0 && other.start_server() == 0);
+        add_route(client, server, recipient.pub);
+        add_route(client, other, other_recipient.pub);
+        other.account_peers_.emplace(sender.pub, server_key.pub); // This peer will deny Alice.
 
-        ConnID id;
-        assert(!client.connect(server_key.pub, &id) && id);
-        Connection& conn = client.connections_[id];
-        for (VoucherOfferStatus expected : {VOUCHER_OFFER_RETRY, VOUCHER_OFFER_DENIED,
-                                            VOUCHER_OFFER_SAVED}) {
-            if (expected != VOUCHER_OFFER_RETRY) {
-                const Key& forwarder = expected == VOUCHER_OFFER_SAVED ? client_key.pub : server_key.pub;
-                server.voucher_forwarders_.insert_or_assign(sender.pub, forwarder);
+        auto wait_until = [&](auto condition) {
+            for (int pass = 0; pass < 500 && !condition(); ++pass) {
+                assert(client.poll_once(3) && server.poll_once(3) && other.poll_once(3));
             }
-            Vec* wire = grab_buff(client.buffers_, VOUCHER_SUBMISSION_SIZE);
-            assert(wire);
-            vec_grow_by(wire, marshal_voucher_submission(wire->b, &offer));
-            assert(client.queue_voucher_offer(id, wire) && !wire);
+            assert(condition());
+        };
 
-            for (int pass = 0; pass < 100 && !conn.outgoing_offer_->reply; ++pass) {
-                assert(client.poll_once(5) && server.poll_once(5));
-                assert(conn.outgoing_offer_);
+        for (size_t i = 0; i < queued.size(); ++i) {
+            if (i == 1) {
+                server.account_peers_.emplace(sender.pub, server_key.pub); // DENIED.
+            } else if (i == 2) {
+                server.account_peers_.insert_or_assign(sender.pub, client_key.pub); // SAVED.
             }
-            assert(conn.outgoing_offer_->reply == expected);
-            conn.outgoing_offer_.reset();
+            offer.voucher.package_hash.b[0] = static_cast<uint8_t>(i);
+            queued[i] = queue_offer(client_rpc, sender, offer);
+
+            auto& current = client.outbox_.offers[0];
+            wait_until([&] {
+                return client.outbox_.count == 1 && current.phase == OutboxPhase::AwaitingReply;
+            });
+            if (i == 3) {
+                ConnID id = current.conn;
+                auto& packets = client.connections_[id].direct_packets_;
+                // Drain Alice's socket writes while Bob's P2P actor is idle.
+                for (int pass = 0; pass < 100 && !packets.empty(); ++pass) {
+                    assert(client.poll_once(5));
+                }
+                assert(packets.empty() && current.phase == OutboxPhase::AwaitingReply);
+                client.remove_socket(id);
+            }
+            wait_until([&] { return current.phase == OutboxPhase::Done; });
         }
+
+        wait_until([&] { return key_is_zero(&client.outbox_.cursor.owner); });
+        VoucherSubmission to_other = prepare_offer(sender, other_recipient, hashes);
+        for (uint8_t n = 10; n < 12; ++n) {
+            offer.voucher.package_hash.b[0] = to_other.voucher.package_hash.b[0] = n;
+            queue_offer(client_rpc, sender, offer);
+            queue_offer(client_rpc, sender, to_other);
+        }
+        VoucherSubmission from_sister = prepare_offer(sister, recipient, hashes);
+        queue_offer(client_rpc, sister, from_sister);
+
+        // Three offers fit in Alice's turn. Two peers should be active at once.
+        wait_until([&] {
+            return client.outbox_.count == 3 && client.outbox_.cursor.owner == sender.pub;
+        });
+        ConnID first = 0;
+        size_t sending = 0;
+        for (size_t i = 0; i < 3; ++i) {
+            const auto& current = client.outbox_.offers[i];
+            if (current.phase == OutboxPhase::AwaitingReply) {
+                assert(current.conn != first);
+                first = current.conn;
+                ++sending;
+            }
+        }
+        assert(sending == 2);
+
+        // Her sister gets a turn before Alice's fourth offer.
+        wait_until([&] { return client.outbox_.cursor.owner == sister.pub; });
+        assert(client.outbox_.count == 1);
+        wait_until([&] {
+            return client.outbox_.count == 1 && client.outbox_.cursor.owner == sender.pub;
+        });
+        wait_until([&] { return client.outbox_.offers[0].phase == OutboxPhase::Done; });
     }
 
+    stop(client_node);
     stop(server_node);
-    router.join();
-    wait_on_actor_thread(worker);
-    delete worker;
+    client_router.join();
+    server_router.join();
+    for (ActorThread* worker : {client_worker, server_worker}) {
+        wait_on_actor_thread(worker);
+        delete worker;
+    }
+    check_outbox(client_dir, sender.pub, queued, started);
+    check_saved_offer(server_dir, recipient.pub, queued[2]);
     delete_sz(client_node);
     delete_sz(server_node);
+    delete_sz(other_node);
     std::filesystem::remove_all(dir);
 }
