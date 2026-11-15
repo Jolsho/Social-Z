@@ -10,20 +10,30 @@
 
 Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
     const Vec& packet = *conn.rpkt_.buff_;
+    PeerRequestID request_id = conn.rpkt_.request_id();
     if (code == PEER_VOUCHER_OFFER_REPLY) {
+        auto& request = conn.requests_[peer_request_index(request_id)];
+        if (!request.offer || request.id != request_id) {
+            return ESUCCESS;
+        }
+
         VoucherOfferStatus status;
         HashT hash;
         if (parse_voucher_offer_reply(&status, &hash, packet.b, packet.len) != 0) {
             return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid voucher offer reply"};
         }
 
-        auto* offer = active_outbox_offer(conn.id_);
-        if (offer && hash_is_equal(&offer->entry.id.packet_hash, &hash)) {
-            offer->phase = status == VOUCHER_OFFER_RETRY ? OutboxPhase::Retry : OutboxPhase::Remove;
+        if (hash_is_equal(&request.offer->entry.id.packet_hash, &hash)) {
+            request.offer->phase =
+                status == VOUCHER_OFFER_RETRY ? OutboxPhase::Retry : OutboxPhase::Remove;
+            request = {};
         }
         return ESUCCESS;
     }
 
+    if (request_id < PEER_REQUEST_GENERATION || (request_id & 1u) == conn.outbound_) {
+        return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid voucher request ID"};
+    }
     if (packet.len != VOUCHER_SUBMISSION_SIZE) {
         return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid voucher offer size"};
     }
@@ -47,7 +57,7 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
                         .id = conn.id_, .code = FS_VOUCHER_OFFER, .priority = PRIORITY_WORK,
                         .data = body,
                     };
-                    conn.admitting_offer_ = true;
+                    conn.admitting_offer_ = request_id;
                     return ESUCCESS;
                 }
             }
@@ -63,7 +73,7 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
         vec_grow_by(reply, marshal_voucher_offer_reply(reply->b, status, &hash));
         Msg msg{.too = ACTOR_P2P, .from = ACTOR_P2P,
                 .code = PEER_VOUCHER_OFFER_REPLY, .data = reply};
-        if (queue_peer_packet(conn.id_, msg)) {
+        if (queue_peer_packet(conn.id_, msg, request_id)) {
             return ESUCCESS;
         }
         put_buff(buffers_, reply);
@@ -74,13 +84,14 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
 void P2P::return_voucher_admission(Msg& msg) {
     if (msg.id && msg.id < connections_.size()) {
         Connection& conn = connections_[msg.id];
-        bool pending = conn.admitting_offer_;
-        conn.admitting_offer_ = false;
-        if (pending && conn.status_ == conn::Status::Live && msg.code == FS_VOUCHER_OFFER_REPLY) {
+        PeerRequestID request_id = conn.admitting_offer_;
+        conn.admitting_offer_ = 0;
+        if (request_id && conn.status_ == conn::Status::Live &&
+            msg.code == FS_VOUCHER_OFFER_REPLY) {
             Msg reply = msg;
             reply.too = ACTOR_P2P;
             reply.code = PEER_VOUCHER_OFFER_REPLY;
-            if (queue_peer_packet(conn.id_, reply)) {
+            if (queue_peer_packet(conn.id_, reply, request_id)) {
                 msg.data = nullptr;
                 return;
             }

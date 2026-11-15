@@ -103,8 +103,8 @@ int P2P::start_server() {
 P2P::~P2P() {
     for (auto& conn : connections_) {
         remove_socket(conn.id_);
-        for (const auto& msg : conn.direct_packets_) {
-            put_buff(buffers_, msg.data);
+        for (const auto& packet : conn.direct_packets_) {
+            put_buff(buffers_, packet.msg.data);
         }
     }
     if (listen_fd_ >= 0) {

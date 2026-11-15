@@ -8,10 +8,13 @@
 #include "sz_node/actor.h"
 #include <sodium/crypto_aead_chacha20poly1305.h>
 #include "sz_common/buffers.h"
+#include <arpa/inet.h>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <sodium/randombytes.h>
+
+using PeerRequestID = uint32_t;
 
 class Packet {
 
@@ -37,8 +40,11 @@ private:
     static constexpr size_t TOO_OFF     = CODE_OFF + CODE_LEN;
     static constexpr size_t TOO_LEN     = sizeof(Actors);
 
+    static constexpr size_t REQUEST_ID_OFF = TOO_OFF + TOO_LEN;
+    static constexpr size_t REQUEST_ID_LEN = sizeof(PeerRequestID);
+
     // Everything before the tag is authenticated, including the routing fields.
-    static constexpr size_t TAG_OFF     = TOO_OFF + TOO_LEN;
+    static constexpr size_t TAG_OFF     = REQUEST_ID_OFF + REQUEST_ID_LEN;
     static constexpr size_t TAG_LEN     = crypto_aead_chacha20poly1305_ABYTES;
 
 public:
@@ -77,6 +83,17 @@ public:
 
     inline void get_too(Actors* c)     { memcpy(c, prefix_ + TOO_OFF, TOO_LEN); }
     inline void set_too(Actors c)     { memcpy(prefix_ + TOO_OFF, &c, TOO_LEN); }
+
+    PeerRequestID request_id() const {
+        PeerRequestID id;
+        memcpy(&id, prefix_ + REQUEST_ID_OFF, REQUEST_ID_LEN);
+        return ntohl(id);
+    }
+
+    void set_request_id(PeerRequestID id) {
+        id = htonl(id);
+        memcpy(prefix_ + REQUEST_ID_OFF, &id, REQUEST_ID_LEN);
+    }
 
     void wipe() {
         memset(prefix_, 0, sizeof(prefix_));

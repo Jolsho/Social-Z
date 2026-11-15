@@ -53,6 +53,7 @@ ConnID P2P::add_socket(int sock_fd, const Key pubkey, bool is_inbound) {
     conn.fd_ = sock_fd;
     conn.id_ = id;
     conn.events_ = events;
+    conn.outbound_ = !is_inbound;
     conn.status_ = is_inbound ? conn::Status::CryptoSynAck : conn::Status::CryptoSyn;
     conn.deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(NEGOTIATION_TIMEOUT);
     if (!is_inbound) {
@@ -71,8 +72,10 @@ void P2P::remove_socket(ConnID id) {
         return;
     }
 
-    if (OutboxOffer* offer = active_outbox_offer(id)) {
-        offer->phase = OutboxPhase::Retry;
+    for (auto& request : conn.requests_) {
+        if (request.offer) {
+            request.offer->phase = OutboxPhase::Retry;
+        }
     }
 
     close(conn.fd_);

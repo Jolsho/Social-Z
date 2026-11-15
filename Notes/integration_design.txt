@@ -765,7 +765,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     The peer reply carries one status byte and the hash of the exact offer packet.
     SAVED confirms durable acceptance, including a repeat of an already accepted offer.
     RETRY keeps the offer queued. DENIED ends attempts for that packet.
-    Match replies against the expected authenticated peer and the in-flight packet hash.
+    Echo the authenticated frame request ID and verify the offer hash before applying a reply.
     A lost reply leaves the offer queued. Retry the exact bytes.
     At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
     Check both registry keys and the FEED permission's signed CONTACT parent binding.

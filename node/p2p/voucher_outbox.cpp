@@ -17,20 +17,20 @@ static constexpr auto OUTBOX_SCAN_INTERVAL = std::chrono::seconds(1);
 static constexpr auto OFFER_REPLY_TIMEOUT = std::chrono::seconds(10);
 static constexpr uint64_t OFFER_RETRY_DELAY = 30;
 
-OutboxOffer* P2P::active_outbox_offer(ConnID id) {
-    for (auto& offer : std::span(outbox_.offers).first(outbox_.count)) {
-        if (offer.phase == OutboxPhase::AwaitingReply && offer.conn == id) {
-            return &offer;
-        }
-    }
-    return nullptr;
-}
-
 ConnID P2P::send_outbox_offer(OutboxOffer& offer) {
     ConnID id = 0;
     if (key_is_zero(&offer.peer) || connect(offer.peer, &id) || !id) {
         return 0;
     }
+
+    Connection& conn = connections_[id];
+    auto slot = std::find_if(conn.requests_.begin(), conn.requests_.end(),
+                             [](const PeerRequest& request) { return !request.offer; });
+    if (slot == conn.requests_.end() || !conn.next_request_) {
+        return 0;
+    }
+    auto index = static_cast<PeerRequestID>(slot - conn.requests_.begin());
+    PeerRequestID request_id = conn.next_request_ + 2 * index + conn.outbound_;
 
     const auto& packet = offer.entry.packet;
     Vec* body = grab_buff(buffers_, sizeof(packet));
@@ -39,10 +39,13 @@ ConnID P2P::send_outbox_offer(OutboxOffer& offer) {
     }
     vec_write(body, packet, sizeof(packet));
     Msg msg{.too = ACTOR_P2P, .from = ACTOR_P2P, .code = PEER_VOUCHER_OFFER, .data = body};
-    if (!queue_peer_packet(id, msg)) {
+    if (!queue_peer_packet(id, msg, request_id)) {
         put_buff(buffers_, body);
         return 0;
     }
+    *slot = {request_id, &offer};
+    conn.next_request_ += PEER_REQUEST_GENERATION;
+    offer.request_id = request_id;
     return id;
 }
 
@@ -71,8 +74,9 @@ void P2P::poll_outbox(std::chrono::steady_clock::time_point now) {
     size_t in_flight = 0;
     for (auto& offer : offers) {
         if (offer.phase == OutboxPhase::AwaitingReply && offer.deadline <= now) {
-            // Close the timed-out stream before offering more work to the same peer.
-            remove_socket(offer.conn);
+            // Replies to this attempt can still arrive on the live socket.
+            connections_[offer.conn].requests_[peer_request_index(offer.request_id)] = {};
+            offer.phase = OutboxPhase::Retry;
         }
         in_flight += offer.phase == OutboxPhase::AwaitingReply;
     }

@@ -36,7 +36,7 @@ static bool read_handshake(Connection& conn) {
     packet.get_code(&code);
     packet.get_too(&destination);
     packet.get_version(&version);
-    if (!packet.is_done() || code != ACTOR_P2P || destination != ACTOR_P2P ||
+    if (!packet.is_done() || code != ACTOR_P2P || destination != ACTOR_P2P || packet.request_id() ||
         packet.buff_->len != KEY_SIZE) {
         return false;
     }
@@ -84,6 +84,7 @@ Error conn::syn_ack(Connection& conn, P2P& peer) {
     }
 
     conn.status_ = Status::Live;
+    peer.key_to_conn_.try_emplace(claimed, conn.id_);
     return ESUCCESS;
 }
 

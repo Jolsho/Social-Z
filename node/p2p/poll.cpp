@@ -80,7 +80,7 @@ bool P2P::poll_once(int timeout_ms) {
         }
         if (conn.status_ == conn::Status::Dead) {
             while (!conn.direct_packets_.empty() && msg_has_room(free_out_msgs_, PRIORITY_CONT)) {
-                return_peer_packet(conn.direct_packets_.front(), P2P_SEND_FAILED);
+                return_peer_packet(conn.direct_packets_.front().msg, P2P_SEND_FAILED);
                 conn.direct_packets_.pop_front();
             }
         }

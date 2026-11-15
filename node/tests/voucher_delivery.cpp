@@ -15,6 +15,7 @@
 #include <endian.h>
 #include <filesystem>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sodium.h>
 #include <thread>
 
@@ -116,8 +117,22 @@ static HashT queue_offer(Actor* rpc, const KeyPair& owner, VoucherSubmission& of
     return hash_finalize(&hasher);
 }
 
+static OutboxOffer make_outbox_offer(
+    VoucherSubmission& voucher, const KeyPair& owner, const Key& peer
+) {
+    HashT signed_hash = hash_voucher(&voucher.voucher);
+    assert(sign_hash(&owner.priv, &voucher.voucher.signature, &signed_hash) == 0);
+    OutboxOffer offer{.peer = peer, .phase = OutboxPhase::AwaitingReply};
+    auto& packet = offer.entry.packet;
+    assert(marshal_voucher_submission(packet, &voucher) == sizeof(packet));
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, packet, sizeof(packet));
+    offer.entry.id = {.owner = owner.pub, .packet_hash = hash_finalize(&hasher)};
+    return offer;
+}
+
 static void check_outbox(const std::string& dir, const Key& owner,
-                         const std::array<HashT, 4>& hashes, uint64_t started) {
+                         const std::array<HashT, 5>& hashes, uint64_t started) {
     LMDB* db = new_lmdb((dir + "/fs/lmdb").c_str(), 0);
     assert(db);
     MDB_txn* txn = start_rd_txn(db);
@@ -129,7 +144,7 @@ static void check_outbox(const std::string& dir, const Key& owner,
         int result = mdb_get(txn, db->dbi_, &id, &stored);
         if (i == 1 || i == 2) { // DENIED and SAVED.
             assert(result == MDB_NOTFOUND);
-        } else { // RETRY and disconnect preserve the exact offer with a retry time.
+        } else { // RETRY, timeout, and disconnect preserve the offer with a retry time.
             uint64_t retry_at;
             assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at));
             const auto* value = static_cast<const uint8_t*>(stored.mv_data);
@@ -215,7 +230,7 @@ int main() {
     HashT hashes[2];
     VoucherSubmission offer = prepare_offer(sender, recipient, hashes);
     register_permissions(server_rpc, recipient, hashes);
-    std::array<HashT, 4> queued;
+    std::array<HashT, 5> queued;
     uint64_t started = time(nullptr);
     {
         P2PConfig client_config{
@@ -260,6 +275,12 @@ int main() {
                 }
                 assert(packets.empty() && current.phase == OutboxPhase::AwaitingReply);
                 client.remove_socket(id);
+            } else if (i == 4) {
+                Connection& connection = client.connections_[current.conn];
+                int fd = connection.fd_;
+                current.deadline = {};
+                assert(client.poll_once(5));
+                assert(current.phase != OutboxPhase::AwaitingReply && connection.fd_ == fd);
             }
             wait_until([&] { return current.phase == OutboxPhase::Done; });
         }
@@ -297,6 +318,47 @@ int main() {
             return client.outbox_.count == 1 && client.outbox_.cursor.owner == sender.pub;
         });
         wait_until([&] { return client.outbox_.offers[0].phase == OutboxPhase::Done; });
+
+        // Both peers queue an offer before either side sends, on the same TCP connection.
+        VoucherSubmission reverse = prepare_offer(recipient, sender, hashes);
+        register_permissions(client_rpc, sender, hashes);
+        offer.voucher.package_hash.b[0] = 21;
+        auto forward = make_outbox_offer(offer, sender, server_key.pub);
+        auto backward = make_outbox_offer(reverse, recipient, client_key.pub);
+        ConnID client_id = client.key_to_conn_.at(server_key.pub);
+        ConnID server_id = server.key_to_conn_.at(client_key.pub);
+        assert(client.send_outbox_offer(forward) == client_id);
+        assert(server.send_outbox_offer(backward) == server_id);
+        assert(client.connections_[client_id].outbound_ && !server.connections_[server_id].outbound_);
+        assert((forward.request_id & 1u) == 1 && (backward.request_id & 1u) == 0);
+        wait_until([&] {
+            return forward.phase == OutboxPhase::Remove && backward.phase == OutboxPhase::Remove;
+        });
+
+        // Retry the exact same offer. The old reply has the right hash and slot, but the wrong ID.
+        PeerRequestID old_id = forward.request_id;
+        Vec* body = grab_buff(server.buffers_, VOUCHER_OFFER_REPLY_SIZE);
+        assert(body);
+        vec_grow_by(body, marshal_voucher_offer_reply(
+            body->b, VOUCHER_OFFER_DENIED, &forward.entry.id.packet_hash
+        ));
+        Msg late{.too = ACTOR_P2P, .from = ACTOR_P2P, .code = PEER_VOUCHER_OFFER_REPLY, .data = body};
+        assert(server.queue_peer_packet(server_id, late, old_id));
+        for (int pass = 0; pass < 100 && !server.connections_[server_id].direct_packets_.empty();
+             ++pass) {
+            assert(server.poll_once(5));
+        }
+        assert(server.connections_[server_id].direct_packets_.empty());
+
+        forward.phase = OutboxPhase::AwaitingReply;
+        assert(client.send_outbox_offer(forward) == client_id);
+        assert(forward.request_id != old_id);
+        assert(peer_request_index(forward.request_id) == peer_request_index(old_id));
+        pollfd readable{.fd = client.connections_[client_id].fd_, .events = POLLIN};
+        assert(poll(&readable, 1, 1000) == 1 && (readable.revents & POLLIN));
+        assert(client.poll_once(100));
+        assert(forward.phase == OutboxPhase::AwaitingReply);
+        wait_until([&] { return forward.phase == OutboxPhase::Remove; });
     }
 
     stop(client_node);

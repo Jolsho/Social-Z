@@ -12,7 +12,7 @@
 #include "sz_node/fs.h"
 #include "sz_node/utils/error.h"
 
-bool P2P::queue_peer_packet(ConnID id, Msg& msg) {
+bool P2P::queue_peer_packet(ConnID id, Msg& msg, PeerRequestID request_id) {
     if (!id || id >= connections_.size() || msg.is_wiped || msg.owned_fd ||
         !msg.data || !msg.data->b ||
         !msg.data->len || msg.data->len > msg.data->cap || msg.data->len > Packet::MAX_LEN ||
@@ -27,7 +27,7 @@ bool P2P::queue_peer_packet(ConnID id, Msg& msg) {
         return false;
     }
 
-    conn.direct_packets_.push_back(msg);
+    conn.direct_packets_.push_back({msg, request_id});
     if (conn.status_ == conn::Status::Live && !conn::is_epollout_enabled(conn) &&
         conn::enable_epollout(conn, chans_)) {
         conn.events_ &= ~EPOLLOUT;
@@ -59,7 +59,7 @@ Error P2P::writeable_conn(Connection& conn) {
         int mid;
         Error error = conn::write_(conn, *this, mid);
         if (mid == conn::DIRECT_PACKET_ID) {
-            return_peer_packet(conn.direct_packets_.front(), P2P_SEND_COMPLETE);
+            return_peer_packet(conn.direct_packets_.front().msg, P2P_SEND_COMPLETE);
             conn.direct_packets_.pop_front();
             continue;
         }

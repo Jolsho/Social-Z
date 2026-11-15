@@ -22,6 +22,9 @@ void conn::clear(Connection& conn) {
     conn.version_ = 1;
     conn.failure_count_ = 0;
     conn.status_ = Status::Dead;
+    conn.outbound_ = false;
+    conn.next_request_ = PEER_REQUEST_GENERATION;
+    conn.requests_ = {};
 
     conn.sending_id_ = -1;
     // An admission already handed to FS keeps the slot reserved until its reply.
@@ -133,7 +136,7 @@ Error conn::write_(Connection& conn, P2P& man, int& completed_id) {
 
             bool direct = !conn.direct_packets_.empty();
             int id = direct ? DIRECT_PACKET_ID : conn.pending_ids_.front();
-            const Msg& msg = direct ? conn.direct_packets_.front() : man.messenger_.get_msg(id);
+            const Msg& msg = direct ? conn.direct_packets_.front().msg : man.messenger_.get_msg(id);
             if (!msg.data || !msg.data->len || msg.data->len > msg.data->cap ||
                 msg.data->len > Packet::MAX_LEN) {
                 return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Invalid outgoing peer packet"};
@@ -146,6 +149,7 @@ Error conn::write_(Connection& conn, P2P& man, int& completed_id) {
 
             packet.set_code(msg.code);
             packet.set_too(msg.too);
+            packet.set_request_id(direct ? conn.direct_packets_.front().request_id : 0);
             packet.set_key(man.keys_.pub);
             packet.set_version(conn.version_);
             packet.set_len(msg.data->len);

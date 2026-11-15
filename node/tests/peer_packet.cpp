@@ -314,6 +314,7 @@ int main() {
     sent.set_key(sender);
     sent.set_code(PEER_VOUCHER_OFFER);
     sent.set_too(ACTOR_FS);
+    sent.set_request_id(0x10203041);
     assert(sent.encrypt_body(session) == 0);
     read_packet_parts(sent, session, body, sizeof(body));
 
@@ -324,7 +325,7 @@ int main() {
     memcpy(received.get_prefix_cursor(), sent.get_prefix_cursor() + first, Packet::PREFIX_LEN - first);
     memcpy(incoming->b, outgoing->b, sizeof(body));
 
-    // The code and destination must be authenticated with the same body.
+    // The code, destination, and request ID are authenticated with the body.
     received.set_code(PEER_VOUCHER_OFFER_REPLY);
     assert(received.decrypt_body(session) != 0 && !received.is_done());
     received.set_code(PEER_VOUCHER_OFFER);
@@ -332,6 +333,10 @@ int main() {
     memcpy(incoming->b, outgoing->b, sizeof(body));
     assert(received.decrypt_body(session) != 0 && !received.is_done());
     received.set_too(ACTOR_FS);
+    received.set_request_id(0x10203051);
+    memcpy(incoming->b, outgoing->b, sizeof(body));
+    assert(received.decrypt_body(session) != 0 && !received.is_done());
+    received.set_request_id(sent.request_id());
     memcpy(incoming->b, outgoing->b, sizeof(body));
     assert(received.decrypt_body(session) == 0 && received.is_done());
 
@@ -346,6 +351,7 @@ int main() {
     received.get_too(&destination);
     assert(length == sizeof(body) && version == 1);
     assert(code == PEER_VOUCHER_OFFER && destination == ACTOR_FS);
+    assert(received.request_id() == 0x10203041);
     assert(memcmp(peer.b, sender.b, KEY_SIZE) == 0);
     assert(incoming->len == sizeof(body) && memcmp(incoming->b, body, sizeof(body)) == 0);
 

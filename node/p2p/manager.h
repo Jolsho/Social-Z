@@ -12,6 +12,7 @@
 #include "messenger.h"
 #include "sz_node/utils/accumulator.h"
 #include <array>
+#include <optional>
 
 
 static constexpr size_t MAX_CONNECTIONS     = 32;
@@ -25,6 +26,7 @@ struct OutboxOffer {
     Key peer;
     OutboxPhase phase;
     ConnID conn;
+    PeerRequestID request_id;
     std::chrono::steady_clock::time_point deadline;
 };
 
@@ -90,12 +92,11 @@ public:
     std::optional<Error> connect(Key& pubkey, ConnID* id);
 
     // On acceptance, P2P takes msg.data. Socket completion is independent of peer acknowledgement.
-    bool queue_peer_packet(ConnID id, Msg& msg);
+    bool queue_peer_packet(ConnID id, Msg& msg, PeerRequestID request_id = 0);
     void return_peer_packet(Msg& msg, int result);
     void poll_outbox(std::chrono::steady_clock::time_point now);
     bool request_outbox(ConnID id, int code, const void* data, size_t size);
     ConnID send_outbox_offer(OutboxOffer& offer);
-    OutboxOffer* active_outbox_offer(ConnID id);
     void handle_outbox_reply(Msg& msg);
     Error handle_voucher_packet(Connection& conn, PktCode code);
     void return_voucher_admission(Msg& msg);
