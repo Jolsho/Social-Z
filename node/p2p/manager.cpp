@@ -37,9 +37,9 @@ ActorThread* start_p2p(Actor* actor, P2PConfig* conf) {
 int P2P::start_server() {
     if (sodium_init() < 0) return -1;
     citizens_.load(cpy_apnd(PATHS.data_dir, "/p2p/citizens"));
-    if (conf_->identity) {
-        keys_ = *conf_->identity;
-        conf_->identity = nullptr;
+    if (conf_.identity) {
+        keys_ = *conf_.identity;
+        conf_.identity = nullptr;
     } else if (!load_node_identity(keys_, cpy_apnd(PATHS.config_dir, "/keys").c_str())) {
         log_msg(logr_, "INVALID OR UNWRITABLE SIGNING KEY FILE", -1, 0);
         return -1;
@@ -56,11 +56,11 @@ int P2P::start_server() {
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(conf_->port);
-    if (conf_->ip == nullptr) {
+    addr.sin_port = htons(conf_.port);
+    if (conf_.ip == nullptr) {
         addr.sin_addr.s_addr = INADDR_ANY;
     } else {
-        r = inet_pton(AF_INET, conf_->ip, &addr.sin_addr);
+        r = inet_pton(AF_INET, conf_.ip, &addr.sin_addr);
         if (r < 0) {
             close(listen_fd_);
             log_msg(logr_, "INVALID IP", r, 0);

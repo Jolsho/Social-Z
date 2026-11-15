@@ -18,7 +18,7 @@ static constexpr size_t CONNECTION_TIMEOUT  = 20;
 static constexpr size_t NEGOTIATION_TIMEOUT = 5;
 
 class P2P : public Ids {
-    P2PConfig* conf_;
+    P2PConfig conf_;
 
 public:
     LogAccumulator*     logr_;
@@ -45,17 +45,15 @@ public:
 
 
 
-    P2P(Actor* chan, P2PConfig* conf) : 
-        chans_(chan), 
+    P2P(Actor* chan, P2PConfig* conf) :
+        Ids(MAX_CONNECTIONS),
+        conf_(*conf),
         messenger_(conf->wave, conf->broad_msgs),
-        Ids(MAX_CONNECTIONS)
+        chans_(chan)
     {
         buffers_ = new_buffer_store(NULL);
         connections_.reserve(MAX_CONNECTIONS);
         sock_ids_.reserve(MAX_CONNECTIONS);
-
-        conf_ = new P2PConfig;
-        *conf_ = *conf;
 
         static constexpr time_t LOG_FLUSH_INTERVAL = 500; // ms
         logr_ = new LogAccumulator{"P2P", LOG_FLUSH_INTERVAL, ACTOR_P2P};

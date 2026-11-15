@@ -4,7 +4,9 @@
  */
 
 #include "connection.h"
+#include "sz_common/crypto.h"
 #include "sz_common/requests/voucher_batch.h"
+#include "sz_node/sz.h"
 #include <cassert>
 #include <sodium.h>
 #include <sys/socket.h>
@@ -110,12 +112,86 @@ static void write_packet_parts(const Key& session) {
     delete_buffer_store(buffers);
 }
 
+static void handshake_over_socket() {
+    int sockets[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets) == 0);
+    SZT* node = new_sz();
+    assert(node);
+    ActorConfig actor_config = default_actor_config(ACTOR_P2P, 8);
+    Actor* actor = new_actor(node, &actor_config);
+    assert(actor);
+
+    P2PConfig config{};
+    P2P client(actor, &config), server(actor, &config);
+    assert(new_keypair(&client.keys_) == 0 && new_keypair(&server.keys_) == 0);
+    server.citizens_.map_.emplace(client.keys_.pub, Citizen{});
+
+    Connection outgoing{}, incoming{};
+    outgoing.fd_ = sockets[0];
+    incoming.fd_ = sockets[1];
+    outgoing.status_ = conn::Status::CryptoSyn;
+    incoming.status_ = conn::Status::CryptoSynAck;
+    outgoing.version_ = 2;
+    incoming.version_ = 1;
+    outgoing.keys_.remote_auth_ = server.keys_.pub;
+    assert(crypto_kx_keypair(outgoing.keys_.session_.pub.b, outgoing.keys_.session_.priv.b) == 0);
+    assert(crypto_kx_keypair(incoming.keys_.session_.pub.b, incoming.keys_.session_.priv.b) == 0);
+    assert(auth_session_keys(&outgoing.keys_.rx_, &outgoing.keys_.tx_,
+                             &client.keys_, &server.keys_.pub, false) == 0);
+    for (Connection* conn : {&outgoing, &incoming}) {
+        conn->events_ = EPOLLIN | EPOLLET;
+        EpollEvent event{.events = conn->events_, .fd = conn->fd_};
+        assert(ctl_epoll(actor, &event, EPOLL_CTL_ADD) == 0);
+    }
+
+    Error error = conn::syn(outgoing, client);
+    assert(!is_err(&error));
+    int completed_id;
+    error = conn::write_(outgoing, client, completed_id);
+    assert(!is_err(&error) && completed_id == -1 && !outgoing.wpkt_.buff_);
+
+    error = server.readable_conn(incoming);
+    assert(!is_err(&error) && conn::is_epollout_enabled(incoming));
+    error = conn::write_(incoming, server, completed_id);
+    assert(!is_err(&error) && completed_id == -1 && !incoming.wpkt_.buff_);
+    error = client.readable_conn(outgoing);
+    assert(!is_err(&error));
+
+    assert(incoming.status_ == conn::Status::Live && outgoing.status_ == conn::Status::Live);
+    assert(incoming.version_ == 1 && outgoing.version_ == 1);
+    assert(incoming.keys_.remote_auth_ == client.keys_.pub);
+    assert(incoming.keys_.rx_ == outgoing.keys_.tx_ && incoming.keys_.tx_ == outgoing.keys_.rx_);
+    uint8_t body[] = {3, 8, 13};
+    outgoing.wpkt_.buff_ = grab_buff(client.buffers_, sizeof(body));
+    assert(outgoing.wpkt_.buff_ && vec_write(outgoing.wpkt_.buff_, body, sizeof(body)));
+    outgoing.wpkt_.set_len(sizeof(body));
+    outgoing.wpkt_.set_code(PEER_VOUCHER_OFFER);
+    outgoing.wpkt_.set_too(ACTOR_FS);
+    assert(outgoing.wpkt_.encrypt_body(outgoing.keys_.tx_) == 0);
+    error = conn::write_(outgoing, client, completed_id);
+    assert(!is_err(&error) && !outgoing.wpkt_.buff_);
+    error = conn::read_(incoming, server.buffers_);
+    assert(!is_err(&error) && incoming.rpkt_.is_done());
+    assert(incoming.rpkt_.buff_->len == sizeof(body));
+    assert(memcmp(incoming.rpkt_.buff_->b, body, sizeof(body)) == 0);
+    put_buff(server.buffers_, incoming.rpkt_.buff_);
+
+    close(sockets[0]);
+    close(sockets[1]);
+    delete_buffer_store(client.buffers_);
+    delete_buffer_store(server.buffers_);
+    delete client.logr_;
+    delete server.logr_;
+    delete_sz(node);
+}
+
 int main() {
     assert(sodium_init() >= 0);
     Key session{}, sender{};
     randombytes_buf(session.b, KEY_SIZE);
     randombytes_buf(sender.b, KEY_SIZE);
     write_packet_parts(session);
+    handshake_over_socket();
 
     uint8_t body[VOUCHER_SUBMISSION_SIZE];
     randombytes_buf(body, sizeof(body));
