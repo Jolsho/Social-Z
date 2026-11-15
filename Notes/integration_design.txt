@@ -771,7 +771,9 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Check both registry keys and the FEED permission's signed CONTACT parent binding.
     FS admission currently stores the authenticated forwarding node key and the full packet in LMDB.
     Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
-    The admission handler is wired to an internal P2P actor message. Peer forwarding remains unwired.
+    An individual offer and its reply can now travel over an authenticated peer connection.
+    The loopback test provides the forwarding account-to-peer binding explicitly.
+    The durable outbox still needs to start sends and apply their results.
     Before forwarding to FS, bind the authenticated forwarding node to the voucher sender's home node.
     Check that binding through the Ledger lookup used for peer delivery.
     Share admission rules for same-node and cross-node delivery.

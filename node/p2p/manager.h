@@ -34,6 +34,7 @@ public:
     std::array<Connection, MAX_CONNECTIONS + 1>     connections_{};
     std::unordered_map<Key, ConnID, KeyHash>        key_to_conn_;
     CitizenMap                                      citizens_;
+    std::unordered_map<Key, Key, KeyHash>           voucher_forwarders_; // Account to trusted peer.
 
     MsgBuffer*  free_out_msgs_;
     MsgBuffer*  in_msgs_;
@@ -68,6 +69,10 @@ public:
     // On acceptance, P2P takes msg.data. Socket completion is independent of peer acknowledgement.
     bool queue_peer_packet(ConnID id, Msg& msg);
     void return_peer_packet(Msg& msg, int result);
+    // Takes the offer on success. A connection holds one attempt until its reply is consumed.
+    bool queue_voucher_offer(ConnID id, Vec*& offer);
+    Error handle_voucher_packet(Connection& conn, PktCode code);
+    void return_voucher_admission(Msg& msg);
     Error handle_msg(Msg* msg);
     void handle_error(Error e);
     Error p2p_protocols(Connection& c);

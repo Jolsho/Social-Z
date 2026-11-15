@@ -17,6 +17,11 @@ bool P2P::poll_once(int timeout_ms) {
     }
 
     while (Msg* msg = consume_msg(in_msgs_)) {
+        // An admission reply may need to return its buffer immediately.
+        if (msg->from != ACTOR_P2P && msg->data && !msg_has_room(free_out_msgs_, PRIORITY_CONT)) {
+            unconsume_msg(in_msgs_);
+            break;
+        }
         Error error = handle_msg(msg);
         if (is_err(&error)) {
             handle_error(error);

@@ -6,9 +6,11 @@
 
 #pragma once
 #include "sz_common/codec.h"
+#include "sz_common/requests/voucher_batch.h"
 #include "pkt.h"
 #include <chrono>
 #include <deque>
+#include <optional>
 
 namespace  conn {
 enum class Status : uint8_t {
@@ -29,6 +31,11 @@ struct ConnKeys {
     ExchangeKeyPair session_;
 };
 
+struct VoucherOfferAttempt {
+    HashT hash;
+    std::optional<VoucherOfferStatus> reply;
+};
+
 struct Connection {
     int         fd_ = -1;
     uint32_t    events_;
@@ -46,6 +53,8 @@ struct Connection {
     int          sending_id_ = -1; // Active broadcast ID, direct packet, or handshake.
     Packet      wpkt_;
     Packet      rpkt_;
+    std::optional<VoucherOfferAttempt> outgoing_offer_;
+    bool admitting_offer_ = false; // Holds the connection slot until FS replies.
 
     std::chrono::steady_clock::time_point deadline_;
 };

@@ -9,6 +9,7 @@
 #include "manager.h"
 #include "pkt.h"
 #include "sz_common/crypto.h"
+#include "sz_node/fs.h"
 #include "sz_node/utils/error.h"
 
 bool P2P::queue_peer_packet(ConnID id, Msg& msg) {
@@ -123,7 +124,14 @@ Error P2P::readable_conn(Connection& conn) {
                 packet.get_code(&code);
                 packet.get_too(&destination);
 
-                if (destination == ACTOR_P2P) {
+                if (code == PEER_VOUCHER_OFFER || code == PEER_VOUCHER_OFFER_REPLY) {
+                    if (destination == ACTOR_P2P) {
+                        error = handle_voucher_packet(conn, code);
+                    } else {
+                        error = {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_,
+                                 "Invalid voucher packet destination"};
+                    }
+                } else if (destination == ACTOR_P2P) {
                     error = p2p_protocols(conn);
                 } else if (destination != ACTOR_FS) {
                     error = {-1, conn.id_, E_UNAUTHORIZED, conn.keys_.remote_auth_,
@@ -223,6 +231,12 @@ void P2P::handle_error(Error e) {
 }
 
 Error P2P::handle_msg(Msg* msg) {
+    if (msg->from == ACTOR_FS && !msg->is_wiped &&
+        (msg->code == FS_VOUCHER_OFFER_REPLY || msg->code == FS_VOUCHER_OFFER_FAILED)) {
+        return_voucher_admission(*msg);
+        return ESUCCESS;
+    }
+
     if (!msg->is_wiped && msg->code >= E_SUCCESS) {
         // REGULAR INTERNAL MSG
         switch (msg->code) {

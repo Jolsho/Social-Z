@@ -183,6 +183,7 @@ static void handshake_over_socket() {
 }
 
 static void handshake_over_tcp() {
+    constexpr PktCode test_packet_code = 30;
     SZT* client_node = new_sz();
     SZT* server_node = new_sz();
     assert(client_node && server_node);
@@ -222,7 +223,7 @@ static void handshake_over_tcp() {
             Vec* original = new_vec(sizeof(body));
             assert(original && vec_write(original, body, sizeof(body)));
             Msg send{.too = ACTOR_FS, .from = ACTOR_FS, .id = 99,
-                     .code = PEER_VOUCHER_OFFER, .data = original};
+                     .code = test_packet_code, .data = original};
             assert(client.queue_peer_packet(id, send) && !send.data);
             assert(client.poll_once(10) && server.poll_once(10));
 
@@ -234,7 +235,7 @@ static void handshake_over_tcp() {
             }
             Msg* message = consume_msg(outgoing);
             assert(message && message->from == ACTOR_P2P && message->too == ACTOR_FS);
-            assert(message->code == PEER_VOUCHER_OFFER && message->data->len == sizeof(body));
+            assert(message->code == test_packet_code && message->data->len == sizeof(body));
             assert(memcmp(message->data->b, body, sizeof(body)) == 0);
             put_buff(server.buffers_, message->data);
             message->data = nullptr;

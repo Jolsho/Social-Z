@@ -19,7 +19,8 @@
 ConnID P2P::add_socket(int sock_fd, const Key pubkey, bool is_inbound) {
     ConnID id = 1;
     while (id < connections_.size() &&
-           (connections_[id].status_ != conn::Status::Dead || !connections_[id].direct_packets_.empty())) {
+           (connections_[id].status_ != conn::Status::Dead ||
+            !connections_[id].direct_packets_.empty() || connections_[id].admitting_offer_)) {
         ++id;
     }
     if (id == connections_.size()) {

@@ -168,6 +168,15 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(sz_fs_blob_test PRIVATE node common Threads::Threads)
     add_test(NAME node.fs_blob COMMAND sz_fs_blob_test)
     set_tests_properties(node.fs_blob PROPERTIES LABELS node TIMEOUT 20)
+
+    if(P2P)
+        add_executable(sz_voucher_delivery_test tests/voucher_delivery.cpp)
+        target_include_directories(sz_voucher_delivery_test PRIVATE p2p utils/include)
+        target_compile_options(sz_voucher_delivery_test PRIVATE -UNDEBUG)
+        target_link_libraries(sz_voucher_delivery_test PRIVATE node common sodium Threads::Threads)
+        add_test(NAME node.voucher_delivery COMMAND sz_voucher_delivery_test)
+        set_tests_properties(node.voucher_delivery PROPERTIES LABELS node TIMEOUT 20)
+    endif()
 endif()
 
 # TESTING
