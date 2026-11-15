@@ -17,7 +17,7 @@ extern "C" {
 #define ACCOUNT_USERNAME_MAX 64
 #define ACCOUNT_REQUEST_HEADER_SIZE 6
 #define ENCRYPTED_ACCOUNT_HEADER_SIZE 238
-#define ACCOUNT_RESPONSE_METADATA_SIZE 72
+#define ACCOUNT_RESPONSE_METADATA_SIZE (72 + KEY_SIZE)
 #define ACCOUNT_RESPONSE_SIZE (ACCOUNT_RESPONSE_METADATA_SIZE + ENCRYPTED_ACCOUNT_HEADER_SIZE)
 #define REQUEST_HEADER_SIZE 4
 #define HASH_BATCH_HEADER_SIZE (REQUEST_HEADER_SIZE + KEY_SIZE + sizeof(uint32_t))
@@ -84,6 +84,7 @@ typedef struct Request {
 typedef struct AccountResponseMetadata {
     Key account;
     HashT hash;
+    Key peer_key;
     uint32_t size;
 } AccountResponseMetadata;
 
@@ -179,7 +180,7 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 // Hashes are copied into that storage; insufficient capacity leaves output unchanged.
 int parse_request(Request* out, const uint8_t* bytes, size_t size);
 
-// The node supplies the account identity and ciphertext size before the encrypted header bytes.
+// After version and kind: account key, ciphertext hash, node peer key, and big-endian size:u32.
 void marshal_account_response_metadata(
     uint8_t out[ACCOUNT_RESPONSE_METADATA_SIZE],
     const AccountResponseMetadata* metadata

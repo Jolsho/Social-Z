@@ -11,12 +11,14 @@
 #include "sz_node/fs.h"
 #include "sz_node/log.h"
 #include "sz_node/p2p.h"
+#include "sz_node/utils/identity.h"
+#include "sz_node/utils/path.hpp"
 #include <cstdio>
 #include <cstring>
+#include <sodium.h>
 
 #ifdef SZ_NODE_HTTP
 #include "sz_node/http.h"
-#include <sodium.h>
 #endif
 
 int main(int argc, char** argv) {
@@ -34,15 +36,29 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+    auto identity_dir = config.data_dir.empty() ? PATHS.config_dir
+                                                : std::filesystem::path(config.data_dir);
+    std::error_code directory_error;
+    std::filesystem::create_directories(identity_dir, directory_error);
+    KeyPair identity{};
+    if (directory_error || sodium_init() < 0 ||
+        !load_node_identity(identity, (identity_dir / "keys").c_str())) {
+        std::fprintf(stderr, "Could not load the node identity\n");
+        return 1;
+    }
+    config.fs.peer_key = identity.pub;
+
     SZT* szt = new_sz();
     if (!szt) {
+        sodium_memzero(&identity, sizeof(identity));
         std::fprintf(stderr, "Could not initialize the node\n");
         return 1;
     }
 
 #ifdef SZ_NODE_HTTP
-    if (config.http_enabled && (sodium_init() < 0 || stop_on_signal(szt) != 0)) {
+    if (config.http_enabled && stop_on_signal(szt) != 0) {
         std::fprintf(stderr, "Could not initialize crypto or shutdown signals\n");
+        sodium_memzero(&identity, sizeof(identity));
         delete_sz(szt);
         return 1;
     }
@@ -55,7 +71,7 @@ int main(int argc, char** argv) {
     ActorConfig conf = default_actor_config(ACTOR_DB, config.http_enabled ? 64 : 256);
     DBConfig db_conf{};
     LogConfig log_conf{};
-    P2PConfig p2p_conf{};
+    P2PConfig p2p_conf{.identity = &identity};
 
     if (!config.http_enabled) {
         db = start_db(new_actor(szt, &conf), &db_conf);
@@ -74,6 +90,7 @@ int main(int argc, char** argv) {
         conf.id = ACTOR_P2P;
         p2p = start_p2p(new_actor(szt, &conf), &p2p_conf);
     }
+    sodium_memzero(&identity, sizeof(identity));
 
 #ifdef SZ_NODE_HTTP
     if (config.http_enabled && fs) {

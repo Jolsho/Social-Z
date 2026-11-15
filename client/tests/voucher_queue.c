@@ -87,6 +87,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         assert(hash_is_equal(&packet.feed.contact_hash, &contact_hash));
         assert(hash_is_equal(&packet.voucher.permission_hash, &feed_hash));
         assert(hash_is_equal(&packet.voucher.package_hash, &package_hash));
+        assert(memcmp(packet.voucher.source_peer_key.b, cli->node_peer_key.b, KEY_SIZE) == 0);
         assert(packet.voucher.package_size == 65536 && packet.voucher.expires_at == 1000);
 
         // Real recipient keys must open every voucher, including across batch/page boundaries.
@@ -145,6 +146,7 @@ static struct Client* setup(VoucherQueue* queue, uint8_t post[POST_SIZE]) {
     struct Client* cli = init_client(0);
     assert(cli && new_keypair(&cli->keys) == 0);
     cli->logged_in = true;
+    cli->node_peer_key = (Key){{37}};
     cli->contacts.contacts = calloc(2, sizeof(Contact));
     cli->contacts.size = 2;
     assert(cli->contacts.contacts);
@@ -426,6 +428,7 @@ static void failed_setup_and_preparation(void) {
     assert(vouchers_queue(cli, &queue, &feed_id, post, 65536, 1000,
                           completed, &host) == CLIENT_ERR);
     cli->logged_in = true;
+    cli->node_peer_key = (Key){{37}};
     assert(!host.callbacks && !host.begins && !queue.ready);
     assert(vouchers_queue(cli, &queue, &feed_id, post, 65536, 1000,
                           completed, &host) == CLIENT_OK);

@@ -49,6 +49,7 @@ static void reply_metadata(uint8_t reply[ACCOUNT_RESPONSE_METADATA_SIZE], const 
     AccountResponseMetadata metadata = {
         .account = *account,
         .hash = blob_hash(bytes),
+        .peer_key = {{37}},
         .size = ENCRYPTED_ACCOUNT_HEADER_SIZE,
     };
     marshal_account_response_metadata(reply, &metadata);
@@ -313,6 +314,8 @@ static void finish_login(Host* host) {
     }
     finish_contacts(host);
     assert(client_is_logged_in(host->cli));
+    const Key peer = {{37}};
+    assert(memcmp(host->cli->node_peer_key.b, peer.b, KEY_SIZE) == 0);
     assert(host->cli->contacts.size == 3);
     assert(host->cli->contacts.contacts[0].page_number == 1);
     assert(host->cli->feeds.directory.size == 2);

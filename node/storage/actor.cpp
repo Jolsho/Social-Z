@@ -62,6 +62,8 @@ StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
         return;
     }
 
+    blobs_.peer_key = conf->peer_key;
+
     size_t cap = conf->msgs_cap ? conf->msgs_cap : chans_->events_size;
     buffers_ = new_buffer_store(nullptr);
     db_ = new_lmdb(database.c_str(), conf->map_size);

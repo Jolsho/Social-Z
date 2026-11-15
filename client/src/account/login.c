@@ -299,6 +299,7 @@ int login_handle_response(
             cli->keys = login->keys;
             memcpy(cli->account_key_envelope, login->key_envelope, ACCOUNT_KEY_ENVELOPE_SIZE);
             memcpy(cli->username, login->username, sizeof(cli->username));
+            cli->node_peer_key = login->metadata.peer_key;
             cli->logged_in = true;
             goto done;
         }

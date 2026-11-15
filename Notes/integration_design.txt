@@ -1,5 +1,5 @@
 CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-11-13.
+Updated 2026-11-15.
 
 This is the current shared plan, not a work log.
 AGREED describes settled behavior.
@@ -16,7 +16,8 @@ GOAL AND SCOPE
     Both use FS for storage and reuse shared codecs where the operations match.
     Remove the DB actor after replacing its remaining responsibilities.
     FS may retain its own local index; ledger internals remain outside this upgrade.
-    Each user has one home node, and a node may host many users.
+    Each user has one home node for incoming delivery. A node may host many users.
+    A sender may store package copies on multiple nodes.
     Support users on the same node and on different nodes.
     Home-node migration and historical-post delivery to new recipients are deferred.
     No deployed compatibility or data migration is required.
@@ -107,7 +108,7 @@ AGREED: HOST BOUNDARY AND OWNERSHIP
 
 
 AGREED: ACCOUNT AND KEYS
-    The username request returns account identity, ciphertext hash/size, then raw encrypted header bytes.
+    The username request returns account identity, ciphertext hash/size, and node peer key before the encrypted header bytes.
     No second client hash-fetch request is required.
     Passwords and secret keys never go to the node.
     Derive the unlock key locally using the envelope's bounded Argon2id parameters.
@@ -124,6 +125,17 @@ AGREED: ACCOUNT AND KEYS
     Username lookup resolves the owner and reads that fixed slot.
     account_header_put snapshots updated fields; its caller installs them only after acknowledgement.
     Local credential storage, registration, recovery, and password-change publication remain unfinished.
+
+
+PROPOSED: MULTI-NODE ACCOUNTS (DEFERRED)
+    Keep a private list of enrolled node peer keys in the encrypted account header.
+    Add a node after it confirms enrollment of the account public key.
+    The client may distribute its data across enrolled nodes or keep identical copies on several.
+    A post entry could carry the storage peer key for later package reads.
+    Explore logging into multiple enrolled nodes with the same account key.
+    The client could pull ready vouchers and notifications from each connected node.
+    Each node enforces its own enrollment. The current delivery design uses the Ledger home node.
+    Account synchronization, replica selection, and merging notifications across nodes remain open.
 
 
 AGREED: FEEDS AND PACKAGES
@@ -478,7 +490,7 @@ PERMISSIONS AND VOUCHERS
     Keep feed-specific routing private; the receiving client checks it against the decrypted permission.
     Its encrypted subsection contains only the package key, encrypted with the recipient's shared key.
     The canonical record is version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
-    package_size:u64, expires_at:u64, permission_hash:32, encrypted_key:73, and signature:64.
+    package_size:u64, expires_at:u64, permission_hash:32, source_peer_key:32, encrypted_key:73, and signature:64.
     Integers are big-endian; size counts ciphertext bytes and expiry uses UTC seconds.
     hash_voucher signs the "sz/voucher" domain and all encoded fields except the signature.
     Vouchers do not duplicate creation time or blob count from the package header.
@@ -521,7 +533,7 @@ AGREED: INCOMING FEED DELIVERY
     Invitations and replies remain in the user-facing inbox.
     Client VoucherInbox owns loaded VoucherPage values independently of the message inbox.
     Each page owns decoded VoucherSubmission packets, preserving full CONTACT, FEED permission, and signed voucher.
-    Packets reuse the outgoing batch format: 138 + 309 + 285 = 732 bytes, with no outer kind or read byte.
+    Packets reuse the outgoing batch format: 138 + 309 + 317 = 764 bytes, with no outer kind or read byte.
     VOUCHER_INBOX_GET=11 pulls only ready vouchers, using the existing signed GET fields and reply envelope.
     Reuse the 22-byte block header and newest-first block cursor; require complete packets within the declared payload.
     voucher_inbox_get_page accumulates one packet in a pooled buffer, allocates the exact decoded count, and installs only complete pages.
@@ -562,7 +574,15 @@ AGREED: INCOMING FEED DELIVERY
     A failed save stops the scan and retains staging. Retry pending acknowledgements before retrying that save.
     Client voucher processing no longer submits a fetch batch or waits for transfer completions before saving a feed.
     The callable client pass is implemented. Periodic pulls and node ready filtering/ACK remain unwired.
-    Expected source, ciphertext hash, size, and signed expiry come from the vouchers.
+    The voucher carries one source peer public key in its signed public fields.
+    The voucher names the node that holds the package copy, even when another node forwards the offer.
+    Issue the voucher after the named source confirms it stored the package.
+    A sender can upload identical ciphertext to several nodes and choose one source per recipient.
+    All copies keep the same package hash and package key. Automatic fallback across copies is deferred.
+    Ledger still resolves the recipient's home node. FEED permissions keep their existing format.
+    Login retains the node peer key from the account response metadata.
+    The voucher queue snapshots that key for packages published to the logged-in node.
+    Expected source, ciphertext hash, size, and signed expiry come from the voucher.
     The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
     Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.
     Hash matching establishes integrity, not account identity or permission to mutate another user's namespace.
@@ -631,7 +651,7 @@ PROPOSED: PUBLICATION AND REDEMPTION
     Fill public voucher fields in the recipient loop and call seal_voucher directly; no extra preparation wrapper is needed.
     Retries reuse the exact sealed voucher bytes rather than encrypting and signing them again.
     Queue outgoing vouchers on the sender's own node in batches of at most 64 packets.
-    Request kind QUEUE_VOUCHERS=8 carries owner:32, count:u32, then count fixed 732-byte packets and signature:64.
+    Request kind QUEUE_VOUCHERS=8 carries owner:32, count:u32, then count fixed 764-byte packets and signature:64.
     Each packet carries the full CONTACT permission, FEED permission, and signed voucher.
     Sign H("sz/voucher-batch" || canonical request header || every packet), excluding NUL and final signature.
     The sender node verifies the batch signature for a registered local account and applies queue limits.
@@ -749,16 +769,16 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     A lost reply leaves the offer queued. Retry the exact bytes.
     At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
     Check both registry keys and the FEED permission's signed CONTACT parent binding.
-    FS admission stores the authenticated source node key and the full packet in LMDB.
+    FS admission currently stores the authenticated forwarding node key and the full packet in LMDB.
     Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
     The admission handler is wired to an internal P2P actor message. Peer forwarding remains unwired.
-    Before forwarding to FS, bind the authenticated source node to the voucher sender's home node.
+    Before forwarding to FS, bind the authenticated forwarding node to the voucher sender's home node.
     Check that binding through the Ledger lookup used for peer delivery.
     Share admission rules for same-node and cross-node delivery.
     Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
 
     4. Redeem into the existing blob store.
-    Define a bounded peer transfer tied to the accepted voucher and the expected source peer.
+    Define a bounded peer transfer tied to the accepted voucher and its signed source peer key.
     The sender reads H(package_hash || sender_public_key).
     The recipient stages bytes for H(package_hash || recipient_public_key).
     Reuse the blob store's reservations, staged writes, exact size/hash checks, and commit behavior.

@@ -19,6 +19,7 @@ typedef struct FSConfig {
     uint64_t    allotted_space;
     const char* data_dir; // Optional base directory. NULL uses the node's normal data path.
     uint64_t    max_put_bytes; // Zero uses the 8 GiB default.
+    Key         peer_key; // Public identity returned in account responses.
 } FSConfig;
 
 typedef enum FSAccountEnrollResult {

@@ -66,9 +66,10 @@ These are login request bodies for the host to route through its transport.
 The generic node operation framing is still separate work.
 
 Account request: version:u16=1, operation:u16=1, username_length:u16, username bytes.
-Response metadata: version:u16=1, operation:u16=1, account_key:32, blob_hash:32, blob_size:u32.
-The metadata is exactly 72 bytes and requires blob_size=238.
-The raw encrypted header follows immediately, for a total response body of 310 bytes.
+Response metadata: version:u16=1, operation:u16=1, account_key:32, blob_hash:32, node_peer_key:32, blob_size:u32.
+The metadata is exactly 104 bytes and requires blob_size=238.
+The raw encrypted header follows immediately, for a total response body of 342 bytes.
+Successful login retains the node peer key for vouchers served by that node.
 The client checks the ciphertext hash before attempting to decrypt the header.
 
 Usernames are passed through unchanged and limited to 64 bytes.

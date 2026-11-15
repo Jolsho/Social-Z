@@ -107,7 +107,7 @@ BlobReply admit_voucher_offer(
         status = VOUCHER_OFFER_RETRY;
     } else if (parse_voucher_submission(&offer, bytes, VOUCHER_SUBMISSION_SIZE) > 0) {
         const Voucher& voucher = offer.voucher;
-        if (accounts.by_key.contains(voucher.recipient) &&
+        if (accounts.by_key.contains(voucher.recipient) && !key_is_zero(&voucher.source_peer_key) &&
             voucher.package_size && voucher.package_size <= max_blob_size &&
             voucher.expires_at > static_cast<uint64_t>(now) &&
             offer.contact.giver == voucher.recipient && offer.feed.giver == voucher.recipient &&

@@ -290,7 +290,8 @@ static std::optional<BlobReply> begin_blob(
         }
 
         AccountResponseMetadata metadata{
-            .account = blob.owner, .hash = session.hash, .size = ENCRYPTED_ACCOUNT_HEADER_SIZE,
+            .account = blob.owner, .hash = session.hash, .peer_key = store.peer_key,
+            .size = ENCRYPTED_ACCOUNT_HEADER_SIZE,
         };
         marshal_account_response_metadata(body->b, &metadata);
         vec_grow_by(body, ACCOUNT_RESPONSE_SIZE);

@@ -22,6 +22,7 @@ typedef struct P2PConfig {
 
     size_t      wave;
     size_t      broad_msgs; 
+    const KeyPair* identity; // Optional startup identity, copied before start_p2p returns.
 } P2PConfig;
 
 ActorThread* start_p2p(Actor* actor, P2PConfig* conf);

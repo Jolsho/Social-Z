@@ -75,7 +75,7 @@ Sending reuses inbox_send_request, the same begin/write/end bridge used by page 
 
 Client.voucher_inbox owns a separate VoucherInbox vector of loaded VoucherPage values.
 Each page holds block metadata and an owned array of VoucherSubmission packets, newest first.
-Packets contain CONTACT permission:138, FEED permission:309, and signed voucher:285, totaling 732 bytes.
+Packets contain CONTACT permission:138, FEED permission:309, and signed voucher:317, totaling 764 bytes.
 There is no outer message kind or read flag; the signed voucher keeps its existing format and wrapped key.
 The same packets are already used in outgoing voucher batches.
 
@@ -87,8 +87,8 @@ VoucherInbox.request serializes voucher-page changes independently of Inbox.requ
 A voucher fetch can remain active while the message inbox fetches or updates a read flag.
 
 One VoucherPageLoad tracks the reply, block header, and packet stages.
-A pooled fragment buffer accumulates at most one 732-byte packet; host slices are never retained.
-The block's payload must be a multiple of 732; its exact packet count determines one decoded-array allocation.
+A pooled fragment buffer accumulates at most one 764-byte packet; host slices are never retained.
+The block's payload must be a multiple of 764; its exact packet count determines one decoded-array allocation.
 Packets are copied into staging immediately, without accumulating the complete encoded page.
 Only a complete page is installed; a failed refresh preserves the previous page.
 The callback and cancellation rules match inbox_get_page, returning a borrowed VoucherPage on success.

@@ -26,6 +26,7 @@ typedef struct VoucherQueue {
 
     HashT package_hash;
     Key package_key;
+    Key source_peer_key;
     uint64_t package_size, expires_at;
     Buffer batch; // Owned pooled snapshot; failure/retry preserves the exact signed bytes.
     uint32_t batch_count;
@@ -41,7 +42,7 @@ typedef struct VoucherQueue {
 // Queue vouchers after post_publish succeeds; this does not upload packages or alter the feed.
 // Load the selected feed's complete recipient range with recipient_list_get before calling.
 // Permissions are trusted admission-time state; no per-voucher verification or body decryption occurs.
-// Copies post fields. Caller chooses future UTC expiry; package_size counts prepared ciphertext bytes.
+// Copies post fields and the logged-in node key. The package must be stored on that node. Caller chooses future UTC expiry; package_size counts prepared ciphertext bytes.
 // Start zeroed, keep state stable, and serialize contact/feed/recipient edits through retries/destruction.
 // CLIENT_OK queues work; polling seals and signs at most one 64-packet batch per step.
 // ready runs once per attempt: DONE means all batches durably queued on our node, including an empty list.

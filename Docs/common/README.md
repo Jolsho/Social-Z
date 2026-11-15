@@ -32,7 +32,7 @@ marshal_perm() requires space for the selected kind and returns the bytes writte
 unmarshal_perm() consumes one permission prefix and returns its length, leaving trailing message fields for the caller.
 unmarshal_perm() leaves its output unchanged on failure.
 
-Vouchers use a fixed 285-byte signed record.
+Vouchers use a fixed 317-byte signed record.
 Its public prefix is version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
 package_size:u64, expires_at:u64, and permission_hash:32.
 Both integers are big-endian; size counts package ciphertext bytes and expiry uses UTC seconds.
@@ -99,7 +99,7 @@ Paged replies emit messages newest first by node admission order, independent of
 Existing account/contact/node quotas still apply, including every repeated authorization copy.
 
 The separate voucher inbox uses the same block header and newest-first cursor scheme.
-Its payload contains fixed 732-byte VoucherSubmission packets: CONTACT:138, FEED:309, signed voucher:285.
+Its payload contains fixed 764-byte VoucherSubmission packets: CONTACT:138, FEED:309, signed voucher:317.
 There is no outer message kind or read flag; a block must contain only complete packets.
 marshal_voucher_submission() and parse_voucher_submission() are reused from the outgoing batch format.
 The recipient node must validate both permissions, their parent binding, and the signed voucher before admission.
@@ -160,11 +160,11 @@ Batch parsing copies hashes into caller-provided storage; signature verification
 They submit actual packets to the sender's own node, separate from the older voucher-hash publication request.
 The 40-byte header contains version:u16=1, kind:u16=8, owner:32, and count:u32, all integers big-endian.
 Follow it with 1 to 64 packets and one 64-byte batch signature.
-Each 732-byte packet contains the full CONTACT permission, FEED permission, and signed voucher, in that order.
-The maximum signed batch occupies 46,952 bytes; it does not contain package bytes or an unwrapped package key.
+Each 764-byte packet contains the full CONTACT permission, FEED permission, and signed voucher, in that order.
+The maximum signed batch occupies 49,000 bytes; it does not contain package bytes or an unwrapped package key.
 marshal_voucher_batch_request() writes the header; marshal_voucher_submission() writes one packet.
 Pass only the header to parse_request(), then consume exactly count packets and the batch signature.
-parse_voucher_submission() copies one packet and returns 732, zero for incomplete input, or -1 for malformed fields.
+parse_voucher_submission() copies one packet and returns 764, zero for incomplete input, or -1 for malformed fields.
 It can consume a packet prefix while leaving later packets untouched.
 No pointers into host buffers survive parsing, and no whole array of decoded packets is required.
 

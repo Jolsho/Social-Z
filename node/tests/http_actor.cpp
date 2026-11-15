@@ -496,6 +496,15 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(parse_blob_put_response(
         &status, reinterpret_cast<const uint8_t*>(stored.data() + stored.size() - BLOB_PUT_RESPONSE_SIZE),
         BLOB_PUT_RESPONSE_SIZE) == 0 && status == BLOB_PUT_STORED);
+
+    auto first_login = lookup_account(port, "alice");
+    size_t first_header = first_login.find("\r\n\r\n");
+    assert(first_header != std::string::npos);
+    AccountResponseMetadata first_metadata;
+    assert(parse_account_response_metadata(
+        &first_metadata, reinterpret_cast<const uint8_t*>(first_login.data() + first_header + 4),
+        ACCOUNT_RESPONSE_METADATA_SIZE
+    ) == 0);
     stop_node_process(child);
     assert(permission_registered(data_dir, owner.pub, permissions[0]));
     assert(permission_registered(data_dir, owner.pub, permissions[1]));
@@ -525,6 +534,9 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(parse_account_response_metadata(
         &metadata, reinterpret_cast<const uint8_t*>(body.data()), ACCOUNT_RESPONSE_METADATA_SIZE) == 0);
     assert(memcmp(metadata.account.b, owner.pub.b, KEY_SIZE) == 0);
+    Key zero{};
+    assert(memcmp(metadata.peer_key.b, zero.b, KEY_SIZE) != 0);
+    assert(memcmp(metadata.peer_key.b, first_metadata.peer_key.b, KEY_SIZE) == 0);
     assert(metadata.size == ciphertext.size() && body.substr(ACCOUNT_RESPONSE_METADATA_SIZE) == ciphertext);
     Hasher hasher = new_hasher();
     hash_update(&hasher, reinterpret_cast<const uint8_t*>(ciphertext.data()), ciphertext.size());

@@ -55,7 +55,8 @@ static int prepare_voucher_batch(struct Client* cli, VoucherQueue* queue) {
             .contact = queue->contact->received_permission,
             .feed = recipient->permissions[permission_index],
             .voucher = {.recipient = recipient->public_key, .package_hash = queue->package_hash,
-                .package_size = queue->package_size, .expires_at = queue->expires_at},
+                .package_size = queue->package_size, .expires_at = queue->expires_at,
+                .source_peer_key = queue->source_peer_key},
         };
         packet.voucher.permission_hash = hash_perm(&packet.feed);
         if (seal_voucher(&packet.voucher, &cli->keys, &queue->package_key,
@@ -195,7 +196,8 @@ int vouchers_queue(
 ) {
     assert(!queue->ready && ready);
     if (!cli->logged_in || !package_size || package_size > SZ_PACKAGE_CIPHERTEXT_MAX ||
-        !expires_at || memcmp(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE) != 0) {
+        !expires_at || key_is_zero(&cli->node_peer_key) ||
+        memcmp(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE) != 0) {
         return CLIENT_ERR;
     }
     Feed* feed = feed_collection_find(&cli->feeds, feed_id);
@@ -206,6 +208,7 @@ int vouchers_queue(
     queue->recipients = &feed->recipients;
     memcpy(queue->package_hash.b, post + POST_PACKAGE_HASH_OFFSET, HASH_SIZE);
     memcpy(queue->package_key.b, post + POST_PACKAGE_KEY_OFFSET, KEY_SIZE);
+    queue->source_peer_key = cli->node_peer_key;
     queue->package_size = package_size;
     queue->expires_at = expires_at;
     queue->ready = ready;

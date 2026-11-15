@@ -57,13 +57,15 @@ static void account_responses(void) {
     AccountResponseMetadata metadata = {.size = 0x01020304};
     memset(metadata.account.b, 0xaa, KEY_SIZE);
     memset(metadata.hash.b, 0xbb, HASH_SIZE);
+    memset(metadata.peer_key.b, 0xcc, KEY_SIZE);
     uint8_t bytes[ACCOUNT_RESPONSE_METADATA_SIZE + 1];
     marshal_account_response_metadata(bytes, &metadata);
     assert(bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 1);
     assert(memcmp(bytes + 4, metadata.account.b, KEY_SIZE) == 0);
     assert(memcmp(bytes + 36, metadata.hash.b, HASH_SIZE) == 0);
     const uint8_t size_bytes[] = {1, 2, 3, 4};
-    assert(memcmp(bytes + 68, size_bytes, sizeof(size_bytes)) == 0);
+    assert(memcmp(bytes + 68, metadata.peer_key.b, KEY_SIZE) == 0);
+    assert(memcmp(bytes + 68 + KEY_SIZE, size_bytes, sizeof(size_bytes)) == 0);
 
     AccountResponseMetadata parsed = {0};
     assert(parse_account_response_metadata(&parsed, bytes, ACCOUNT_RESPONSE_METADATA_SIZE) == 0);
@@ -79,7 +81,7 @@ static void account_responses(void) {
     bytes[1] = 2;
     assert(parse_account_response_metadata(&parsed, bytes, ACCOUNT_RESPONSE_METADATA_SIZE) == -1);
     bytes[1] = 1;
-    memset(bytes + 68, 0, 4);
+    memset(bytes + 68 + KEY_SIZE, 0, 4);
     assert(parse_account_response_metadata(&parsed, bytes, ACCOUNT_RESPONSE_METADATA_SIZE) == -1);
     assert(memcmp(&parsed, &metadata, sizeof(metadata)) == 0);
 }

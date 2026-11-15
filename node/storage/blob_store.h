@@ -38,6 +38,7 @@ struct BlobSession {
 
 struct BlobStore {
     std::string root;
+    Key peer_key{};
     int dir_fd = -1;
     size_t session_limit = 0;
     uint64_t byte_limit = 0;

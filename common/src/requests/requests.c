@@ -306,7 +306,8 @@ void marshal_account_response_metadata(
     write_uint(out + 2, REQUEST_ACCOUNT, 2);
     memcpy(out + 4, metadata->account.b, KEY_SIZE);
     memcpy(out + 36, metadata->hash.b, HASH_SIZE);
-    write_uint(out + 68, metadata->size, 4);
+    memcpy(out + 68, metadata->peer_key.b, KEY_SIZE);
+    write_uint(out + 68 + KEY_SIZE, metadata->size, 4);
 }
 
 int parse_account_response_metadata(
@@ -316,14 +317,15 @@ int parse_account_response_metadata(
 ) {
     if (!out || !bytes || size != ACCOUNT_RESPONSE_METADATA_SIZE ||
         read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != REQUEST_ACCOUNT ||
-        read_uint(bytes + 68, 4) == 0) {
+        read_uint(bytes + 68 + KEY_SIZE, 4) == 0) {
         return -1;
     }
 
     memcpy(out->account.b, bytes + 4, KEY_SIZE);
     memcpy(out->hash.b, bytes + 36, HASH_SIZE);
 
-    out->size = read_uint(bytes + 68, 4);
+    memcpy(out->peer_key.b, bytes + 68, KEY_SIZE);
+    out->size = read_uint(bytes + 68 + KEY_SIZE, 4);
 
     return 0;
 }

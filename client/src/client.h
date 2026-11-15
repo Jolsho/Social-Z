@@ -40,6 +40,7 @@ struct Client {
     // Preserve the password-wrapped key for header updates without retaining unlock credentials.
     uint8_t         account_key_envelope[ACCOUNT_KEY_ENVELOPE_SIZE];
     char            username[ACCOUNT_USERNAME_MAX + 1];
+    Key             node_peer_key;
     bool            logged_in;
     ContextID       login_id;
 

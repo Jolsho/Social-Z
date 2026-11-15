@@ -35,7 +35,7 @@ endif()
 
 ## CORE ##################################
 
-file(GLOB RUNTIME_SRCS CONFIGURE_DEPENDS "runtime/*.c")
+file(GLOB RUNTIME_SRCS CONFIGURE_DEPENDS "runtime/*.c" "runtime/*.cpp")
 file(GLOB UTIL_SRCS CONFIGURE_DEPENDS "utils/src/*.c")
 
 add_library(node STATIC ${RUNTIME_SRCS} ${UTIL_SRCS})
@@ -105,6 +105,7 @@ install(TARGETS node
 if(EXECUTABLE)
     add_executable(sz_exec main.cpp config.cpp)
 
+    target_include_directories(sz_exec PRIVATE utils/include)
     target_link_libraries(sz_exec PRIVATE common node)
     if(HTTP)
         target_compile_definitions(sz_exec PRIVATE SZ_NODE_HTTP)

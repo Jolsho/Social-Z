@@ -96,6 +96,7 @@ void marshal_voucher_prefix(uint8_t* out, const Voucher* voucher) {
         out[115 - i] = (uint8_t)(voucher->expires_at >> (8 * i));
     }
     memcpy(out + 116, voucher->permission_hash.b, HASH_SIZE);
+    memcpy(out + 148, voucher->source_peer_key.b, KEY_SIZE);
 }
 
 size_t marshal_voucher(uint8_t* out, const Voucher* voucher) {
@@ -124,6 +125,7 @@ size_t unmarshal_voucher(const uint8_t* bytes, size_t size, Voucher* voucher) {
         parsed.expires_at = (parsed.expires_at << 8) | bytes[108 + i];
     }
     memcpy(parsed.permission_hash.b, bytes + 116, HASH_SIZE);
+    memcpy(parsed.source_peer_key.b, bytes + 148, KEY_SIZE);
     memcpy(parsed.encrypted_key, bytes + VOUCHER_PREFIX_SIZE, VOUCHER_KEY_SIZE);
     memcpy(parsed.signature.b, bytes + VOUCHER_PREFIX_SIZE + VOUCHER_KEY_SIZE, SIGNATURE_SIZE);
     *voucher = parsed;

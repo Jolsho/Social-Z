@@ -291,6 +291,7 @@ static void check_incoming_offer(
     Voucher& voucher = offer.voucher;
     voucher.sender = sender.pub;
     voucher.recipient = recipient.pub;
+    voucher.source_peer_key = {{2}};
     voucher.package_size = 4096;
     voucher.expires_at = 4000000000ULL;
     voucher.permission_hash = hashes[1];
