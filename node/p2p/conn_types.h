@@ -7,7 +7,7 @@
 #pragma once
 #include "sz_common/codec.h"
 #include "pkt.h"
-#include "sz_node/utils/lru.hpp"
+#include <chrono>
 #include <deque>
 
 namespace  conn {
@@ -30,13 +30,13 @@ struct ConnKeys {
 };
 
 struct Connection {
-    int         fd_;
+    int         fd_ = -1;
     uint32_t    events_;
 
     ConnID          id_;
 
-    uint8_t         version_;
-    conn::Status    status_;
+    uint8_t         version_ = 1;
+    conn::Status    status_ = conn::Status::Dead;
     uint8_t         failure_count_;
 
     ConnKeys        keys_;
@@ -46,5 +46,5 @@ struct Connection {
     Packet      wpkt_;
     Packet      rpkt_;
 
-    ConnNode*   lru_node_;
+    std::chrono::steady_clock::time_point deadline_;
 };

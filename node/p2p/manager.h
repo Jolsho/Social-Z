@@ -9,15 +9,15 @@
 #include "conn_types.h"
 #include "citizens.h"
 #include "messenger.h"
-#include "ids.hpp"
 #include "sz_node/utils/accumulator.h"
+#include <array>
 
 
 static constexpr size_t MAX_CONNECTIONS     = 32;
 static constexpr size_t CONNECTION_TIMEOUT  = 20;
 static constexpr size_t NEGOTIATION_TIMEOUT = 5;
 
-class P2P : public Ids {
+class P2P {
     P2PConfig conf_;
 
 public:
@@ -29,39 +29,35 @@ public:
     BufferStore*        buffers_;
 
     // TCP SERVER
-    int                                             listen_fd_;
+    int                                             listen_fd_ = -1;
     KeyPair                                         keys_;
-    std::vector<Connection>                         connections_;
+    std::array<Connection, MAX_CONNECTIONS + 1>     connections_{};
     std::unordered_map<Key, ConnID, KeyHash>        key_to_conn_;
-    std::unordered_map<int, ConnID>                 sock_ids_;
     CitizenMap                                      citizens_;
-
-    ConnLRU<MAX_CONNECTIONS, CONNECTION_TIMEOUT>    lru_;
-
-    std::deque<std::pair<ConnID, time_t>>    negotiating_timeouts_;
 
     MsgBuffer*  free_out_msgs_;
     MsgBuffer*  in_msgs_;
+    EventBuffer* events_;
 
 
 
     P2P(Actor* chan, P2PConfig* conf) :
-        Ids(MAX_CONNECTIONS),
         conf_(*conf),
         messenger_(conf->wave, conf->broad_msgs),
         chans_(chan)
     {
-        buffers_ = new_buffer_store(NULL);
-        connections_.reserve(MAX_CONNECTIONS);
-        sock_ids_.reserve(MAX_CONNECTIONS);
-
-        static constexpr time_t LOG_FLUSH_INTERVAL = 500; // ms
-        logr_ = new LogAccumulator{"P2P", LOG_FLUSH_INTERVAL, ACTOR_P2P};
+        buffers_ = new_buffer_store(nullptr);
+        logr_ = buffers_ ? new_accumulator("P2P", 1, buffers_, ACTOR_P2P) : nullptr;
+        size_t capacity = conf_.msgs_cap ? conf_.msgs_cap : MAX_CONNECTIONS;
+        in_msgs_ = new_msg_buffer(capacity);
+        free_out_msgs_ = new_msg_buffer(capacity);
+        events_ = new_event_buffer(MAX_CONNECTIONS + 1);
     }
 
+    ~P2P();
     void poll_loop();
+    bool poll_once(int timeout_ms);
     int start_server();
-    void shutdown();
 
 
     // KINDA PRIVATE

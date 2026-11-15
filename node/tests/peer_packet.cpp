@@ -8,6 +8,7 @@
 #include "sz_common/requests/voucher_batch.h"
 #include "sz_node/sz.h"
 #include <cassert>
+#include <netinet/in.h>
 #include <sodium.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -178,11 +179,83 @@ static void handshake_over_socket() {
 
     close(sockets[0]);
     close(sockets[1]);
-    delete_buffer_store(client.buffers_);
-    delete_buffer_store(server.buffers_);
-    delete client.logr_;
-    delete server.logr_;
     delete_sz(node);
+}
+
+static void handshake_over_tcp() {
+    SZT* client_node = new_sz();
+    SZT* server_node = new_sz();
+    assert(client_node && server_node);
+    ActorConfig actor_config = default_actor_config(ACTOR_P2P, 8);
+    Actor* client_actor = new_actor(client_node, &actor_config);
+    Actor* server_actor = new_actor(server_node, &actor_config);
+    assert(client_actor && server_actor);
+
+    KeyPair client_key, server_key;
+    assert(new_keypair(&client_key) == 0 && new_keypair(&server_key) == 0);
+    P2PConfig client_config{.ip = "127.0.0.1", .identity = &client_key};
+    P2PConfig server_config{.ip = "127.0.0.1", .identity = &server_key};
+    {
+        P2P client(client_actor, &client_config), server(server_actor, &server_config);
+        assert(client.start_server() == 0 && server.start_server() == 0);
+        sockaddr_in address{};
+        socklen_t size = sizeof(address);
+        assert(getsockname(server.listen_fd_, reinterpret_cast<sockaddr*>(&address), &size) == 0);
+        Citizen destination{};
+        memcpy(destination.ip_v4, "127.0.0.1", sizeof("127.0.0.1"));
+        destination.port_ = ntohs(address.sin_port);
+        client.citizens_.map_.emplace(server_key.pub, destination);
+        server.citizens_.map_.emplace(client_key.pub, Citizen{});
+
+        for (int round = 0; round < 2; ++round) {
+            ConnID id;
+            assert(!client.connect(server_key.pub, &id) && id == 1);
+            Connection& sender = client.connections_[id];
+            Connection& receiver = server.connections_[1];
+            for (int i = 0; i < 32 && sender.status_ != conn::Status::Live; ++i) {
+                assert(client.poll_once(10) && server.poll_once(10));
+            }
+            assert(sender.status_ == conn::Status::Live && receiver.status_ == conn::Status::Live);
+            assert(receiver.keys_.remote_auth_ == client_key.pub);
+
+            // Stage one application packet after negotiation, then let both poll loops handle it.
+            uint8_t body[] = {3, 8, 13};
+            Packet& packet = sender.wpkt_;
+            packet.buff_ = grab_buff(client.buffers_, sizeof(body));
+            assert(packet.buff_ && vec_write(packet.buff_, body, sizeof(body)));
+            packet.set_len(sizeof(body));
+            packet.set_code(PEER_VOUCHER_OFFER);
+            packet.set_too(ACTOR_FS);
+            assert(packet.encrypt_body(sender.keys_.tx_) == 0);
+            assert(!conn::enable_epollout(sender, client_actor));
+            assert(client.poll_once(10) && server.poll_once(10));
+
+            MsgBuffer* free = new_msg_buffer(4);
+            MsgBuffer* outgoing = new_msg_buffer(4);
+            assert(free && outgoing);
+            for (int i = 0; i < 32 && !poll_actor_main_loop(server_actor, free, outgoing); ++i) {
+                assert(client.poll_once(10) && server.poll_once(10));
+            }
+            Msg* message = consume_msg(outgoing);
+            assert(message && message->from == ACTOR_P2P && message->too == ACTOR_FS);
+            assert(message->code == PEER_VOUCHER_OFFER && message->data->len == sizeof(body));
+            assert(memcmp(message->data->b, body, sizeof(body)) == 0);
+            put_buff(server.buffers_, message->data);
+            message->data = nullptr;
+            update_actor_main_loop(server_actor, &free->cursor_, &outgoing->cursor_);
+            delete_msg_buffer(outgoing);
+            delete_msg_buffer(free);
+
+            client.remove_socket(id);
+            for (int i = 0; i < 32 && receiver.status_ != conn::Status::Dead; ++i) {
+                assert(server.poll_once(10));
+            }
+            assert(sender.status_ == conn::Status::Dead && receiver.status_ == conn::Status::Dead);
+            assert(!client.key_to_conn_.contains(server_key.pub));
+        }
+    }
+    delete_sz(server_node);
+    delete_sz(client_node);
 }
 
 int main() {
@@ -192,6 +265,7 @@ int main() {
     randombytes_buf(sender.b, KEY_SIZE);
     write_packet_parts(session);
     handshake_over_socket();
+    handshake_over_tcp();
 
     uint8_t body[VOUCHER_SUBMISSION_SIZE];
     randombytes_buf(body, sizeof(body));

@@ -15,18 +15,27 @@ LogAccumulator* new_accumulator(
     Actors from
 ) {
     LogAccumulator* la = (LogAccumulator*)malloc(sizeof(LogAccumulator));
+    if (!la) {
+        return NULL;
+    }
     la->parent_str_ = parent_str;
     la->flush_interval_ = flush_interval;
     la->buffers_ = buffs;
     la->flush_time_ = time(NULL) + la->flush_interval_;
     la->full_cap_ = 8;
     la->full_size_ = 0;
-    la->full_ = (Msg*)malloc(sizeof(Msg) * la->full_size_);
+    la->full_ = (Msg*)malloc(sizeof(Msg) * la->full_cap_);
     la->l_ = (Msg){
         .too = ACTOR_LOG, .from = from, .priority = PRIORITY_TELE,
         .data = grab_buff(buffs, BUFF_XXS),
     };
 
+    if (!la->full_ || !la->l_.data) {
+        free(la->full_);
+        put_buff(buffs, la->l_.data);
+        free(la);
+        return NULL;
+    }
     return la;
 };
 
@@ -35,12 +44,12 @@ size_t flush(LogAccumulator* l, MsgBuffer* m) {
     size_t flushed  = 0;
     if (now >= l->flush_time_) {
         l->flush_time_ = now + l->flush_interval_;
-        while (0 < l->full_size_) {
-            Msg* msg = consume_msg(m);
-            if (!msg) break;
-            *msg = *(l->full_ + l->full_size_);
+        while (flushed < l->full_size_ && msg_has_room(m, PRIORITY_TELE)) {
+            *consume_msg(m) = l->full_[flushed];
             ++flushed;
         }
+        l->full_size_ -= flushed;
+        memmove(l->full_, l->full_ + flushed, l->full_size_ * sizeof(Msg));
     }
     return flushed;
 }
@@ -50,9 +59,12 @@ void log_msg(LogAccumulator* l, const char* msg, int r, int code) {
     size_t log_size = FIXED_LOG_PART + strlen(msg);
 
     if (l->l_.data->len + log_size >= l->l_.data->cap && l->full_size_ < l->full_cap_) {
-        Msg* m = (l->full_ + (++l->full_size_));
-        *m = l->l_;
-        l->l_.data = grab_buff(l->buffers_, BUFF_M);
+        Vec* next = grab_buff(l->buffers_, BUFF_M);
+        if (!next) {
+            return;
+        }
+        l->full_[l->full_size_++] = l->l_;
+        l->l_.data = next;
     }
 
     time_t now = time(NULL);

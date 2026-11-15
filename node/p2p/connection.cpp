@@ -19,6 +19,7 @@ void conn::clear(Connection& conn) {
     memset(&conn.keys_.rx_, 0, KEY_SIZE);
     memset(&conn.keys_.tx_, 0, KEY_SIZE);
     conn.events_ = 0;
+    conn.version_ = 1;
     conn.failure_count_ = 0;
     conn.status_ = Status::Dead;
 
