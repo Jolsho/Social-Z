@@ -42,7 +42,8 @@ struct Connection {
     ConnKeys        keys_;
 
     std::deque<int> pending_ids_;
-    int          sending_id_ = -1; // Handshake packets have no messenger entry.
+    std::deque<Msg> direct_packets_;
+    int          sending_id_ = -1; // Active broadcast ID, direct packet, or handshake.
     Packet      wpkt_;
     Packet      rpkt_;
 

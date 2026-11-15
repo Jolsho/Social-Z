@@ -124,13 +124,15 @@ Error conn::write_(Connection& conn, P2P& man, int& completed_id) {
 
     while (true) {
         if (!packet.buff_) {
-            if (conn.status_ != Status::Live || conn.pending_ids_.empty()) {
+            if (conn.status_ != Status::Live ||
+                (conn.direct_packets_.empty() && conn.pending_ids_.empty())) {
                 disable_epollout(conn, man.chans_);
                 return ESUCCESS;
             }
 
-            int id = conn.pending_ids_.front();
-            const Msg& msg = man.messenger_.get_msg(id);
+            bool direct = !conn.direct_packets_.empty();
+            int id = direct ? DIRECT_PACKET_ID : conn.pending_ids_.front();
+            const Msg& msg = direct ? conn.direct_packets_.front() : man.messenger_.get_msg(id);
             if (!msg.data || !msg.data->len || msg.data->len > msg.data->cap ||
                 msg.data->len > Packet::MAX_LEN) {
                 return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Invalid outgoing peer packet"};
@@ -165,10 +167,12 @@ Error conn::write_(Connection& conn, P2P& man, int& completed_id) {
         packet.buff_ = nullptr;
         packet.wipe();
 
-        if (conn.sending_id_ >= 0) {
+        if (conn.sending_id_ != -1) {
             completed_id = conn.sending_id_;
             conn.sending_id_ = -1;
-            conn.pending_ids_.pop_front();
+            if (completed_id != DIRECT_PACKET_ID) {
+                conn.pending_ids_.pop_front();
+            }
             return ESUCCESS;
         }
     }

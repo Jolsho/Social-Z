@@ -11,6 +11,7 @@
 namespace conn {
 
 static constexpr size_t MAX_PENDING_OUT = 32;
+static constexpr int DIRECT_PACKET_ID = -2;
 Error write_(Connection& c, P2P& netman, int& completed_id);
 // Flush an already encrypted packet. A blocked socket keeps both cursors intact.
 Error write_packet(Connection& conn, bool& complete);

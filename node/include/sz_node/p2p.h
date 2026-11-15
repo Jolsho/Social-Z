@@ -14,6 +14,12 @@ extern "C" {
 
 typedef struct P2P P2P;
 
+// Internal results on returned one-peer send buffers. Neither value is sent over the wire.
+enum {
+    P2P_SEND_COMPLETE = 131072,
+    P2P_SEND_FAILED,
+};
+
 typedef struct P2PConfig {
     size_t      msgs_cap;
     size_t      pkts_cap;

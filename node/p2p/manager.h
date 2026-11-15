@@ -65,6 +65,9 @@ public:
     ConnID add_socket(int sock_fd, const Key pubkey, bool is_inbound);
     std::optional<Error> connect(Key& pubkey, ConnID* id);
 
+    // On acceptance, P2P takes msg.data. Socket completion is independent of peer acknowledgement.
+    bool queue_peer_packet(ConnID id, Msg& msg);
+    void return_peer_packet(Msg& msg, int result);
     Error handle_msg(Msg* msg);
     void handle_error(Error e);
     Error p2p_protocols(Connection& c);

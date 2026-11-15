@@ -97,7 +97,8 @@ Error conn::ack(Connection& conn, P2P& peer) {
         return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid peer handshake reply"};
     }
 
-    if (!conn.pending_ids_.empty() && enable_epollout(conn, peer.chans_)) {
+    if ((!conn.pending_ids_.empty() || !conn.direct_packets_.empty()) &&
+        enable_epollout(conn, peer.chans_)) {
         return {-1, conn.id_, E_INTERNAL, conn.keys_.remote_auth_, "Could not start peer session"};
     }
     conn.status_ = Status::Live;

@@ -18,7 +18,8 @@
 
 ConnID P2P::add_socket(int sock_fd, const Key pubkey, bool is_inbound) {
     ConnID id = 1;
-    while (id < connections_.size() && connections_[id].status_ != conn::Status::Dead) {
+    while (id < connections_.size() &&
+           (connections_[id].status_ != conn::Status::Dead || !connections_[id].direct_packets_.empty())) {
         ++id;
     }
     if (id == connections_.size()) {
@@ -82,6 +83,7 @@ void P2P::remove_socket(ConnID id) {
     conn.wpkt_.buff_ = nullptr;
     conn.wpkt_.wipe();
 
+    // The poll loop returns direct buffers when the actor has room.
     for (const int mid: conn.pending_ids_) {
         messenger_.next(mid);
     }

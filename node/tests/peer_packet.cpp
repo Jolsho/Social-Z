@@ -218,16 +218,12 @@ static void handshake_over_tcp() {
             assert(sender.status_ == conn::Status::Live && receiver.status_ == conn::Status::Live);
             assert(receiver.keys_.remote_auth_ == client_key.pub);
 
-            // Stage one application packet after negotiation, then let both poll loops handle it.
             uint8_t body[] = {3, 8, 13};
-            Packet& packet = sender.wpkt_;
-            packet.buff_ = grab_buff(client.buffers_, sizeof(body));
-            assert(packet.buff_ && vec_write(packet.buff_, body, sizeof(body)));
-            packet.set_len(sizeof(body));
-            packet.set_code(PEER_VOUCHER_OFFER);
-            packet.set_too(ACTOR_FS);
-            assert(packet.encrypt_body(sender.keys_.tx_) == 0);
-            assert(!conn::enable_epollout(sender, client_actor));
+            Vec* original = new_vec(sizeof(body));
+            assert(original && vec_write(original, body, sizeof(body)));
+            Msg send{.too = ACTOR_FS, .from = ACTOR_FS, .id = 99,
+                     .code = PEER_VOUCHER_OFFER, .data = original};
+            assert(client.queue_peer_packet(id, send) && !send.data);
             assert(client.poll_once(10) && server.poll_once(10));
 
             MsgBuffer* free = new_msg_buffer(4);
@@ -243,10 +239,48 @@ static void handshake_over_tcp() {
             put_buff(server.buffers_, message->data);
             message->data = nullptr;
             update_actor_main_loop(server_actor, &free->cursor_, &outgoing->cursor_);
+            assert(poll_actor_main_loop(client_actor, free, outgoing));
+            message = consume_msg(outgoing);
+            assert(message && message->is_wiped && message->too == ACTOR_FS);
+            assert(message->code == P2P_SEND_COMPLETE && message->id == 99);
+            assert(message->data == original && original->len == 0);
+            free_vec(original);
+            message->data = nullptr;
+            update_actor_main_loop(client_actor, &free->cursor_, &outgoing->cursor_);
+
+            Vec* queued[conn::MAX_PENDING_OUT];
+            for (ConnID index = 0; index < conn::MAX_PENDING_OUT; ++index) {
+                queued[index] = new_vec(sizeof(body));
+                assert(queued[index] && vec_write(queued[index], body, sizeof(body)));
+                send.data = queued[index];
+                send.id = index;
+                assert(client.queue_peer_packet(id, send) && !send.data);
+            }
+            Vec* rejected = new_vec(sizeof(body));
+            assert(rejected && vec_write(rejected, body, sizeof(body)));
+            send.data = rejected;
+            assert(!client.queue_peer_packet(id, send) && send.data == rejected);
+            free_vec(rejected);
+
+            client.remove_socket(id);
+            size_t returned = 0;
+            for (int attempt = 0; attempt < 32 && returned < conn::MAX_PENDING_OUT; ++attempt) {
+                assert(client.poll_once(0));
+                poll_actor_main_loop(client_actor, free, outgoing);
+                while ((message = consume_msg(outgoing))) {
+                    assert(message->is_wiped && message->too == ACTOR_FS);
+                    assert(message->code == P2P_SEND_FAILED && message->id == returned);
+                    assert(returned < conn::MAX_PENDING_OUT && message->data == queued[returned]);
+                    free_vec(message->data);
+                    message->data = nullptr;
+                    ++returned;
+                }
+                update_actor_main_loop(client_actor, &free->cursor_, &outgoing->cursor_);
+            }
+            assert(returned == conn::MAX_PENDING_OUT && sender.direct_packets_.empty());
             delete_msg_buffer(outgoing);
             delete_msg_buffer(free);
 
-            client.remove_socket(id);
             for (int i = 0; i < 32 && receiver.status_ != conn::Status::Dead; ++i) {
                 assert(server.poll_once(10));
             }

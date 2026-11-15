@@ -11,10 +11,57 @@
 #include "sz_common/crypto.h"
 #include "sz_node/utils/error.h"
 
+bool P2P::queue_peer_packet(ConnID id, Msg& msg) {
+    if (!id || id >= connections_.size() || msg.is_wiped || msg.owned_fd ||
+        !msg.data || !msg.data->b ||
+        !msg.data->len || msg.data->len > msg.data->cap || msg.data->len > Packet::MAX_LEN ||
+        msg.code < 0 || msg.code > INT16_MAX || msg.from >= ACTOR_COUNT ||
+        (msg.too != ACTOR_FS && msg.too != ACTOR_P2P)) {
+        return false;
+    }
+
+    Connection& conn = connections_[id];
+    if ((conn.status_ != conn::Status::Live && conn.status_ != conn::Status::CryptoAck) ||
+        conn.direct_packets_.size() >= conn::MAX_PENDING_OUT) {
+        return false;
+    }
+
+    conn.direct_packets_.push_back(msg);
+    if (conn.status_ == conn::Status::Live && !conn::is_epollout_enabled(conn) &&
+        conn::enable_epollout(conn, chans_)) {
+        conn.events_ &= ~EPOLLOUT;
+        conn.direct_packets_.pop_back();
+        return false;
+    }
+    msg.data = nullptr;
+    return true;
+}
+
+void P2P::return_peer_packet(Msg& msg, int result) {
+    if (msg.from == ACTOR_P2P) {
+        put_buff(buffers_, msg.data);
+        return;
+    }
+
+    // Preserve the caller's correlation ID while returning its original buffer.
+    auto id = msg.id;
+    msg_wipe(&msg);
+    msg.too = msg.from;
+    msg.id = id;
+    msg.code = result;
+    msg.priority = PRIORITY_CONT;
+    *consume_msg(free_out_msgs_) = msg;
+}
+
 Error P2P::writeable_conn(Connection& conn) {
     while (msg_has_room(free_out_msgs_, PRIORITY_CONT)) {
         int mid;
         Error error = conn::write_(conn, *this, mid);
+        if (mid == conn::DIRECT_PACKET_ID) {
+            return_peer_packet(conn.direct_packets_.front(), P2P_SEND_COMPLETE);
+            conn.direct_packets_.pop_front();
+            continue;
+        }
         if (is_err(&error) || mid < 0) {
             return error;
         }
