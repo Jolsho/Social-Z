@@ -151,6 +151,15 @@ if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(sz_peer_packet_test PRIVATE node common sodium)
     add_test(NAME node.peer_packet COMMAND sz_peer_packet_test)
     set_tests_properties(node.peer_packet PROPERTIES LABELS node TIMEOUT 15)
+
+    add_executable(sz_peer_request_test
+        tests/peer_requests.cpp peer/networker.cpp peer/connection.cpp peer/requests.cpp
+    )
+    target_include_directories(sz_peer_request_test PRIVATE peer p2p)
+    target_compile_options(sz_peer_request_test PRIVATE -UNDEBUG)
+    target_link_libraries(sz_peer_request_test PRIVATE node common sodium)
+    add_test(NAME node.peer_requests COMMAND sz_peer_request_test)
+    set_tests_properties(node.peer_requests PROPERTIES LABELS node TIMEOUT 15)
 endif()
 
 if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
