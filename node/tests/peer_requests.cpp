@@ -7,9 +7,14 @@
 #include "networker.h"
 #include "sz_common/crypto.h"
 #include <cassert>
+#include <memory>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifdef SZ_PEER_TEST_FS
+void test_peer_vouchers();
+#endif
 
 int main() {
     KeyPair alice_key, bob_key;
@@ -20,7 +25,11 @@ int main() {
     using peer::Clock;
     using peer::RequestResult;
     peer::Ping outgoing{3}, incoming{5}, expired{8}, retry{8}, disconnected{13};
-    peer::Networker alice(alice_key), bob(bob_key);
+    ActorConfig config = default_actor_config(ACTOR_P2P, 8);
+    std::unique_ptr<Actor, decltype(&delete_actor)> alice_actor(create_actor(&config), delete_actor);
+    std::unique_ptr<Actor, decltype(&delete_actor)> bob_actor(create_actor(&config), delete_actor);
+    assert(alice_actor && bob_actor);
+    peer::Networker alice(*alice_actor, alice_key), bob(*bob_actor, bob_key);
     ConnID alice_id = alice.attach(sockets[0], bob_key.pub, true);
     ConnID bob_id = bob.attach(sockets[1], alice_key.pub, false);
     assert(alice_id && bob_id);
@@ -59,4 +68,8 @@ int main() {
     assert(shutdown(sockets[1], SHUT_RDWR) == 0);
     pump_until([&] { return disconnected.result == RequestResult::Disconnected; });
     assert(!alice.ready(alice_id));
+
+#ifdef SZ_PEER_TEST_FS
+    test_peer_vouchers();
+#endif
 }

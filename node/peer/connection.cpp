@@ -6,6 +6,7 @@
 
 #include "networker.h"
 #include "sz_common/crypto.h"
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <sodium.h>
@@ -22,11 +23,17 @@ ConnID Networker::attach(int fd, const Key& remote, bool initiator) {
         return 0;
     }
     ConnID id = 1;
-    while (id < connections_.size() && connections_[id].fd >= 0) {
+    while (id < connections_.size()) {
+        const Connection& slot = connections_[id];
+        bool pending = std::any_of(slot.requests.begin(), slot.requests.end(),
+            [](const RequestContext& request) { return request.waiting_for_storage; });
+        if (slot.fd < 0 && !pending) {
+            break;
+        }
         ++id;
     }
     int flags = fcntl(fd, F_GETFL);
-    if (epoll_fd_ < 0 || !buffers_ || id == connections_.size() || flags < 0 ||
+    if (!buffers_ || !events_ || !incoming_ || !outgoing_ || id == connections_.size() || flags < 0 ||
         fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
         close(fd);
         return 0;
@@ -36,6 +43,8 @@ ConnID Networker::attach(int fd, const Key& remote, bool initiator) {
     conn.fd = fd;
     conn.initiator = initiator;
     conn.remote = remote;
+    conn.requests = {};
+    conn.next_generation = REQUEST_SLOTS;
     if (auth_session_keys(&conn.rx, &conn.tx, &identity_, &remote, !initiator) != 0 ||
         crypto_kx_keypair(conn.handshake.pub.b, conn.handshake.priv.b) != 0 ||
         !watch(conn, EPOLL_CTL_ADD, false) ||
@@ -49,7 +58,8 @@ ConnID Networker::attach(int fd, const Key& remote, bool initiator) {
 void Networker::close_connection(Connection& conn) {
     close(conn.fd);
     for (RequestContext& request : conn.requests) {
-        if (request.handler != HandlerID::None) {
+        // Keep a storage correlation slot reserved until the actor replies.
+        if (request.handler != HandlerID::None && !request.waiting_for_storage) {
             finish_request(request, RequestResult::Disconnected);
         }
     }
@@ -64,8 +74,6 @@ void Networker::close_connection(Connection& conn) {
     conn.ready = false;
     conn.writes.clear();
     conn.reader = Packet{};
-    conn.requests = {};
-    conn.next_generation = REQUEST_SLOTS;
 }
 
 bool Networker::queue_frame(Connection& conn, PktCode code, PeerRequestID request,

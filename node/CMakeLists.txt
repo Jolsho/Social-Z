@@ -154,6 +154,7 @@ if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     add_executable(sz_peer_request_test
         tests/peer_requests.cpp peer/networker.cpp peer/connection.cpp peer/requests.cpp
+        peer/storage.cpp peer/vouchers.cpp
     )
     target_include_directories(sz_peer_request_test PRIVATE peer p2p)
     target_compile_options(sz_peer_request_test PRIVATE -UNDEBUG)
@@ -179,6 +180,10 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(node.fs_blob PROPERTIES LABELS node TIMEOUT 20)
 
     if(P2P)
+        target_sources(sz_peer_request_test PRIVATE tests/peer_vouchers.cpp)
+        target_compile_definitions(sz_peer_request_test PRIVATE SZ_PEER_TEST_FS)
+        target_link_libraries(sz_peer_request_test PRIVATE Threads::Threads)
+
         add_executable(sz_voucher_delivery_test tests/voucher_delivery.cpp)
         target_include_directories(sz_voucher_delivery_test PRIVATE p2p utils/include)
         target_compile_options(sz_voucher_delivery_test PRIVATE -UNDEBUG)
