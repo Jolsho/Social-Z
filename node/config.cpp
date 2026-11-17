@@ -44,6 +44,28 @@ static bool read_key(std::string_view hex, Key& key) {
         !key_is_zero(&key);
 }
 
+static bool read_inbox_limit(std::string_view name, std::string_view value, FSInboxLimits& limits) {
+    uint64_t* limit;
+    if (name == "inbox_contact_bytes") {
+        limit = &limits.contact_bytes;
+    } else if (name == "inbox_account_bytes") {
+        limit = &limits.account_bytes;
+    } else if (name == "inbox_total_bytes") {
+        limit = &limits.total_bytes;
+    } else if (name == "inbox_contact_messages") {
+        limit = &limits.contact_messages;
+    } else {
+        return false;
+    }
+
+    uint64_t parsed;
+    if (*limit || !read_number(value, parsed) || !parsed) {
+        return false;
+    }
+    *limit = parsed;
+    return true;
+}
+
 static bool read_peer_address(std::string_view value, PeerAddress& peer) {
     std::istringstream fields{std::string(value)};
     std::string key, ip, port, extra;
@@ -119,6 +141,8 @@ bool load_node_config(const char* path, NodeConfig& config) {
             } else if (key == "disk_quota_bytes" && !disk_quota && read_number(value, disk_quota) && disk_quota) {
                 continue;
             } else if (key == "max_put_bytes" && !max_put_bytes && read_number(value, max_put_bytes) && max_put_bytes) {
+                continue;
+            } else if (key.starts_with("inbox_") && read_inbox_limit(key, value, config.fs.inbox_limits)) {
                 continue;
             } else if (key == "offers_per_turn" && !config.offers_per_turn &&
                        read_number(value, config.offers_per_turn) && config.offers_per_turn) {

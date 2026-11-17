@@ -12,6 +12,7 @@
 #include "sz_node/utils/db.h"
 #include "accounts.h"
 #include "blob_store.h"
+#include "inbox.h"
 #include "legacy_transfer.h"
 #include <cstdio>
 #include <deque>
@@ -38,6 +39,7 @@ private:
     LMDB*                       db_ = nullptr;
 
     BlobStore                   blobs_;
+    InboxStore                  inbox_;
 
     std::unordered_map<HashT, FileHandle, HashFileHash>     open_files_;
     std::unordered_map<SessionID, Session, HashSessionID>   sessions_;

@@ -10,10 +10,20 @@
 #include <cerrno>
 #include <ctime>
 #include <endian.h>
+#include <span>
 
 static constexpr size_t OWNER_PREFIX_SIZE = 1 + KEY_SIZE;
 static constexpr uint32_t BLOCK_BYTES = 64 * 1024;
 static constexpr uint64_t RETENTION = 24 * 60 * 60;
+static constexpr uint64_t CONTACT_BYTES = 1024 * 1024;
+static constexpr uint64_t ACCOUNT_BYTES = 16 * 1024 * 1024;
+static constexpr uint64_t TOTAL_BYTES = 64 * 1024 * 1024;
+static constexpr uint64_t CONTACT_MESSAGES = 4096;
+static constexpr size_t BLOCK_ID_BYTES = sizeof(uint64_t);
+static constexpr size_t EXPIRY_KEY_BYTES = OWNER_PREFIX_SIZE + sizeof(uint64_t) + BLOCK_ID_BYTES;
+static constexpr size_t BLOCK_OVERHEAD =
+    INBOX_BLOCK_HEADER_SIZE + OWNER_PREFIX_SIZE + BLOCK_ID_BYTES + EXPIRY_KEY_BYTES;
+static constexpr size_t MESSAGE_OVERHEAD = OWNER_PREFIX_SIZE + HASH_SIZE + BLOCK_ID_BYTES;
 
 // 'b' || owner holds the last allocated block ID. Adding the ID selects its block.
 // 'm' || owner || message hash holds the block ID in big-endian.
@@ -30,6 +40,82 @@ static auto message_key(const Key& owner, const HashT& hash) {
     memcpy(key.data() + 1, owner.b, KEY_SIZE);
     memcpy(key.data() + OWNER_PREFIX_SIZE, hash.b, HASH_SIZE);
     return key;
+}
+
+// Expiry keys sort by deadline across all inboxes. Their suffix identifies the block.
+static auto expiry_key(const Key& owner, const InboxBlockHeader& block) {
+    std::array<uint8_t, EXPIRY_KEY_BYTES> key{'e'};
+    uint64_t expiry = htobe64(block.expires_at), id = htobe64(block.id);
+    memcpy(key.data() + 1, &expiry, sizeof(expiry));
+    memcpy(key.data() + 1 + sizeof(expiry), owner.b, KEY_SIZE);
+    memcpy(key.data() + key.size() - sizeof(id), &id, sizeof(id));
+    return key;
+}
+
+struct InboxUsage {
+    uint64_t bytes;
+    uint64_t messages;
+};
+
+// 'q', 'q' || owner, and 'q' || owner || sender store the three quota counters.
+static int change_usage(LMDB* db, MDB_txn* txn, std::span<uint8_t> scope,
+                         InboxUsage amount, InboxUsage limit, bool adding) {
+    MDB_val key{scope.size(), scope.data()}, value;
+    int result = mdb_get(txn, db->dbi_, &key, &value);
+    InboxUsage used{};
+    if (result == 0) {
+        if (value.mv_size != sizeof(used)) {
+            return MDB_CORRUPTED;
+        }
+        memcpy(&used, value.mv_data, sizeof(used));
+        used = {be64toh(used.bytes), be64toh(used.messages)};
+    } else if (result != MDB_NOTFOUND) {
+        return result;
+    }
+
+    if (adding) {
+        if (used.bytes > limit.bytes || amount.bytes > limit.bytes - used.bytes ||
+            used.messages > limit.messages || amount.messages > limit.messages - used.messages) {
+            return ENOSPC;
+        }
+        used = {used.bytes + amount.bytes, used.messages + amount.messages};
+    } else {
+        if (amount.bytes > used.bytes || amount.messages > used.messages) {
+            return MDB_CORRUPTED;
+        }
+        used = {used.bytes - amount.bytes, used.messages - amount.messages};
+        if (!used.bytes && !used.messages) {
+            return del(db, scope.data(), scope.size(), txn);
+        }
+    }
+
+    used = {htobe64(used.bytes), htobe64(used.messages)};
+    return put(db, scope.data(), scope.size(), reinterpret_cast<const uint8_t*>(&used), sizeof(used), txn);
+}
+
+static int change_contact_usage(const InboxStore& inbox, MDB_txn* txn, const Key& owner,
+                                 const Key& sender, uint64_t bytes, bool adding) {
+    std::array<uint8_t, 1 + 2 * KEY_SIZE> scope{'q'};
+    memcpy(scope.data() + 1, owner.b, KEY_SIZE);
+    memcpy(scope.data() + OWNER_PREFIX_SIZE, sender.b, KEY_SIZE);
+    const auto& limits = inbox.limits;
+    InboxUsage limit{limits.contact_bytes ? limits.contact_bytes : CONTACT_BYTES,
+                     limits.contact_messages ? limits.contact_messages : CONTACT_MESSAGES};
+    return change_usage(inbox.db, txn, scope, {bytes, 1}, limit, adding);
+}
+
+static int change_inbox_usage(const InboxStore& inbox, MDB_txn* txn, const Key& owner,
+                               uint64_t bytes, bool adding) {
+    std::array<uint8_t, OWNER_PREFIX_SIZE> scope{'q'};
+    memcpy(scope.data() + 1, owner.b, KEY_SIZE);
+    const auto& limits = inbox.limits;
+    uint64_t account = limits.account_bytes ? limits.account_bytes : ACCOUNT_BYTES;
+    uint64_t total = limits.total_bytes ? limits.total_bytes : TOTAL_BYTES;
+    int result = change_usage(inbox.db, txn, scope, {bytes, 0}, {account, 0}, adding);
+    if (result == 0) {
+        result = change_usage(inbox.db, txn, std::span(scope).first(1), {bytes, 0}, {total, 0}, adding);
+    }
+    return result;
 }
 
 static int read_block(InboxBlockHeader& block, const MDB_val& value) {
@@ -66,8 +152,9 @@ static int find_message_block(LMDB* db, MDB_txn* txn, const Key& owner, const Ha
     return result;
 }
 
-int append_inbox_record(LMDB* db, MDB_txn* txn, BufferStore* buffers, const Key& owner,
-                        const InboxRecord& record, uint64_t now) {
+int append_inbox_record(const InboxStore& inbox, MDB_txn* txn, BufferStore* buffers,
+                        const Key& owner, const InboxRecord& record, uint64_t now) {
+    LMDB* db = inbox.db;
     uint8_t encoded[INBOX_RECORD_MAX_SIZE];
     size_t size = marshal_inbox_record(encoded, &record);
     if (!size || now > UINT64_MAX - RETENTION) {
@@ -116,12 +203,6 @@ int append_inbox_record(LMDB* db, MDB_txn* txn, BufferStore* buffers, const Key&
         }
         ++block.id;
         block.payload_size = 0;
-        uint64_t id = htobe64(block.id);
-        result = put(db, counter.data(), OWNER_PREFIX_SIZE, reinterpret_cast<const uint8_t*>(&id),
-                     sizeof(id), txn);
-        if (result != 0) {
-            return result;
-        }
     }
 
     size_t page_size = INBOX_BLOCK_HEADER_SIZE + block.payload_size + size;
@@ -135,6 +216,19 @@ int append_inbox_record(LMDB* db, MDB_txn* txn, BufferStore* buffers, const Key&
                block.payload_size);
     }
 
+    // LMDB values can move after the quota writes. The page now owns the old bytes.
+    uint64_t message_bytes = size + MESSAGE_OVERHEAD;
+    result = change_contact_usage(inbox, txn, owner, record.contact_permission.recipient, message_bytes, true);
+    if (result == 0) {
+        result = change_inbox_usage(inbox, txn, owner, message_bytes + (rollover ? BLOCK_OVERHEAD : 0), true);
+    }
+    if (result != 0) {
+        put_buff(buffers, page);
+        return result;
+    }
+
+    uint64_t old_expiry = block.expires_at;
+    auto old_deadline = expiry_key(owner, block);
     size_t offset = INBOX_BLOCK_HEADER_SIZE + block.payload_size;
     block.payload_size += size;
     block.expires_at = now + RETENTION;
@@ -148,7 +242,142 @@ int append_inbox_record(LMDB* db, MDB_txn* txn, BufferStore* buffers, const Key&
     }
 
     auto index = message_key(owner, hash);
-    return put(db, index.data(), index.size(), id.data() + OWNER_PREFIX_SIZE, sizeof(block.id), txn);
+    const uint8_t* encoded_id = id.data() + OWNER_PREFIX_SIZE;
+    result = put(db, index.data(), index.size(), encoded_id, BLOCK_ID_BYTES, txn);
+    if (result == 0 && rollover) {
+        result = put(db, counter.data(), OWNER_PREFIX_SIZE, encoded_id, BLOCK_ID_BYTES, txn);
+    } else if (result == 0 && old_expiry != block.expires_at) {
+        result = del(db, old_deadline.data(), old_deadline.size(), txn);
+    }
+    if (result == 0 && (rollover || old_expiry != block.expires_at)) {
+        auto deadline = expiry_key(owner, block);
+        result = put(db, deadline.data(), deadline.size(), nullptr, 0, txn);
+    }
+    return result;
+}
+
+static int reclaim_block(const InboxStore& inbox, MDB_txn* txn, BufferStore* buffers,
+                          const std::array<uint8_t, EXPIRY_KEY_BYTES>& deadline) {
+    LMDB* db = inbox.db;
+    uint64_t id, expiry;
+    Key owner;
+    memcpy(&expiry, deadline.data() + 1, sizeof(expiry));
+    memcpy(owner.b, deadline.data() + 1 + sizeof(expiry), KEY_SIZE);
+    memcpy(&id, deadline.data() + deadline.size() - sizeof(id), sizeof(id));
+    auto block_id = block_key(owner, be64toh(id));
+    MDB_val key{block_id.size(), block_id.data()}, value;
+    int result = mdb_get(txn, db->dbi_, &key, &value);
+    if (result != 0) {
+        return result;
+    }
+
+    InboxBlockHeader block;
+    if (read_block(block, value) || block.id != be64toh(id) || block.expires_at != be64toh(expiry)) {
+        return MDB_CORRUPTED;
+    }
+    Vec* page = grab_buff(buffers, block.payload_size);
+    if (!page) {
+        return ENOMEM;
+    }
+    memcpy(page->b, static_cast<const uint8_t*>(value.mv_data) + INBOX_BLOCK_HEADER_SIZE,
+           block.payload_size);
+
+    const uint8_t* bytes = page->b;
+    size_t remaining = block.payload_size;
+    uint64_t charged = BLOCK_OVERHEAD;
+    while (remaining && result == 0) {
+        InboxRecord record;
+        int size = parse_inbox_record(&record, bytes, remaining);
+        if (size <= 0) {
+            result = MDB_CORRUPTED;
+            break;
+        }
+
+        auto index = message_key(owner, hash_inbox_record(&record));
+        key = {index.size(), index.data()};
+        result = mdb_get(txn, db->dbi_, &key, &value);
+        if (result == MDB_NOTFOUND) {
+            result = 0;
+        } else if (result == 0) {
+            if (value.mv_size != sizeof(id)) {
+                result = MDB_CORRUPTED;
+            } else if (memcmp(value.mv_data, &id, sizeof(id)) == 0) {
+                // A retry may already have moved this hash to a newer block.
+                result = del(db, index.data(), index.size(), txn);
+            }
+        }
+
+        uint64_t message_bytes = size + MESSAGE_OVERHEAD;
+        if (result == 0) {
+            result = change_contact_usage(inbox, txn, owner, record.contact_permission.recipient,
+                                          message_bytes, false);
+        }
+        charged += message_bytes;
+        bytes += size;
+        remaining -= size;
+    }
+    put_buff(buffers, page);
+
+    if (result == 0) {
+        result = change_inbox_usage(inbox, txn, owner, charged, false);
+    }
+    if (result == 0) {
+        result = del(db, block_id.data(), block_id.size(), txn);
+    }
+    if (result == 0) {
+        result = del(db, deadline.data(), deadline.size(), txn);
+    }
+    return result;
+}
+
+int expire_inbox_blocks(const InboxStore& inbox, BufferStore* buffers, uint64_t now) {
+    constexpr size_t sweep_limit = 4;
+    LMDB* db = inbox.db;
+    MDB_txn* txn;
+    int result = mdb_txn_begin(db->env_, nullptr, 0, &txn);
+    if (result != 0) {
+        return result;
+    }
+
+    MDB_cursor* cursor;
+    result = mdb_cursor_open(txn, db->dbi_, &cursor);
+    std::array<std::array<uint8_t, EXPIRY_KEY_BYTES>, sweep_limit> deadlines;
+    size_t expired = 0;
+    if (result == 0) {
+        uint8_t prefix = 'e';
+        MDB_val key{1, &prefix}, value;
+        result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+        while (result == 0 && static_cast<const uint8_t*>(key.mv_data)[0] == prefix) {
+            const auto* bytes = static_cast<const uint8_t*>(key.mv_data);
+            uint64_t expiry;
+            if (key.mv_size >= 1 + sizeof(expiry)) {
+                memcpy(&expiry, bytes + 1, sizeof(expiry));
+                if (be64toh(expiry) > now) {
+                    break;
+                }
+            }
+            // Old storage also has bare hash keys, which can share the first byte.
+            if (key.mv_size == EXPIRY_KEY_BYTES) {
+                memcpy(deadlines[expired++].data(), bytes, EXPIRY_KEY_BYTES);
+                if (expired == deadlines.size()) {
+                    break;
+                }
+            }
+            result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        }
+        mdb_cursor_close(cursor);
+    }
+    if (result == MDB_NOTFOUND) {
+        result = 0;
+    }
+    for (size_t i = 0; i < expired && result == 0; ++i) {
+        result = reclaim_block(inbox, txn, buffers, deadlines[i]);
+    }
+    if (result == 0 && expired != 0) {
+        return mdb_txn_commit(txn);
+    }
+    mdb_txn_abort(txn);
+    return result;
 }
 
 static int read_page(LMDB* db, MDB_txn* txn, BufferStore* buffers, Vec*& reply, InboxResponse& response,
@@ -217,8 +446,9 @@ static int read_page(LMDB* db, MDB_txn* txn, BufferStore* buffers, Vec*& reply, 
     return result == MDB_NOTFOUND ? 0 : result;
 }
 
-BlobReply get_inbox_page(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers,
+BlobReply get_inbox_page(const InboxStore& inbox, const LocalAccounts& accounts, BufferStore* buffers,
                          const Msg& msg) {
+    LMDB* db = inbox.db;
     Request request{};
     const Vec* input = msg.data;
     bool authorized = input && input->len == INBOX_GET_REQUEST_SIZE && input->len <= input->cap &&

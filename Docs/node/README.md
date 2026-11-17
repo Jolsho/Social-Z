@@ -63,6 +63,21 @@ key trusts incoming connections from that peer. Peer bind defaults to loopback, 
 port zero lets the OS choose an available port. The redemption batch size is 1–8
 and defaults to four.
 
+Ordinary inbox quotas can be set in the node config or in `FSConfig.inbox_limits`
+when embedding the node.
+
+| Config key | Default |
+| --- | --- |
+| `inbox_contact_bytes` | 1 MiB |
+| `inbox_account_bytes` | 16 MiB |
+| `inbox_total_bytes` | 64 MiB |
+| `inbox_contact_messages` | 4,096 |
+
+The byte quotas cover encoded records and their index entries. Account and node
+quotas also cover block headers and expiry entries. The standalone node's
+shared LMDB has a separate 128 MiB map limit. Expiry releases inbox quota in
+bounded batches.
+
 ## How the services cooperate
 
 P2P deals with the remote connection and packet handling.

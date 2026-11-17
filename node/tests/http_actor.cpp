@@ -346,6 +346,7 @@ static void seed_inbox(const char* dir, const Key& owner, const Key& sender) {
     LMDB* db = new_lmdb(path.c_str(), 4 * 1024 * 1024);
     BufferStore* buffers = new_buffer_store(nullptr);
     assert(db && buffers);
+    InboxStore inbox{db};
     MDB_txn* txn;
     assert(mdb_txn_begin(db->env_, nullptr, 0, &txn) == 0);
 
@@ -354,12 +355,12 @@ static void seed_inbox(const char* dir, const Key& owner, const Key& sender) {
     InboxRecord invite{.kind = INBOX_FEED_INVITATION};
     invite.contact_permission = {.giver = owner, .recipient = sender, .kind = PERMISSION_CONTACT};
     invite.invitation = {.sender = sender, .recipient = owner, .expires_at = now + day};
-    assert(append_inbox_record(db, txn, buffers, owner, invite, now - day - 1) == 0);
+    assert(append_inbox_record(inbox, txn, buffers, owner, invite, now - day - 1) == 0);
     invite.invitation.nonce.b[0] = 1;
-    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
+    assert(append_inbox_record(inbox, txn, buffers, owner, invite, now) == 0);
     invite.invitation.nonce.b[0] = 2;
-    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
-    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
+    assert(append_inbox_record(inbox, txn, buffers, owner, invite, now) == 0);
+    assert(append_inbox_record(inbox, txn, buffers, owner, invite, now) == 0);
     assert(mdb_txn_commit(txn) == 0);
 
     delete_buffer_store(buffers);
@@ -716,7 +717,9 @@ static void check_executable(const char* executable, const char* data_dir, const
     auto config_path = std::filesystem::path(data_dir) / "socialz.conf";
     std::ofstream config(config_path);
     config << "http_port = 0\ndata_dir = " << data_dir
-           << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n";
+           << "\ndisk_quota_bytes = 4194304\nmax_put_bytes = 1048576\n"
+           << "inbox_contact_bytes = 4096\ninbox_account_bytes = 8192\n"
+           << "inbox_total_bytes = 16384\ninbox_contact_messages = 8\n";
     config.close();
     assert(config);
 

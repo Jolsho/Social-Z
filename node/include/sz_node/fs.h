@@ -12,6 +12,13 @@
 extern "C" {
 #endif
 
+typedef struct FSInboxLimits {
+    uint64_t contact_bytes;
+    uint64_t account_bytes;
+    uint64_t total_bytes;
+    uint64_t contact_messages;
+} FSInboxLimits;
+
 typedef struct FSConfig {
     size_t      msgs_cap;
     size_t      map_size;
@@ -20,6 +27,7 @@ typedef struct FSConfig {
     const char* data_dir; // Optional base directory. NULL uses the node's normal data path.
     uint64_t    max_put_bytes; // Zero uses the 8 GiB default.
     Key         peer_key; // Public identity for account responses and voucher redemption.
+    FSInboxLimits inbox_limits; // Zero fields use the ordinary inbox defaults.
 } FSConfig;
 
 typedef enum FSAccountEnrollResult {

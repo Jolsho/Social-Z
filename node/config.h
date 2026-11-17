@@ -18,7 +18,7 @@ struct NodeConfig {
     uint16_t redemptions_per_batch = 0;
     std::vector<PeerAddress> peers;
     std::vector<PeerAccountRoute> account_routes;
-    FSConfig fs{.msgs_cap = 64, .map_size = 16 * 1024 * 1024,
+    FSConfig fs{.msgs_cap = 64, .map_size = 128 * 1024 * 1024,
                 .concurrent_sessions = 16, .allotted_space = 512 * 1024 * 1024};
     std::string data_dir;
 };

@@ -422,11 +422,12 @@ AGREED: NODE INBOX
     Partial or failed refresh leaves the existing page unchanged. Fetching applies no message side effects.
     Codecs perform no allocation, signature checks, private-body decryption, storage, or timer processing.
 
-    Default budgets remain 1 MiB per contact relationship and 16 MiB per account, configurable by the node.
-    Limit each contact relationship to 4,096 retained messages.
-    Charge every stored authorization copy and account for block/index overhead.
+    Default byte budgets are 1 MiB per contact, 16 MiB per account, and 64 MiB per node.
+    The default contact limit is 4,096 retained messages. All four limits are configurable by the node.
+    Charge each complete record and its index to the contact, account, and node.
+    Charge the block header and expiry index to the account and node.
     Reject as INBOX_FULL when a limit would be exceeded; do not evict unexpired blocks to admit new entries.
-    A node-wide storage budget also limits total usage.
+    FS reclaims up to four expired blocks per second. Capacity is returned when reclaim commits.
     Shared INBOX_GET=9 request: version:u16=1, kind:u16, owner:32, before_block_id:u64, signature:64. Total:108 bytes.
     Sign H("sz/inbox-request" || canonical request before signature), excluding NUL; verify under the claimed owner key.
     Parsing copies fields without authorizing; the node also checks local account eligibility, owner scope, and transport freshness/replay rules.
@@ -438,7 +439,7 @@ AGREED: NODE INBOX
     Client paged fetching and storage are implemented. Message validation and handling remain unwired.
     FS stores packed blocks and the message index in LMDB with atomic appends.
     Signed HTTP inbox reads return a newest-first block snapshot and skip expired blocks.
-    Block size and retention use the starting defaults. Inbox quotas and expired-block reclamation remain unwired.
+    Block size and retention use the starting defaults. FS applies quotas and reclaims expired blocks.
     Peer admission, sender outbox delivery, and client reply handling remain unwired.
 
 

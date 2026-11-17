@@ -71,6 +71,7 @@ StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
     if (!db_ || number_existing_ready_vouchers(db_) != 0) {
         return;
     }
+    inbox_ = {db_, conf->inbox_limits};
     in_msgs_ = new_msg_buffer(cap);
     free_out_msgs_ = new_msg_buffer(cap);
     events_ = new_event_buffer(chans_->events_size);
@@ -88,6 +89,7 @@ StorageActor::~StorageActor() {
 }
 
 void StorageActor::poll_loop() {
+    time_t last_inbox_sweep = -1;
     while (!should_shutdown()) {
         poll_actor(chans_, events_, in_msgs_, free_out_msgs_, 200);
         if (events_->size < 0) {
@@ -102,6 +104,10 @@ void StorageActor::poll_loop() {
         expire_blobs(blobs_, buffers_);
 
         time_t now = time(nullptr);
+        if (now >= 0 && now != last_inbox_sweep) {
+            expire_inbox_blocks(inbox_, buffers_, now);
+            last_inbox_sweep = now;
+        }
         while (!pending_perms_.empty() && pending_perms_.front().expires <= now) {
             pending_perms_.pop_front();
         }

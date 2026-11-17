@@ -5,7 +5,6 @@
  */
 
 #include "storage_actor.h"
-#include "inbox.h"
 #include "permissions.h"
 #include "vouchers.h"
 #include "sz_common/paths.h"
@@ -50,7 +49,7 @@ void StorageActor::handle_internal_msgs() {
                     } else if (msg->code == FS_VOUCHER_INBOX_ACK) {
                         reply = ack_ready_vouchers(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_INBOX_GET) {
-                        reply = get_inbox_page(db_, locals_, buffers_, *msg);
+                        reply = get_inbox_page(inbox_, locals_, buffers_, *msg);
                     } else if (blob_request) {
                         reply = handle_blob_message(blobs_, locals_, db_, buffers_, *msg);
                     }

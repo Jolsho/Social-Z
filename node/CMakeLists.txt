@@ -183,6 +183,13 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME node.fs_blob COMMAND sz_fs_blob_test)
     set_tests_properties(node.fs_blob PROPERTIES LABELS node TIMEOUT 20)
 
+    add_executable(sz_fs_inbox_test tests/fs_inbox.cpp)
+    target_include_directories(sz_fs_inbox_test PRIVATE storage utils/include)
+    target_compile_options(sz_fs_inbox_test PRIVATE -UNDEBUG)
+    target_link_libraries(sz_fs_inbox_test PRIVATE node common liblmdb)
+    add_test(NAME node.fs_inbox COMMAND sz_fs_inbox_test)
+    set_tests_properties(node.fs_inbox PROPERTIES LABELS node TIMEOUT 15)
+
     if(P2P)
         target_sources(sz_peer_request_test PRIVATE tests/peer_vouchers.cpp)
         target_compile_definitions(sz_peer_request_test PRIVATE SZ_PEER_TEST_FS)
