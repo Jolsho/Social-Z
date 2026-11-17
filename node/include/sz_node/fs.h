@@ -60,6 +60,8 @@ typedef enum FSBlobMessage {
     FS_ACCOUNT_MISSING,
     FS_PERMISSION_BATCH,
     FS_VOUCHER_BATCH,
+    FS_VOUCHER_INBOX_GET,
+    FS_VOUCHER_INBOX_ACK,
 
     // Internal P2P requests and replies use codes outside the peer packet's int16_t range.
     FS_OUTBOX_PULL = 65536,

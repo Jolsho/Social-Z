@@ -4,6 +4,7 @@
  */
 
 #include "storage_actor.h"
+#include "vouchers.h"
 #include "sz_node/utils/path.hpp"
 #include "sz_node/utils/shutdown.h"
 #include <filesystem>
@@ -67,6 +68,9 @@ StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
     size_t cap = conf->msgs_cap ? conf->msgs_cap : chans_->events_size;
     buffers_ = new_buffer_store(nullptr);
     db_ = new_lmdb(database.c_str(), conf->map_size);
+    if (!db_ || number_existing_ready_vouchers(db_) != 0) {
+        return;
+    }
     in_msgs_ = new_msg_buffer(cap);
     free_out_msgs_ = new_msg_buffer(cap);
     events_ = new_event_buffer(chans_->events_size);

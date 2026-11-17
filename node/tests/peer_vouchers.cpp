@@ -363,8 +363,8 @@ static void check_ready_vouchers(const char* dir, std::span<const ExpectedVouche
         memcpy(key + 1 + KEY_SIZE, voucher.digest.b, HASH_SIZE);
         assert(mdb_get(txn, db->dbi_, &id, &record) == (voucher.ready ? 0 : MDB_NOTFOUND));
         if (voucher.ready) {
-            assert(record.mv_size == sizeof(uint64_t) + VOUCHER_SUBMISSION_SIZE);
-            const auto* packet = static_cast<const uint8_t*>(record.mv_data) + sizeof(uint64_t);
+            assert(record.mv_size == 2 * sizeof(uint64_t) + VOUCHER_SUBMISSION_SIZE);
+            const auto* packet = static_cast<const uint8_t*>(record.mv_data) + 2 * sizeof(uint64_t);
             Hasher hasher = new_hasher();
             hash_update(&hasher, packet, VOUCHER_SUBMISSION_SIZE);
             assert(hash_finalize(&hasher) == voucher.id.packet_hash);

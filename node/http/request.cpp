@@ -15,11 +15,12 @@ static constexpr size_t MAX_REQUEST_BYTES = 16 * 1024;
 static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_1M);
 static_assert(VOUCHER_BATCH_MAX_SIZE <= BUFF_1M);
 static_assert(HASH_BATCH_HEADER_SIZE == VOUCHER_BATCH_HEADER_SIZE);
+static_assert(INBOX_GET_REQUEST_SIZE <= BLOB_PUT_REQUEST_SIZE);
 static constexpr uint16_t READ_SIZE = 4096;
 
 bool is_http_batch_request(RequestKind kind) {
     return kind == REQUEST_NEW_PERMISSIONS || kind == REQUEST_REVOKE_PERMISSIONS ||
-        kind == REQUEST_QUEUE_VOUCHERS;
+        kind == REQUEST_QUEUE_VOUCHERS || kind == REQUEST_VOUCHER_INBOX_ACK;
 }
 
 bool read_http_request(HttpConnection& connection) {
@@ -123,7 +124,11 @@ static int read_body(llhttp_t* parser, const char* bytes, size_t size) {
             case REQUEST_NEW_PERMISSIONS:
             case REQUEST_REVOKE_PERMISSIONS:
             case REQUEST_QUEUE_VOUCHERS:
+            case REQUEST_VOUCHER_INBOX_ACK:
                 blob.header_limit = HASH_BATCH_HEADER_SIZE;
+                break;
+            case REQUEST_VOUCHER_INBOX_GET:
+                blob.header_limit = INBOX_GET_REQUEST_SIZE;
                 break;
             default:
                 connection.response = http_response::BAD_REQUEST;

@@ -5,6 +5,7 @@
 
 #pragma once
 #include "sz_common/inbox.h"
+#include "sz_common/requests/voucher_batch.h"
 #include <stdbool.h>
 
 #ifdef __cplusplus
@@ -15,6 +16,11 @@ extern "C" {
 #define INBOX_SET_READ_REQUEST_SIZE (4 + KEY_SIZE + HASH_SIZE + 1 + SIGNATURE_SIZE)
 #define INBOX_GET_RESPONSE_SIZE 15
 #define INBOX_SET_READ_RESPONSE_SIZE 6
+
+// Voucher pulls return at most 64 complete packets in one block.
+#define VOUCHER_INBOX_PAGE_CAP 64
+#define VOUCHER_INBOX_PAGE_MAX_SIZE \
+    (INBOX_BLOCK_HEADER_SIZE + VOUCHER_INBOX_PAGE_CAP * VOUCHER_SUBMISSION_SIZE)
 
 typedef struct InboxRequest {
     Key owner;

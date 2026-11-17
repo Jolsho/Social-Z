@@ -37,12 +37,17 @@ void StorageActor::handle_internal_msgs() {
                     reply = handle_blob_message(blobs_, locals_, db_, buffers_, *msg);
                 }
             } else if (blob_request || batch_request || msg->code == FS_VOUCHER_REDEEM ||
-                       msg->code == FS_VOUCHER_STAGE) {
+                       msg->code == FS_VOUCHER_STAGE || msg->code == FS_VOUCHER_INBOX_GET ||
+                       msg->code == FS_VOUCHER_INBOX_ACK) {
                 if (msg->from == ACTOR_RPC) {
                     if (msg->code == FS_PERMISSION_BATCH) {
                         reply = handle_permission_batch(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
                         reply = handle_voucher_batch(db_, locals_, buffers_, *msg);
+                    } else if (msg->code == FS_VOUCHER_INBOX_GET) {
+                        reply = get_ready_vouchers(db_, locals_, buffers_, *msg);
+                    } else if (msg->code == FS_VOUCHER_INBOX_ACK) {
+                        reply = ack_ready_vouchers(db_, locals_, buffers_, *msg);
                     } else if (blob_request) {
                         reply = handle_blob_message(blobs_, locals_, db_, buffers_, *msg);
                     }

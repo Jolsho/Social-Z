@@ -10,10 +10,12 @@
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <endian.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -298,7 +300,7 @@ static std::string lookup_account(uint16_t port, const char* username) {
     return read_response(fd);
 }
 
-static std::string post_signed_batch(uint16_t port, std::string_view body) {
+static std::string post_social_bytes(uint16_t port, std::string_view body) {
     int fd = connect_http(port);
     send_request(fd, "POST /social HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n");
     send_http_chunk(fd, body.substr(0, 3));
@@ -311,7 +313,7 @@ static std::string post_signed_batch(uint16_t port, std::string_view body) {
     return response.substr(header_end + 4);
 }
 
-static HashBatchStatus update_permissions(
+static HashBatchStatus post_hash_batch(
     uint16_t port, const KeyPair& owner, RequestKind kind, std::span<HashT> hashes,
     bool corrupt = false
 ) {
@@ -327,12 +329,105 @@ static HashBatchStatus update_permissions(
 
     std::string body(HASH_BATCH_REQUEST_BASE_SIZE + hashes.size_bytes(), '\0');
     assert(marshal_hash_batch_request(reinterpret_cast<uint8_t*>(body.data()), &request) == body.size());
-    auto reply = post_signed_batch(port, body);
+    auto reply = post_social_bytes(port, body);
     HashBatchStatus status;
     assert(parse_hash_batch_response(
         &status, kind, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
     ) == 0);
     return status;
+}
+
+static auto seed_ready_vouchers(const char* dir, const Key& owner) {
+    auto path = std::filesystem::path(dir) / "fs/lmdb";
+    std::filesystem::create_directories(path);
+    MDB_env* env;
+    assert(mdb_env_create(&env) == 0 && mdb_env_open(env, path.c_str(), 0, 0600) == 0);
+    MDB_txn* txn;
+    MDB_dbi db;
+    assert(mdb_txn_begin(env, nullptr, 0, &txn) == 0 && mdb_dbi_open(txn, nullptr, 0, &db) == 0);
+
+    // Seed the timestamp-only format from before ready-list pagination.
+    std::array<HashT, VOUCHER_INBOX_PAGE_CAP + 1> hashes;
+    VoucherSubmission packet{};
+    packet.contact.kind = PERMISSION_CONTACT;
+    packet.feed.kind = PERMISSION_FEED;
+    packet.voucher.recipient = owner;
+    packet.voucher.expires_at = 1; // Already-ready vouchers outlive redemption expiry.
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        packet.voucher.package_size = i + 1;
+        hashes[i] = hash_voucher(&packet.voucher);
+        uint8_t key[1 + KEY_SIZE + HASH_SIZE] = {'R'};
+        memcpy(key + 1, owner.b, KEY_SIZE);
+        memcpy(key + 1 + KEY_SIZE, hashes[i].b, HASH_SIZE);
+
+        uint64_t ready_at = htobe64(i + 1);
+        uint8_t value[sizeof(ready_at) + VOUCHER_SUBMISSION_SIZE];
+        memcpy(value, &ready_at, sizeof(ready_at));
+        assert(marshal_voucher_submission(value + sizeof(ready_at), &packet) == VOUCHER_SUBMISSION_SIZE);
+        MDB_val row{sizeof(key), key}, record{sizeof(value), value};
+        assert(mdb_put(txn, db, &row, &record, 0) == 0);
+    }
+    assert(mdb_txn_commit(txn) == 0);
+    mdb_env_close(env);
+    return hashes;
+}
+
+static void check_ready_vouchers(uint16_t port, const KeyPair& owner, const KeyPair& other,
+                                std::span<HashT> hashes) {
+    auto pull = [&](const KeyPair& reader, uint64_t before, uint64_t expected, size_t count,
+                    bool older = false, bool forged = false) {
+        Request request{.kind = REQUEST_VOUCHER_INBOX_GET,
+                        .data = {.inbox = {.owner = reader.pub, .before_block_id = before}}};
+        assert(sign_inbox_request(&request, &reader.priv) == 0);
+        if (forged) {
+            request.data.inbox.signature.b[0] ^= 1;
+        }
+        uint8_t wire[INBOX_GET_REQUEST_SIZE];
+        assert(marshal_inbox_request(wire, &request) == sizeof(wire));
+        auto bytes = post_social_bytes(port, {reinterpret_cast<const char*>(wire), sizeof(wire)});
+        const auto* body = reinterpret_cast<const uint8_t*>(bytes.data());
+        InboxResponse reply;
+        assert(bytes.size() >= INBOX_GET_RESPONSE_SIZE);
+        assert(parse_inbox_response(&reply, request.kind, body, INBOX_GET_RESPONSE_SIZE) == 0);
+        assert(reply.status == (forged ? INBOX_RESPONSE_DENIED : INBOX_RESPONSE_OK));
+        assert(reply.has_older == older && bytes.size() == INBOX_GET_RESPONSE_SIZE + reply.page_size);
+        if (!expected) {
+            assert(!reply.page_size);
+            return;
+        }
+
+        InboxBlockHeader block;
+        assert(reply.page_size == INBOX_BLOCK_HEADER_SIZE + count * VOUCHER_SUBMISSION_SIZE);
+        body += INBOX_GET_RESPONSE_SIZE;
+        assert(parse_inbox_block_header(&block, body, INBOX_BLOCK_HEADER_SIZE) == INBOX_BLOCK_HEADER_SIZE);
+        assert(block.id == expected && block.payload_size == count * VOUCHER_SUBMISSION_SIZE);
+        body += INBOX_BLOCK_HEADER_SIZE;
+        for (size_t i = 0; i < count; ++i) {
+            VoucherSubmission packet;
+            assert(parse_voucher_submission(&packet, body, VOUCHER_SUBMISSION_SIZE) == VOUCHER_SUBMISSION_SIZE);
+            size_t seq = (expected - 1) * VOUCHER_INBOX_PAGE_CAP + count - i;
+            assert(packet.voucher.package_size == seq);
+            body += VOUCHER_SUBMISSION_SIZE;
+        }
+    };
+
+    auto ack = [&](const KeyPair& reader, std::span<HashT> ids, bool forged = false) {
+        return post_hash_batch(port, reader, REQUEST_VOUCHER_INBOX_ACK, ids, forged);
+    };
+    pull(owner, 0, 2, 1, true);
+    pull(owner, 2, 1, VOUCHER_INBOX_PAGE_CAP);
+    pull(owner, 1, 0, 0);
+    pull(owner, 0, 0, 0, false, true);
+    pull(other, 0, 0, 0);
+
+    assert(ack(other, hashes.last(1)) == HASH_BATCH_APPLIED);
+    assert(ack(owner, hashes.last(1), true) == HASH_BATCH_REJECTED);
+    pull(owner, 0, 2, 1, true);
+    assert(ack(owner, hashes.last(1)) == HASH_BATCH_APPLIED);
+    assert(ack(owner, hashes.last(1)) == HASH_BATCH_APPLIED);
+    pull(owner, 0, 1, VOUCHER_INBOX_PAGE_CAP);
+    assert(ack(owner, hashes) == HASH_BATCH_APPLIED);
+    pull(owner, 0, 0, 0);
 }
 
 static VoucherBatchStatus queue_vouchers(
@@ -361,7 +456,7 @@ static VoucherBatchStatus queue_vouchers(
         body.back() ^= 1;
     }
 
-    auto reply = post_signed_batch(port, body);
+    auto reply = post_social_bytes(port, body);
     VoucherBatchStatus status;
     assert(parse_voucher_batch_response(
         &status, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
@@ -457,16 +552,16 @@ static void check_executable(const char* executable, const char* data_dir, const
     pid_t child = launch_node(executable, config_path, port);
     HashT permissions[PERMISSION_BATCH_MAX_COUNT]{};
     randombytes_buf(permissions, sizeof(permissions));
-    assert(update_permissions(port, owner, REQUEST_NEW_PERMISSIONS, permissions) == HASH_BATCH_APPLIED);
-    assert(update_permissions(port, bob, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+    assert(post_hash_batch(port, owner, REQUEST_NEW_PERMISSIONS, permissions) == HASH_BATCH_APPLIED);
+    assert(post_hash_batch(port, bob, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_APPLIED);
-    assert(update_permissions(port, bob, REQUEST_REVOKE_PERMISSIONS, {permissions, 1}) ==
+    assert(post_hash_batch(port, bob, REQUEST_REVOKE_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_APPLIED);
-    assert(update_permissions(port, owner, REQUEST_REVOKE_PERMISSIONS, {permissions, 2}, true) ==
+    assert(post_hash_batch(port, owner, REQUEST_REVOKE_PERMISSIONS, {permissions, 2}, true) ==
            HASH_BATCH_REJECTED);
     KeyPair unknown{};
     assert(crypto_sign_keypair(unknown.pub.b, unknown.priv.b) == 0);
-    assert(update_permissions(port, unknown, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+    assert(post_hash_batch(port, unknown, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_REJECTED);
 
     assert(queue_vouchers(port, unknown, 1, 1) == VOUCHER_BATCH_DENIED);
@@ -516,10 +611,10 @@ static void check_executable(const char* executable, const char* data_dir, const
     assert(queue_vouchers(port, owner, 1025, 1) == VOUCHER_BATCH_QUEUED);
     assert(queue_vouchers(port, owner, 1024, 1) == VOUCHER_BATCH_OUTBOX_FULL);
     assert(queue_vouchers(port, bob, 1, 1) == VOUCHER_BATCH_QUEUED);
-    assert(update_permissions(port, owner, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
+    assert(post_hash_batch(port, owner, REQUEST_NEW_PERMISSIONS, {permissions, 1}) ==
            HASH_BATCH_APPLIED);
     for (int attempt = 0; attempt < 2; ++attempt) {
-        assert(update_permissions(port, owner, REQUEST_REVOKE_PERMISSIONS, permissions) ==
+        assert(post_hash_batch(port, owner, REQUEST_REVOKE_PERMISSIONS, permissions) ==
                HASH_BATCH_APPLIED);
     }
     auto response = lookup_account(port, "alice");
@@ -558,6 +653,10 @@ int main(int argc, char** argv) {
     }
 
     assert(fs_enroll_account(data_dir, "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
+    KeyPair other{};
+    assert(crypto_sign_keypair(other.pub.b, other.priv.b) == 0);
+    assert(fs_enroll_account(data_dir, "bob", &other.pub) == FS_ACCOUNT_ENROLLED);
+    auto ready = seed_ready_vouchers(data_dir, owner.pub);
     auto store = std::filesystem::path(data_dir) / "fs/f_tree/blobs";
     HashT large_label{{9}};
     constexpr uint64_t large_size = 5ULL * 1024 * 1024 * 1024;
@@ -627,6 +726,7 @@ int main(int argc, char** argv) {
     assert(read_response(unknown).starts_with("HTTP/1.1 404 "));
 
     check_upload(port, store, owner, rpc);
+    check_ready_vouchers(port, owner, other, ready);
 
     int slow_get = request_blob(port, owner.pub, large_label, 4096);
     std::string start;

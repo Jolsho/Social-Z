@@ -49,7 +49,11 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
         if (is_http_batch_request(blob.kind)) {
             data = blob.upload_buffer;
             blob.upload_buffer = nullptr;
-            code = blob.kind == REQUEST_QUEUE_VOUCHERS ? FS_VOUCHER_BATCH : FS_PERMISSION_BATCH;
+            switch (blob.kind) {
+                case REQUEST_QUEUE_VOUCHERS: code = FS_VOUCHER_BATCH; break;
+                case REQUEST_VOUCHER_INBOX_ACK: code = FS_VOUCHER_INBOX_ACK; break;
+                default: code = FS_PERMISSION_BATCH; break;
+            }
         } else {
             data = grab_buff(buffers, BUFF_512);
             if (!data) {
@@ -57,7 +61,7 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
                 return;
             }
             vec_write(data, blob.header.data(), blob.header_size);
-            code = FS_BLOB_REQUEST;
+            code = blob.kind == REQUEST_VOUCHER_INBOX_GET ? FS_VOUCHER_INBOX_GET : FS_BLOB_REQUEST;
         }
         blob.started = true;
         blob.ended = blob.kind != REQUEST_BLOB_PUT && !get;
@@ -81,7 +85,7 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
     blob.got_reply = false;
 }
 
-static void prepare_blob_response(HttpConnection& connection, const Msg& msg, bool download) {
+static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool download) {
     if (msg.code == FS_ACCOUNT_MISSING) {
         connection.response = http_response::NOT_FOUND;
         return;
@@ -106,7 +110,19 @@ static void prepare_blob_response(HttpConnection& connection, const Msg& msg, bo
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
-    if (download) {
+    bool ready_page = connection.blob.kind == REQUEST_VOUCHER_INBOX_GET;
+    if (ready_page) {
+        InboxResponse inbox;
+        if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len < INBOX_GET_RESPONSE_SIZE ||
+            parse_inbox_response(&inbox, REQUEST_VOUCHER_INBOX_GET, msg.data->b,
+                                 INBOX_GET_RESPONSE_SIZE) != 0 ||
+            inbox.page_size != msg.data->len - INBOX_GET_RESPONSE_SIZE) {
+            connection.response = http_response::FAILED;
+            return;
+        }
+        length = msg.data->len;
+        metadata_size = 0;
+    } else if (download) {
         HashT hash;
         uint64_t size;
         if (parse_blob_get_header(&hash, &size, msg.data->b, BLOB_GET_HEADER_SIZE) != 0) {
@@ -133,6 +149,12 @@ static void prepare_blob_response(HttpConnection& connection, const Msg& msg, bo
         memcpy(bytes.data() + header, msg.data->b, metadata_size);
     }
     connection.response = {bytes.data(), static_cast<size_t>(header) + metadata_size};
+    if (ready_page) {
+        // The complete page is already in an FS buffer. Send it after the HTTP header.
+        msg.data->c = msg.data->b;
+        connection.download_chunk = msg.data;
+        msg.data = nullptr;
+    }
 }
 
 void handle_blob_reply(BufferStore* buffers, HttpConnection& connection, Msg& msg) {
