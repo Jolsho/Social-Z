@@ -13,7 +13,7 @@ namespace peer {
 using Clock = std::chrono::steady_clock;
 
 enum class RequestResult { Pending, Complete, TimedOut, Disconnected };
-enum class HandlerID : uint8_t { None, Ping, SendVoucher, ReceiveVoucher };
+enum class HandlerID : uint8_t { None, Ping, SendVoucher, ReceiveVoucher, FulfillVoucher };
 enum class FrameResult { Pending, Done, Invalid };
 
 struct Networker;
@@ -37,7 +37,8 @@ struct RequestContext {
 struct Handler {
     FrameResult (*receive)(Networker&, Connection&, RequestContext&, PktCode, const Vec&);
     void (*cleanup)(void*, RequestResult);
-    bool (*storage_reply)(Networker&, Connection&, RequestContext&, const Msg&) = nullptr;
+    void (*storage_reply)(Networker&, Connection&, RequestContext&, Msg&) = nullptr;
+    void (*poll)(Networker&, Connection&, RequestContext&) = nullptr;
 };
 
 const Handler& request_handler(HandlerID id);

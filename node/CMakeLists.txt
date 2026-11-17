@@ -156,7 +156,7 @@ if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     add_executable(sz_peer_request_test
         tests/peer_requests.cpp peer/networker.cpp peer/connection.cpp peer/requests.cpp
-        peer/storage.cpp peer/vouchers.cpp peer/outbox.cpp peer/sockets.cpp
+        peer/storage.cpp peer/vouchers.cpp peer/fulfill_voucher.cpp peer/outbox.cpp peer/sockets.cpp
     )
     target_include_directories(sz_peer_request_test PRIVATE peer p2p utils/include)
     target_compile_options(sz_peer_request_test PRIVATE -UNDEBUG)

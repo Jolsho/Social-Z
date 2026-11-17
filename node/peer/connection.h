@@ -13,6 +13,12 @@ namespace peer {
 
 constexpr size_t CONNECTION_CAP = 32;
 
+struct FrameWrite {
+    Packet packet;
+    // A request-owned buffer stays alive until the frame is sent or the socket closes.
+    bool* sent = nullptr;
+};
+
 struct Connection {
     int fd = -1;
     bool initiator = false;
@@ -23,7 +29,7 @@ struct Connection {
     Key rx{}, tx{};
     ExchangeKeyPair handshake{};
     Packet reader;
-    std::deque<Packet> writes;
+    std::deque<FrameWrite> writes;
     PeerRequestID next_generation = REQUEST_SLOTS;
     std::array<RequestContext, REQUEST_SLOTS> requests{};
 };
@@ -37,6 +43,8 @@ void close_connection(Networker& net, Connection& conn);
 
 bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
                  const void* body, size_t size);
+bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
+                 Vec& body, bool& sent);
 bool read_frame(Networker& net, Connection& conn);
 bool write_frame(Networker& net, Connection& conn);
 

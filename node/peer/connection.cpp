@@ -19,6 +19,7 @@
 namespace peer {
 
 constexpr uint64_t PEER_VERSION = 1;
+constexpr size_t WRITE_CAP = 16;
 
 bool ready(const Networker& net, ConnID id) {
     return id && id < net.connections_.size() && net.connections_[id].ready;
@@ -41,7 +42,7 @@ static ConnID attach_socket(Networker& net, int fd, const Key* remote, bool init
     while (id < net.connections_.size()) {
         const Connection& slot = net.connections_[id];
         bool pending = std::any_of(slot.requests.begin(), slot.requests.end(),
-            [](const RequestContext& request) { return request.waiting_for_storage; });
+            [](const RequestContext& request) { return request.handler != HandlerID::None; });
         if (slot.fd < 0 && !pending) {
             break;
         }
@@ -83,13 +84,16 @@ ConnID attach_incoming(Networker& net, int fd) {
 void close_connection(Networker& net, Connection& conn) {
     close(conn.fd);
     for (RequestContext& request : conn.requests) {
-        // Keep a storage correlation slot reserved until the actor replies.
-        if (request.handler != HandlerID::None && !request.waiting_for_storage) {
+        // A streaming handler settles its storage session even after the socket closes.
+        if (request.handler != HandlerID::None && !request.waiting_for_storage &&
+            !request_handler(request.handler).poll) {
             finish_request(request, RequestResult::Disconnected);
         }
     }
-    for (Packet& packet : conn.writes) {
-        put_buff(net.buffers_, packet.buff_);
+    for (FrameWrite& write : conn.writes) {
+        if (!write.sent) {
+            put_buff(net.buffers_, write.packet.buff_);
+        }
     }
     put_buff(net.buffers_, conn.reader.buff_);
     sodium_memzero(&conn.rx, sizeof(conn.rx));
@@ -102,32 +106,50 @@ void close_connection(Networker& net, Connection& conn) {
     conn.reader = Packet{};
 }
 
-bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
-                 const void* body, size_t size) {
-    constexpr size_t WRITE_CAP = 16;
-    if (!size || size > Packet::MAX_LEN || conn.writes.size() == WRITE_CAP) {
+static bool enqueue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
+                          Vec* body, bool* sent) {
+    if (conn.writes.empty() && !watch(net, conn, EPOLL_CTL_MOD, true)) {
         return false;
     }
 
-    Packet packet(grab_buff(net.buffers_, size));
-    if (!packet.buff_) {
-        return false;
-    }
-    vec_write(packet.buff_, body, size);
-    packet.set_len(size);
+    Packet packet(body);
+    packet.set_len(body->len);
     packet.set_key(net.identity_.pub);
     packet.set_version(PEER_VERSION);
     packet.set_code(code);
     packet.set_too(ACTOR_P2P);
     packet.set_request_id(request);
 
-    if (packet.encrypt_body(conn.tx) != 0 ||
-        (conn.writes.empty() && !watch(net, conn, EPOLL_CTL_MOD, true))) {
-        put_buff(net.buffers_, packet.buff_);
+    if (packet.encrypt_body(conn.tx) != 0) {
         return false;
     }
-    conn.writes.push_back(packet);
+    conn.writes.push_back({packet, sent});
     return true;
+}
+
+bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
+                 const void* body, size_t size) {
+    if (!size || size > Packet::MAX_LEN || conn.writes.size() == WRITE_CAP) {
+        return false;
+    }
+    Vec* buffer = grab_buff(net.buffers_, size);
+    if (!buffer) {
+        return false;
+    }
+    vec_write(buffer, body, size);
+    if (enqueue_frame(net, conn, code, request, buffer, nullptr)) {
+        return true;
+    }
+    put_buff(net.buffers_, buffer);
+    return false;
+}
+
+bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
+                 Vec& body, bool& sent) {
+    if (!body.len || body.len > body.cap || body.len > Packet::MAX_LEN) {
+        return false;
+    }
+    return conn.writes.size() < WRITE_CAP && enqueue_frame(net, conn, code, request, &body, &sent);
 }
 
 static bool authenticate_frame(Networker& net, Connection& conn, Packet& packet) {
@@ -225,7 +247,8 @@ bool write_frame(Networker& net, Connection& conn) {
         return true;
     }
 
-    Packet& packet = conn.writes.front();
+    FrameWrite& write = conn.writes.front();
+    Packet& packet = write.packet;
     uint64_t size;
     packet.get_len(&size);
     while (packet.prefix_cursor_ < Packet::PREFIX_LEN || packet.body_cursor_ < size) {
@@ -243,7 +266,11 @@ bool write_frame(Networker& net, Connection& conn) {
         }
     }
 
-    put_buff(net.buffers_, packet.buff_);
+    if (write.sent) {
+        *write.sent = true;
+    } else {
+        put_buff(net.buffers_, packet.buff_);
+    }
     conn.writes.pop_front();
     return !conn.writes.empty() || watch(net, conn, EPOLL_CTL_MOD, false);
 }

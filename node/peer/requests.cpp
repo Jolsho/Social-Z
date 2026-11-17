@@ -6,6 +6,7 @@
 
 #include "requests.h"
 #include "networker.h"
+#include "fulfill_voucher.h"
 #include "vouchers.h"
 #include "sz_common/paths.h"
 
@@ -27,6 +28,7 @@ static const Handler ping_handler{
 const Handler& request_handler(HandlerID id) {
     static const Handler* const handlers[] = {
         nullptr, &ping_handler, &send_voucher_handler, &receive_voucher_handler,
+        &fulfill_voucher_handler,
     };
     return *handlers[static_cast<size_t>(id)];
 }
@@ -97,6 +99,8 @@ bool dispatch_frame(Networker& net, Connection& conn) {
             request = {.id = id, .handler = HandlerID::Ping};
         } else if (code == PEER_VOUCHER_OFFER) {
             request = {.id = id, .handler = HandlerID::ReceiveVoucher};
+        } else if (code == PEER_VOUCHER_REDEEM) {
+            request = {.id = id, .handler = HandlerID::FulfillVoucher};
         } else {
             return false;
         }

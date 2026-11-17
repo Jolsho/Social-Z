@@ -76,8 +76,16 @@ bool poll_once(Networker& net, int wait_ms) {
             continue;
         }
         for (RequestContext& request : conn.requests) {
-            if (request.handler != HandlerID::None && !request.waiting_for_storage &&
-                request.deadline != Clock::time_point{} && request.deadline <= now) {
+            if (request.handler == HandlerID::None || request.deadline == Clock::time_point{} ||
+                request.deadline > now) {
+                continue;
+            }
+            if (request_handler(request.handler).poll) {
+                // Interrupting a partially written frame requires closing the socket.
+                close_connection(net, conn);
+                break;
+            }
+            if (!request.waiting_for_storage) {
                 finish_request(request, RequestResult::TimedOut);
             }
         }
@@ -102,6 +110,16 @@ bool poll_once(Networker& net, int wait_ms) {
             ((flags & EPOLLOUT) && !write_frame(net, conn)) ||
             ((flags & EPOLLHUP) && !(flags & EPOLLIN))) {
             close_connection(net, conn);
+        }
+    }
+
+    for (Connection& conn : net.connections_) {
+        for (RequestContext& request : conn.requests) {
+            if (request.handler != HandlerID::None) {
+                if (auto poll = request_handler(request.handler).poll) {
+                    poll(net, conn, request);
+                }
+            }
         }
     }
 

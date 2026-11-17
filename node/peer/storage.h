@@ -17,6 +17,9 @@ bool queue_storage(Networker& net, ConnID id, int code, const void* prefix, size
                    const Vec* body = nullptr);
 bool submit_storage(Networker& net, Connection& conn, RequestContext& request, int code,
                     const void* prefix, size_t prefix_size, const Vec& body);
+// Transfer the filled chunk back to storage when its send completes or is cancelled.
+bool return_storage_chunk(Networker& net, Connection& conn, RequestContext& request,
+                          int code, Vec*& chunk);
 void receive_storage(Networker& net, Msg& msg);
 
 }

@@ -6,17 +6,24 @@
 
 #include "networker.h"
 #include "sockets.h"
+#include "fulfill_voucher.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
 #include "sz_node/utils/db.h"
+#include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <endian.h>
 #include <filesystem>
+#include <fstream>
+#include <sodium/utils.h>
+#include <span>
 #include <sys/socket.h>
 #include <thread>
+#include <vector>
 
 static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body) {
     EventBuffer* events = new_event_buffer(4);
@@ -143,6 +150,121 @@ static void check_incoming_offer(const char* dir, const Key& recipient, const Ha
     close_lmdb(db);
 }
 
+static HashT store_package(const std::string& dir, const Key& owner, std::span<const uint8_t> bytes) {
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, bytes.data(), bytes.size());
+    HashT package = hash_finalize(&hasher);
+    HashT locator;
+    blob_locator(&locator, &package, &owner);
+    char name[2 * HASH_SIZE + 1];
+    sodium_bin2hex(name, sizeof(name), locator.b, HASH_SIZE);
+
+    auto blobs = std::filesystem::path(dir) / "fs/f_tree/blobs";
+    std::filesystem::create_directories(blobs);
+    std::ofstream file(blobs / name, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(package.b), HASH_SIZE);
+    file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    assert(file);
+    return package;
+}
+
+static void read_peer_bytes(peer::Networker& source, int fd, uint8_t* bytes, size_t size) {
+    for (int pass = 0; pass < 1000 && size; ++pass) {
+        assert(peer::poll_once(source, 5));
+        ssize_t n = recv(fd, bytes, size, MSG_DONTWAIT);
+        if (n > 0) {
+            bytes += n;
+            size -= n;
+        } else {
+            assert(n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+        }
+    }
+    assert(!size);
+}
+
+static void check_voucher_fulfillment(peer::Networker& alice, peer::Networker& bob,
+                                      const Voucher& voucher, std::span<const uint8_t> bytes) {
+    constexpr PeerRequestID id = peer::REQUEST_SLOTS;
+    ConnID a, b;
+    auto connect = [&] {
+        int sockets[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        int capacity = 4096;
+        assert(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &capacity, sizeof(capacity)) == 0);
+        a = peer::attach(alice, sockets[0], bob.identity_.pub, true);
+        b = peer::attach(bob, sockets[1], alice.identity_.pub, false);
+        assert(a && b);
+        for (int pass = 0; pass < 20 && !peer::ready(alice, a); ++pass) {
+            assert(peer::poll_once(alice, 5) && peer::poll_once(bob, 5));
+        }
+        assert(peer::ready(alice, a) && peer::ready(bob, b));
+
+        uint8_t wire[VOUCHER_SIZE];
+        assert(marshal_voucher(wire, &voucher) == sizeof(wire));
+        auto& recipient = bob.connections_[b];
+        assert(peer::queue_frame(bob, recipient, peer::PEER_VOUCHER_REDEEM, id, wire, sizeof(wire)));
+        assert(peer::write_frame(bob, recipient) && recipient.writes.empty());
+    };
+    auto pump_source = [&](auto done) {
+        for (int pass = 0; pass < 100 && !done(); ++pass) {
+            assert(peer::poll_once(alice, 5));
+        }
+        assert(done());
+    };
+    auto start_partial = [&] {
+        connect();
+        auto& source = alice.connections_[a];
+        pump_source([&] { return !source.writes.empty(); });
+        assert(peer::poll_once(alice, 5) && !source.writes.empty());
+        auto& partial = source.writes.front();
+        assert(partial.sent && partial.packet.body_cursor_ > 0 &&
+               partial.packet.body_cursor_ < BUFF_1M);
+        assert(!source.requests[id % peer::REQUEST_SLOTS].waiting_for_storage);
+    };
+
+    connect();
+    auto& interrupted = alice.connections_[a];
+    auto& opening = interrupted.requests[id % peer::REQUEST_SLOTS];
+    pump_source([&] { return opening.waiting_for_storage; });
+    peer::close_connection(alice, interrupted);
+    peer::close_connection(bob, bob.connections_[b]);
+    assert(opening.handler == peer::HandlerID::FulfillVoucher);
+    pump_source([&] { return opening.handler == peer::HandlerID::None; });
+
+    // An immediate retry proves the late FS reply was settled and the voucher no longer busy.
+    start_partial();
+    auto& blocked = alice.connections_[a];
+    auto& blocked_read = blocked.requests[id % peer::REQUEST_SLOTS];
+    peer::close_connection(bob, bob.connections_[b]);
+    pump_source([&] { return blocked.fd < 0 && blocked_read.handler == peer::HandlerID::None; });
+
+    start_partial();
+    auto& source = alice.connections_[a];
+    auto& destination = bob.connections_[b];
+    auto& serving = source.requests[id % peer::REQUEST_SLOTS];
+
+    while (!bytes.empty()) {
+        size_t chunk_size = std::min<size_t>(BUFF_1M, bytes.size());
+        std::vector<uint8_t> ciphertext(chunk_size);
+        Vec buffer{.b = ciphertext.data(), .cap = chunk_size};
+        Packet frame(&buffer);
+        read_peer_bytes(alice, destination.fd, frame.prefix_, Packet::PREFIX_LEN);
+        PktCode code;
+        frame.get_code(&code);
+        assert(frame.request_id() == id);
+        PktCode expected = chunk_size == bytes.size() ? peer::PEER_VOUCHER_FINAL_CHUNK
+                                                      : peer::PEER_VOUCHER_CHUNK;
+        assert(code == expected);
+        read_peer_bytes(alice, destination.fd, buffer.b, chunk_size);
+        assert(frame.decrypt_body(destination.rx) == 0 && buffer.len == chunk_size);
+        assert(memcmp(buffer.b, bytes.data(), chunk_size) == 0);
+        bytes = bytes.subspan(chunk_size);
+    }
+    pump_source([&] { return serving.handler == peer::HandlerID::None; });
+    peer::close_connection(alice, source);
+    peer::close_connection(bob, destination);
+}
+
 void test_peer_vouchers() {
     char dir[] = "/tmp/sz-peer-vouchers-XXXXXX";
     assert(mkdtemp(dir));
@@ -153,6 +275,9 @@ void test_peer_vouchers() {
     assert(fs_enroll_account(dir, "bob", &recipient.pub) == FS_ACCOUNT_ENROLLED);
     std::string alice_dir = std::string(dir) + "/alice";
     assert(fs_enroll_account(alice_dir.c_str(), "alice", &sender.pub) == FS_ACCOUNT_ENROLLED);
+    std::vector<uint8_t> ciphertext(BUFF_1M + 123);
+    randombytes_buf(ciphertext.data(), ciphertext.size());
+    const auto package = store_package(alice_dir, sender.pub, ciphertext);
 
     SZT* node = new_sz();
     SZT* alice_node = new_sz();
@@ -170,7 +295,8 @@ void test_peer_vouchers() {
 
     FSConfig storage{.concurrent_sessions = 4, .data_dir = dir};
     ActorThread* worker = start_fs(fs, &storage);
-    FSConfig alice_storage{.concurrent_sessions = 4, .data_dir = alice_dir.c_str()};
+    FSConfig alice_storage{.concurrent_sessions = 4, .data_dir = alice_dir.c_str(),
+                           .peer_key = alice_key.pub};
     ActorThread* alice_worker = start_fs(alice_fs, &alice_storage);
     assert(worker && alice_worker);
     std::thread router([&] { assert(run(node) == 0); });
@@ -234,6 +360,14 @@ void test_peer_vouchers() {
                    denied.result == RequestResult::Complete && ping.result == RequestResult::Complete;
         });
         assert(saved.status == VOUCHER_OFFER_SAVED && denied.status == VOUCHER_OFFER_DENIED);
+
+        Voucher redeem = offer.voucher;
+        redeem.source_peer_key = alice_key.pub;
+        redeem.package_hash = package;
+        redeem.package_size = ciphertext.size();
+        HashT redeem_hash = hash_voucher(&redeem);
+        assert(sign_hash(&sender.priv, &redeem.signature, &redeem_hash) == 0);
+        check_voucher_fulfillment(alice, bob, redeem, ciphertext);
 
         peer::close_connection(alice, alice.connections_[a]);
         pump_until([&] { return !peer::ready(bob, b); });

@@ -85,14 +85,23 @@ static FrameResult receive_voucher(
         ? FrameResult::Done : FrameResult::Invalid;
 }
 
-static bool finish_voucher_admission(Networker& net, Connection& conn, RequestContext& request,
-                                     const Msg& msg) {
-    const auto& hash = *static_cast<HashT*>(request.context);
-    if (msg.code == FS_VOUCHER_OFFER_FAILED || !msg.data) {
-        return queue_voucher_reply(net, conn, request.id, VOUCHER_OFFER_RETRY, hash);
+static void finish_voucher_admission(Networker& net, Connection& conn, RequestContext& request,
+                                     Msg& msg) {
+    bool sent = false;
+    if (conn.fd >= 0) {
+        if (msg.code == FS_VOUCHER_OFFER_REPLY && msg.data) {
+            sent = queue_frame(net, conn, PEER_VOUCHER_OFFER_REPLY,
+                               request.id, msg.data->b, msg.data->len);
+        } else {
+            const auto& hash = *static_cast<HashT*>(request.context);
+            sent = queue_voucher_reply(net, conn, request.id, VOUCHER_OFFER_RETRY, hash);
+        }
     }
 
-    return queue_frame(net, conn, PEER_VOUCHER_OFFER_REPLY, request.id, msg.data->b, msg.data->len);
+    finish_request(request, sent ? RequestResult::Complete : RequestResult::Disconnected);
+    if (!sent && conn.fd >= 0) {
+        close_connection(net, conn);
+    }
 }
 
 const Handler send_voucher_handler{

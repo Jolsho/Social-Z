@@ -10,6 +10,13 @@
 
 namespace peer {
 
+static void send_storage(Networker& net, ConnID id, int code, Vec* data) {
+    *consume_msg(net.outgoing_) = Msg{
+        .too = ACTOR_FS, .from = ACTOR_P2P, .reliable = true,
+        .id = id, .code = code, .priority = PRIORITY_WORK, .data = data,
+    };
+}
+
 bool queue_storage(Networker& net, ConnID id, int code, const void* prefix, size_t prefix_size,
                    const Vec* body) {
     if (!msg_has_room(net.outgoing_, PRIORITY_WORK)) {
@@ -19,59 +26,69 @@ bool queue_storage(Networker& net, ConnID id, int code, const void* prefix, size
     if (!input) {
         return false;
     }
-    vec_write(input, prefix, prefix_size);
+    if (prefix_size) {
+        vec_write(input, prefix, prefix_size);
+    }
     if (body) {
         vec_write(input, body->b, body->len);
     }
 
-    *consume_msg(net.outgoing_) = Msg{
-        .too = ACTOR_FS, .from = ACTOR_P2P, .reliable = true,
-        .id = id, .code = code, .priority = PRIORITY_WORK, .data = input,
-    };
+    send_storage(net, id, code, input);
     return true;
+}
+
+static ConnID storage_id(const Networker& net, const Connection& conn, const RequestContext& request) {
+    // FS echoes the local connection and slot index until the request settles.
+    auto id = (&conn - net.connections_.data() - 1) * REQUEST_SLOTS +
+              (&request - conn.requests.data()) + 1;
+    return static_cast<ConnID>(id);
 }
 
 bool submit_storage(Networker& net, Connection& conn, RequestContext& request, int code,
                     const void* prefix, size_t prefix_size, const Vec& body) {
-    // FS echoes a local connection and slot index. Closing the socket reserves that slot.
-    auto id = (&conn - net.connections_.data() - 1) * REQUEST_SLOTS +
-              (&request - conn.requests.data()) + 1;
-    if (!queue_storage(net, static_cast<ConnID>(id), code, prefix, prefix_size, &body)) {
+    if (!queue_storage(net, storage_id(net, conn, request), code, prefix, prefix_size, &body)) {
         return false;
     }
     request.waiting_for_storage = true;
     return true;
 }
 
-void receive_storage(Networker& net, Msg& msg) {
-    if (msg.is_wiped) {
-        put_buff(net.buffers_, msg.data);
-        msg.data = nullptr;
-        return;
+bool return_storage_chunk(Networker& net, Connection& conn, RequestContext& request,
+                          int code, Vec*& chunk) {
+    if (!msg_has_room(net.outgoing_, PRIORITY_WORK)) {
+        return false;
     }
-    if (msg.from != ACTOR_FS) {
+    send_storage(net, storage_id(net, conn, request), code, chunk);
+    chunk = nullptr;
+    request.waiting_for_storage = true;
+    return true;
+}
+
+void receive_storage(Networker& net, Msg& msg) {
+    if (!msg.is_wiped && msg.from != ACTOR_FS) {
         msg_discard(&msg);
         return;
     }
 
-    if (msg.code == FS_OUTBOX_REPLY || msg.code == FS_OUTBOX_FAILED) {
+    // A final return or abort gets only an acknowledgement. Other reads deliver a reply.
+    bool settled_read = msg.is_wiped && msg.from == ACTOR_P2P &&
+        (msg.code == FS_BLOB_NEXT || msg.code == FS_BLOB_ABORT);
+    if (!msg.is_wiped && (msg.code == FS_OUTBOX_REPLY || msg.code == FS_OUTBOX_FAILED)) {
         receive_outbox(net, msg);
-    } else if ((msg.code == FS_VOUCHER_OFFER_REPLY || msg.code == FS_VOUCHER_OFFER_FAILED) &&
-               msg.id && msg.id < OUTBOX_PULL_ID) {
+    } else if ((!msg.is_wiped || settled_read) && msg.id && msg.id < OUTBOX_PULL_ID) {
         size_t index = msg.id - 1;
         Connection& conn = net.connections_[1 + index / REQUEST_SLOTS];
         RequestContext& request = conn.requests[index % REQUEST_SLOTS];
         if (request.waiting_for_storage) {
             const auto& handler = request_handler(request.handler);
-            bool sent = conn.fd >= 0 && handler.storage_reply(net, conn, request, msg);
-            finish_request(request, sent ? RequestResult::Complete : RequestResult::Disconnected);
-            if (!sent && conn.fd >= 0) {
-                close_connection(net, conn);
-            }
+            handler.storage_reply(net, conn, request, msg);
         }
     }
 
-    if (msg.data) {
+    if (msg.is_wiped) {
+        put_buff(net.buffers_, msg.data);
+        msg.data = nullptr;
+    } else if (msg.data) {
         msg_wipe(&msg);
         msg.too = ACTOR_FS;
         msg.priority = PRIORITY_CONT;
