@@ -788,6 +788,8 @@ PROPOSED: NODE MIGRATION AND CLEANUP
 
     4. Redeem into the existing blob store.
     Define a bounded peer transfer tied to the accepted voucher and its signed source peer key.
+    A trusted peer can present the signed voucher without the recipient online.
+    The source checks the voucher signature and expiry. Each voucher can hold one active read lease.
     The sender reads H(package_hash || sender_public_key).
     The recipient stages bytes for H(package_hash || recipient_public_key).
     Reuse the blob store's reservations, staged writes, exact size/hash checks, and commit behavior.
@@ -810,7 +812,6 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Decide before the dependent work
     Before wiring peer delivery, define how P2P calls Ledger for the home node key.
     Before step 3, decide how HTTP and P2P are enabled together and where peer identity/configuration comes from.
-    Before step 4, define proof that the requesting peer may redeem a voucher for the named recipient.
     Before step 4, define peer transfer IDs, buffer return, and cancellation on permission revocation.
     Before step 5, choose the ready-list retention limit and the behavior when it is full.
     Ordinary invitation inbox storage is a separate pass. Deferred client-requested relays and ledger stay out of this pass.

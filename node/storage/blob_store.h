@@ -17,10 +17,13 @@
 
 struct LocalAccounts;
 
+using BlobSessionID = uint32_t; // Actor in the upper bits, actor-local ConnID below.
+
 struct BlobSession {
     RequestKind kind;
     int fd = -1;
     bool read_lease = false;
+    std::optional<HashT> voucher_hash;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
     HashT hash;
@@ -45,7 +48,7 @@ struct BlobStore {
     uint64_t max_put_bytes = 8ULL * 1024 * 1024 * 1024;
     uint64_t stored_bytes = 0;
     uint64_t reserved_bytes = 0;
-    std::unordered_map<ConnID, BlobSession> sessions;
+    std::unordered_map<BlobSessionID, BlobSession> sessions;
 
     BlobStore() = default;
     BlobStore(const BlobStore&) = delete;

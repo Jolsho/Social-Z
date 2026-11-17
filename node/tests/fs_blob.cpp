@@ -11,6 +11,7 @@
 #include "sz_common/requests/requests.h"
 #include <cassert>
 #include <cstdlib>
+#include <ctime>
 #include <fcntl.h>
 #include <filesystem>
 #include <sodium.h>
@@ -19,6 +20,8 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+
+static constexpr Key source_peer{{2}};
 
 struct BlobActorTest {
     SZT* node = new_sz();
@@ -45,6 +48,7 @@ struct BlobActorTest {
             .concurrent_sessions = 4, .allotted_space = 128 * 1024,
             .data_dir = root,
             .max_put_bytes = 64 * 1024,
+            .peer_key = source_peer,
         };
         fs = start_fs(actor, &config);
         assert(fs);
@@ -158,6 +162,79 @@ static void expect_put_status(const std::vector<uint8_t>& reply, BlobPutStatus e
     BlobPutStatus status;
     assert(parse_blob_put_response(&status, reply.data(), reply.size()) == 0);
     assert(status == expected);
+}
+
+static void check_voucher_reads(BlobActorTest& test, const Request& put,
+                                const KeyPair& sender, const Key& bob, const Key& carol,
+                                std::span<const uint8_t> bytes) {
+    Voucher voucher{
+        .sender = sender.pub, .recipient = bob,
+        .package_hash = put.data.blob.ciphertext_hash, .package_size = bytes.size(),
+        .expires_at = static_cast<uint64_t>(time(nullptr)) + 1800, .source_peer_key = source_peer,
+    };
+    auto redeem = [&](Voucher ticket, ConnID id, int expected, int* fd = nullptr,
+                      bool bad_signature = false) {
+        HashT digest = hash_voucher(&ticket);
+        assert(sign_hash(&sender.priv, &ticket.signature, &digest) == 0);
+        if (bad_signature) {
+            ticket.signature.b[0] ^= 1;
+        }
+        uint8_t input[VOUCHER_SIZE];
+        assert(marshal_voucher(input, &ticket) == sizeof(input));
+        auto reply = test.exchange(FS_VOUCHER_REDEEM_OPEN, id, expected, input, fd, ACTOR_P2P);
+        if (fd) {
+            FSBlobRead read;
+            assert(reply.size() == sizeof(read));
+            memcpy(&read, reply.data(), sizeof(read));
+            assert(read.hash == ticket.package_hash && read.size == ticket.package_size);
+            assert(read.offset == HASH_SIZE);
+        }
+    };
+
+    redeem(voucher, 9, FS_BLOB_DENIED, nullptr, true);
+    Voucher invalid = voucher;
+    invalid.expires_at = 1;
+    redeem(invalid, 9, FS_BLOB_DENIED);
+    invalid = voucher;
+    invalid.source_peer_key.b[0] ^= 1;
+    redeem(invalid, 9, FS_BLOB_DENIED);
+    invalid = voucher;
+    invalid.package_size++;
+    redeem(invalid, 9, FS_BLOB_DENIED);
+    invalid = voucher;
+    invalid.package_hash.b[0] ^= 1;
+    redeem(invalid, 9, FS_VOUCHER_REDEEM_MISSING);
+
+    Request get = put;
+    get.kind = REQUEST_BLOB_GET;
+    int http_fd, bob_fd, carol_fd;
+    test.request(get, 9, FS_BLOB_OPENED, FS_BLOB_OPEN, &http_fd);
+    redeem(voucher, 9, FS_BLOB_OPENED, &bob_fd);
+    redeem(voucher, 10, FS_VOUCHER_REDEEM_BUSY);
+    Voucher second = voucher;
+    second.recipient = carol;
+    redeem(second, 10, FS_BLOB_OPENED, &carol_fd);
+    assert(close(http_fd) == 0);
+    test.exchange(FS_BLOB_RELEASE, 9);
+
+    // The leases have independent positions in the same package file.
+    std::vector<uint8_t> actual(bytes.size());
+    for (int fd : {bob_fd, carol_fd}) {
+        for (size_t offset = 0; offset < actual.size();) {
+            ssize_t n = read(fd, actual.data() + offset, actual.size() - offset);
+            assert(n > 0);
+            offset += n;
+        }
+        assert(memcmp(actual.data(), bytes.data(), bytes.size()) == 0);
+    }
+
+    redeem(voucher, 11, FS_VOUCHER_REDEEM_BUSY);
+    assert(close(bob_fd) == 0);
+    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 9, 0, {}, nullptr, ACTOR_P2P);
+    redeem(voucher, 11, FS_BLOB_OPENED, &bob_fd);
+    assert(close(bob_fd) == 0 && close(carol_fd) == 0);
+    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 11, 0, {}, nullptr, ACTOR_P2P);
+    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 10, 0, {}, nullptr, ACTOR_P2P);
 }
 
 static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPair& keys,
@@ -371,8 +448,9 @@ int main() {
     hash_update(&hasher, bytes.data(), bytes.size());
     Request put{};
     put.kind = REQUEST_BLOB_PUT;
-    put.data.blob = BlobRequest{.owner = keys.pub, .label = {{7}},
-                               .ciphertext_hash = hash_finalize(&hasher),
+    HashT package_hash = hash_finalize(&hasher);
+    put.data.blob = BlobRequest{.owner = keys.pub, .label = package_hash,
+                               .ciphertext_hash = package_hash,
                                .ciphertext_size = bytes.size()};
     assert(sign_blob_request(&put, &keys.priv) == 0);
 
@@ -429,6 +507,7 @@ int main() {
         check_outbox(test, keys, true);
         check_incoming_offer(test, keys, other, true);
         expect_get(test, put, 6, bytes);
+        check_voucher_reads(test, put, keys, other.pub, unregistered.pub, bytes);
         check_open_blob(test, put, keys, bytes);
 
         Request erase = put;

@@ -29,6 +29,8 @@ void StorageActor::handle_internal_msgs() {
         if (!msg->is_wiped) {
             bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
                 msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
+            bool redemption = msg->code == FS_VOUCHER_REDEEM_OPEN ||
+                msg->code == FS_VOUCHER_REDEEM_RELEASE;
             bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH;
             std::optional<BlobReply> reply;
             if (blob_request || batch_request) {
@@ -40,6 +42,10 @@ void StorageActor::handle_internal_msgs() {
                     } else {
                         reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                     }
+                }
+            } else if (redemption) {
+                if (msg->from == ACTOR_P2P && msg->reliable) {
+                    reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                 }
             } else if (msg->code == FS_OUTBOX_PULL || msg->code == FS_OUTBOX_UPDATE) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {

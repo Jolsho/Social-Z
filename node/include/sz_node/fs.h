@@ -19,7 +19,7 @@ typedef struct FSConfig {
     uint64_t    allotted_space;
     const char* data_dir; // Optional base directory. NULL uses the node's normal data path.
     uint64_t    max_put_bytes; // Zero uses the 8 GiB default.
-    Key         peer_key; // Public identity returned in account responses.
+    Key         peer_key; // Public identity for account responses and voucher redemption.
 } FSConfig;
 
 typedef enum FSAccountEnrollResult {
@@ -72,6 +72,12 @@ typedef enum FSBlobMessage {
     FS_VOUCHER_OFFER,
     FS_VOUCHER_OFFER_REPLY,
     FS_VOUCHER_OFFER_FAILED,
+    // Reliable P2P OPEN takes one encoded Voucher. OPENED carries FSBlobRead and an owned fd.
+    // Close the fd before sending reliable RELEASE. IDs are scoped to the actor.
+    FS_VOUCHER_REDEEM_OPEN,
+    FS_VOUCHER_REDEEM_RELEASE,
+    FS_VOUCHER_REDEEM_BUSY, // This voucher already has a live read lease.
+    FS_VOUCHER_REDEEM_MISSING,
 } FSBlobMessage;
 
 // Internal offer: authenticated source node key followed by one encoded submission.
