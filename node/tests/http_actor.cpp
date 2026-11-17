@@ -6,7 +6,9 @@
 #include "sz_node/http.h"
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
+#include "sz_node/utils/identity.h"
 #include "sz_common/buffers.h"
+#include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <algorithm>
@@ -489,7 +491,7 @@ static bool permission_registered(const char* data_dir, const Key& owner, const 
 }
 
 static pid_t launch_node(const char* executable, const std::filesystem::path& config_path,
-                         uint16_t& bound_port) {
+                         uint16_t& bound_port, uint16_t* peer_port = nullptr) {
     int output[2];
     assert(pipe2(output, O_CLOEXEC) == 0);
     pid_t parent = getpid();
@@ -514,8 +516,14 @@ static pid_t launch_node(const char* executable, const std::filesystem::path& co
     assert(stream && fgets(line, sizeof(line), stream));
     assert(std::sscanf(line, "HTTP listening on 127.0.0.1:%u", &port) == 1);
     assert(port && port <= UINT16_MAX);
-    fclose(stream);
     bound_port = static_cast<uint16_t>(port);
+    assert(fgets(line, sizeof(line), stream));
+    assert(std::sscanf(line, "Peer listening on 127.0.0.1:%u", &port) == 1);
+    assert(port && port <= UINT16_MAX && port != bound_port);
+    if (peer_port) {
+        *peer_port = static_cast<uint16_t>(port);
+    }
+    fclose(stream);
     return child;
 }
 
@@ -523,6 +531,117 @@ static void stop_node_process(pid_t child) {
     assert(kill(child, SIGTERM) == 0);
     int status = 0;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void check_peer_executables(const char* executable, const char* root, const KeyPair& author) {
+    auto source_dir = std::filesystem::path(root) / "source";
+    auto recipient_dir = std::filesystem::path(root) / "recipient";
+    KeyPair source{}, recipient{}, reader{};
+    std::filesystem::create_directories(source_dir);
+    std::filesystem::create_directories(recipient_dir);
+    assert(load_node_identity(source, (source_dir / "keys").c_str()));
+    assert(load_node_identity(recipient, (recipient_dir / "keys").c_str()));
+    assert(new_keypair(&reader) == 0);
+    assert(fs_enroll_account(source_dir.c_str(), "alice", &author.pub) == FS_ACCOUNT_ENROLLED);
+    assert(fs_enroll_account(recipient_dir.c_str(), "bob", &reader.pub) == FS_ACCOUNT_ENROLLED);
+
+    char source_key[2 * KEY_SIZE + 1], recipient_key[2 * KEY_SIZE + 1], reader_key[2 * KEY_SIZE + 1];
+    sodium_bin2hex(source_key, sizeof(source_key), source.pub.b, KEY_SIZE);
+    sodium_bin2hex(recipient_key, sizeof(recipient_key), recipient.pub.b, KEY_SIZE);
+    sodium_bin2hex(reader_key, sizeof(reader_key), reader.pub.b, KEY_SIZE);
+    auto bob_config = recipient_dir / "socialz.conf";
+    std::ofstream bob(bob_config);
+    bob << "data_dir = " << recipient_dir.string() << "\nhttp_port = 0\npeer_port = 0\n"
+        << "peer = " << source_key << "\nredemptions_per_batch = 2\n";
+    bob.close();
+    assert(bob);
+    uint16_t bob_http, bob_peer;
+    pid_t bob_process = launch_node(executable, bob_config, bob_http, &bob_peer);
+
+    auto alice_config = source_dir / "socialz.conf";
+    std::ofstream alice(alice_config);
+    alice << "data_dir = " << source_dir.string() << "\nhttp_port = 0\npeer_bind = 127.0.0.1\n"
+          << "peer = " << recipient_key << " 127.0.0.1 " << bob_peer << "\n"
+          << "account_peer = " << reader_key << ' ' << recipient_key << '\n';
+    alice.close();
+    assert(alice);
+    uint16_t alice_http;
+    pid_t alice_process = launch_node(executable, alice_config, alice_http);
+
+    std::string ciphertext(BUFF_1M + 197, '\0');
+    randombytes_buf(ciphertext.data(), ciphertext.size());
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, reinterpret_cast<const uint8_t*>(ciphertext.data()), ciphertext.size());
+    HashT package = hash_finalize(&hasher);
+    int upload = connect_http(alice_http);
+    send_request(upload, put_header(author, package, ciphertext));
+    send_request(upload, ciphertext);
+    auto uploaded = read_response(upload);
+    BlobPutStatus put_status;
+    assert(uploaded.starts_with("HTTP/1.1 200 ") && parse_blob_put_response(
+        &put_status, reinterpret_cast<const uint8_t*>(uploaded.data() + uploaded.size() - BLOB_PUT_RESPONSE_SIZE),
+        BLOB_PUT_RESPONSE_SIZE) == 0 && put_status == BLOB_PUT_STORED);
+
+    VoucherSubmission offer{};
+    offer.contact.kind = PERMISSION_CONTACT;
+    offer.feed.kind = PERMISSION_FEED;
+    offer.contact.giver = offer.feed.giver = reader.pub;
+    offer.contact.recipient = offer.feed.recipient = author.pub;
+    offer.feed.contact_hash = hash_perm(&offer.contact);
+    HashT permissions[] = {offer.feed.contact_hash, hash_perm(&offer.feed)};
+    assert(sign_hash(&reader.priv, &offer.contact.signature, &permissions[0]) == 0);
+    assert(sign_hash(&reader.priv, &offer.feed.signature, &permissions[1]) == 0);
+    assert(post_hash_batch(bob_http, reader, REQUEST_NEW_PERMISSIONS, permissions) == HASH_BATCH_APPLIED);
+
+    offer.voucher.sender = author.pub;
+    offer.voucher.recipient = reader.pub;
+    offer.voucher.source_peer_key = source.pub;
+    offer.voucher.permission_hash = permissions[1];
+    offer.voucher.package_hash = package;
+    offer.voucher.package_size = ciphertext.size();
+    offer.voucher.expires_at = time(nullptr) + 60;
+    HashT voucher_hash = hash_voucher(&offer.voucher);
+    assert(sign_hash(&author.priv, &offer.voucher.signature, &voucher_hash) == 0);
+
+    uint8_t batch[VOUCHER_BATCH_HEADER_SIZE + VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE]{};
+    Request request{.kind = REQUEST_QUEUE_VOUCHERS,
+                    .data = {.voucher_batch = {.owner = author.pub, .count = 1}}};
+    assert(marshal_voucher_batch_request(batch, &request) == VOUCHER_BATCH_HEADER_SIZE);
+    assert(marshal_voucher_submission(batch + VOUCHER_BATCH_HEADER_SIZE, &offer) == VOUCHER_SUBMISSION_SIZE);
+    assert(sign_voucher_batch_request(batch, sizeof(batch), &author.priv) == 0);
+    auto queued = post_social_bytes(alice_http, {reinterpret_cast<const char*>(batch), sizeof(batch)});
+    VoucherBatchStatus queued_status;
+    assert(parse_voucher_batch_response(&queued_status, reinterpret_cast<const uint8_t*>(queued.data()),
+                                        queued.size()) == 0 && queued_status == VOUCHER_BATCH_QUEUED);
+
+    request = {.kind = REQUEST_VOUCHER_INBOX_GET, .data = {.inbox = {.owner = reader.pub}}};
+    assert(sign_inbox_request(&request, &reader.priv) == 0);
+    uint8_t pull[INBOX_GET_REQUEST_SIZE];
+    assert(marshal_inbox_request(pull, &request) == sizeof(pull));
+    bool ready = false;
+    for (int attempt = 0; attempt < 250 && !ready; ++attempt) {
+        auto reply = post_social_bytes(bob_http, {reinterpret_cast<const char*>(pull), sizeof(pull)});
+        InboxResponse page;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(reply.data());
+        assert(reply.size() >= INBOX_GET_RESPONSE_SIZE && parse_inbox_response(
+            &page, request.kind, bytes, INBOX_GET_RESPONSE_SIZE) == 0 && page.status == INBOX_RESPONSE_OK);
+        assert(reply.size() == INBOX_GET_RESPONSE_SIZE + page.page_size);
+        if (page.page_size) {
+            assert(page.page_size == INBOX_BLOCK_HEADER_SIZE + VOUCHER_SUBMISSION_SIZE);
+            VoucherSubmission delivered;
+            assert(parse_voucher_submission(&delivered, bytes + INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE,
+                                             VOUCHER_SUBMISSION_SIZE) == VOUCHER_SUBMISSION_SIZE);
+            HashT received_hash = hash_voucher(&delivered.voucher);
+            assert(hash_is_equal(&voucher_hash, &received_hash));
+            ready = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    assert(ready);
+    check_download(bob_http, reader.pub, package, ciphertext);
+    stop_node_process(alice_process);
+    stop_node_process(bob_process);
 }
 
 static void check_executable(const char* executable, const char* data_dir, const KeyPair& owner) {
@@ -648,6 +767,7 @@ int main(int argc, char** argv) {
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
     if (argc == 2) {
         check_executable(argv[1], data_dir, owner);
+        check_peer_executables(argv[1], data_dir, owner);
         std::filesystem::remove_all(data_dir);
         return 0;
     }

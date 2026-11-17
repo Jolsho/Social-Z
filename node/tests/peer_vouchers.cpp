@@ -532,7 +532,7 @@ void test_peer_vouchers() {
 
         // Bob dials the signed source with a two-job limit and no client-triggered redemption.
         uint16_t source_port = 0;
-        assert(peer::listen_loopback(alice, source_port));
+        assert(peer::listen_peer(alice, nullptr, source_port));
         peer::trust_peer(alice, bob_key.pub);
         assert(peer::set_peer_address(bob, alice_key.pub, "127.0.0.1", source_port));
         peer::enable_redemptions(bob, 2);
@@ -554,7 +554,7 @@ void test_peer_vouchers() {
         assert(largest_batch == 2);
 
         uint16_t port = 0;
-        assert(peer::listen_loopback(bob, port));
+        assert(peer::listen_peer(bob, nullptr, port));
         peer::trust_peer(bob, alice_key.pub);
         assert(peer::set_peer_address(alice, bob_key.pub, "127.0.0.1", port));
 

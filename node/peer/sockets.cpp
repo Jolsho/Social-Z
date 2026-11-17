@@ -15,8 +15,14 @@
 
 namespace peer {
 
-bool listen_loopback(Networker& net, uint16_t& port) {
+bool listen_peer(Networker& net, const char* bind_ip, uint16_t& port) {
     if (!net.events_ || net.listener_ >= 0) {
+        return false;
+    }
+
+    sockaddr_in address{.sin_family = AF_INET, .sin_port = htons(port),
+                        .sin_addr = {htonl(INADDR_LOOPBACK)}};
+    if (bind_ip && inet_pton(AF_INET, bind_ip, &address.sin_addr) != 1) {
         return false;
     }
 
@@ -25,8 +31,6 @@ bool listen_loopback(Networker& net, uint16_t& port) {
         return false;
     }
 
-    sockaddr_in address{.sin_family = AF_INET, .sin_port = htons(port),
-                        .sin_addr = {htonl(INADDR_LOOPBACK)}};
     socklen_t size = sizeof(address);
     EpollEvent event{.events = EPOLLIN, .fd = fd};
     if (bind(fd, reinterpret_cast<sockaddr*>(&address), size) != 0 ||

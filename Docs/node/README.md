@@ -42,7 +42,26 @@ The [ledger notes](../../Notes/node/ledger.txt) describe its planned rewrite.
 
 Actor interfaces, message routing, shared helpers, and logging.
 
-HTTP and P2P have separate startup paths today.
+## Starting the node
+
+`main.cpp` starts storage and the peer actor. A build with `-DHTTP=ON` also starts the
+HTTP actor when the config includes `http_port`. Embedding programs can start these
+actors separately through `start_fs`, `start_peer`, and `start_http`.
+
+```ini
+data_dir = /path/to/node-data
+http_port = 8080
+peer_bind = 127.0.0.1
+peer_port = 9000
+redemptions_per_batch = 4
+peer = <peer-key-hex> 127.0.0.1 9001
+account_peer = <account-key-hex> <peer-key-hex>
+```
+
+Repeat `peer` and `account_peer` for each static route. A `peer` entry with only the
+key trusts incoming connections from that peer. Peer bind defaults to loopback, and
+port zero lets the OS choose an available port. The redemption batch size is 1–8
+and defaults to four.
 
 ## How the services cooperate
 

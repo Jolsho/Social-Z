@@ -4,11 +4,14 @@
  */
 
 #include "config.h"
+#include "sz_common/crypto.h"
+#include <arpa/inet.h>
 #include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sodium.h>
+#include <sstream>
 #include <string_view>
 
 static std::string_view trim(std::string_view value) {
@@ -20,13 +23,43 @@ static std::string_view trim(std::string_view value) {
     return value.substr(first, value.find_last_not_of(whitespace) - first + 1);
 }
 
-static bool read_byte_limit(std::string_view value, uint64_t& limit) {
-    if (limit || value.empty()) {
+template <typename T>
+static bool read_number(std::string_view value, T& output) {
+    if (value.empty()) {
         return false;
     }
     const char* end = value.data() + value.size();
-    auto result = std::from_chars(value.data(), end, limit);
-    return result.ec == std::errc{} && result.ptr == end && limit;
+    T parsed{};
+    auto result = std::from_chars(value.data(), end, parsed);
+    if (result.ec != std::errc{} || result.ptr != end) {
+        return false;
+    }
+    output = parsed;
+    return true;
+}
+
+static bool read_key(std::string_view hex, Key& key) {
+    return hex.size() == 2 * KEY_SIZE &&
+        sodium_hex2bin(key.b, KEY_SIZE, hex.data(), hex.size(), nullptr, nullptr, nullptr) == 0 &&
+        !key_is_zero(&key);
+}
+
+static bool read_peer_address(std::string_view value, PeerAddress& peer) {
+    std::istringstream fields{std::string(value)};
+    std::string key, ip, port, extra;
+    if (!(fields >> key) || !read_key(key, peer.key)) {
+        return false;
+    }
+    if (!(fields >> ip)) {
+        return true;
+    }
+    in_addr address;
+    if (!(fields >> port) || (fields >> extra) || inet_pton(AF_INET, ip.c_str(), &address) != 1 ||
+        !read_number(port, peer.port) || !peer.port) {
+        return false;
+    }
+    memcpy(peer.ip, ip.c_str(), ip.size() + 1);
+    return true;
 }
 
 bool load_node_config(const char* path, NodeConfig& config) {
@@ -36,7 +69,8 @@ bool load_node_config(const char* path, NodeConfig& config) {
         return false;
     }
 
-    bool has_port = false;
+    bool has_http_port = false;
+    bool has_peer_port = false;
     uint64_t disk_quota = 0;
     uint64_t max_put_bytes = 0;
     size_t line_number = 0;
@@ -51,26 +85,48 @@ bool load_node_config(const char* path, NodeConfig& config) {
         if (equal != std::string_view::npos) {
             auto key = trim(text.substr(0, equal));
             auto value = trim(text.substr(equal + 1));
-            if (key == "http_port" && !has_port && !value.empty()) {
-                auto end = value.data() + value.size();
-                auto port = std::from_chars(value.data(), end, config.http_port);
-                if (port.ec == std::errc{} && port.ptr == end) {
-                    has_port = true;
+            if (key == "http_port" && !has_http_port && read_number(value, config.http_port)) {
+                has_http_port = true;
+                continue;
+            } else if (key == "peer_port" && !has_peer_port && read_number(value, config.peer_port)) {
+                has_peer_port = true;
+                continue;
+            } else if (key == "peer_bind" && config.peer_bind.empty() && !value.empty()) {
+                std::string ip(value);
+                in_addr address;
+                if (inet_pton(AF_INET, ip.c_str(), &address) == 1) {
+                    config.peer_bind = std::move(ip);
+                    continue;
+                }
+            } else if (key == "peer") {
+                PeerAddress peer{};
+                if (read_peer_address(value, peer)) {
+                    config.peers.push_back(peer);
+                    continue;
+                }
+            } else if (key == "account_peer") {
+                std::istringstream fields{std::string(value)};
+                std::string account, peer, extra;
+                PeerAccountRoute route;
+                if ((fields >> account >> peer) && !(fields >> extra) &&
+                    read_key(account, route.account) && read_key(peer, route.peer)) {
+                    config.account_routes.push_back(route);
                     continue;
                 }
             } else if (key == "data_dir" && config.data_dir.empty() && !value.empty()) {
                 config.data_dir = value;
                 continue;
-            } else if (key == "disk_quota_bytes" && read_byte_limit(value, disk_quota)) {
+            } else if (key == "disk_quota_bytes" && !disk_quota && read_number(value, disk_quota) && disk_quota) {
                 continue;
-            } else if (key == "max_put_bytes" && read_byte_limit(value, max_put_bytes)) {
+            } else if (key == "max_put_bytes" && !max_put_bytes && read_number(value, max_put_bytes) && max_put_bytes) {
                 continue;
-            } else if (key == "offers_per_turn" && !config.offers_per_turn && !value.empty()) {
-                const char* end = value.data() + value.size();
-                auto limit = std::from_chars(value.data(), end, config.offers_per_turn);
-                if (limit.ec == std::errc{} && limit.ptr == end && config.offers_per_turn) {
-                    continue;
-                }
+            } else if (key == "offers_per_turn" && !config.offers_per_turn &&
+                       read_number(value, config.offers_per_turn) && config.offers_per_turn) {
+                continue;
+            } else if (key == "redemptions_per_batch" && !config.redemptions_per_batch &&
+                       read_number(value, config.redemptions_per_batch) &&
+                       config.redemptions_per_batch && config.redemptions_per_batch <= FS_REDEMPTION_PAGE_CAP) {
+                continue;
             }
         }
 
@@ -83,18 +139,17 @@ bool load_node_config(const char* path, NodeConfig& config) {
     }
 
 #ifndef SZ_NODE_HTTP
-    if (has_port) {
+    if (has_http_port) {
         std::fprintf(stderr, "Build socialz with -DHTTP=ON to use http_port\n");
         return false;
     }
 #endif
-    config.http_enabled = has_port;
-    config.fs = FSConfig{
-        .msgs_cap = 64, .map_size = 16 * 1024 * 1024,
-        .concurrent_sessions = 16, .allotted_space = disk_quota ? disk_quota : 512 * 1024 * 1024,
-        .data_dir = config.data_dir.c_str(),
-        .max_put_bytes = max_put_bytes,
-    };
+    config.http_enabled = has_http_port;
+    config.fs.data_dir = config.data_dir.c_str();
+    config.fs.max_put_bytes = max_put_bytes;
+    if (disk_quota) {
+        config.fs.allotted_space = disk_quota;
+    }
     return true;
 }
 

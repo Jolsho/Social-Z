@@ -88,7 +88,11 @@ endif()
 ## Peer 2 Peer Networker ################
 if(P2P)
     file(GLOB P2P_SOURCES CONFIGURE_DEPENDS "p2p/*.cpp")
-    target_sources(node PRIVATE ${P2P_SOURCES})
+    file(GLOB PEER_SOURCES CONFIGURE_DEPENDS "peer/*.cpp")
+    target_sources(node PRIVATE ${P2P_SOURCES} ${PEER_SOURCES})
+    target_include_directories(node PRIVATE p2p)
+    find_package(Threads REQUIRED)
+    target_link_libraries(node PRIVATE Threads::Threads)
 endif()
 
 
@@ -136,6 +140,7 @@ install(
 if(BUILD_TESTING AND HTTP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_http_actor_test tests/http_actor.cpp)
     target_compile_options(sz_http_actor_test PRIVATE -UNDEBUG)
+    target_include_directories(sz_http_actor_test PRIVATE utils/include)
     target_link_libraries(sz_http_actor_test PRIVATE node common liblmdb)
     add_test(NAME node.http_actor COMMAND sz_http_actor_test)
     set_tests_properties(node.http_actor PROPERTIES LABELS node TIMEOUT 15)
@@ -154,11 +159,7 @@ if(BUILD_TESTING AND P2P AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME node.peer_packet COMMAND sz_peer_packet_test)
     set_tests_properties(node.peer_packet PROPERTIES LABELS node TIMEOUT 15)
 
-    add_executable(sz_peer_request_test
-        tests/peer_requests.cpp peer/networker.cpp peer/connection.cpp peer/requests.cpp
-        peer/storage.cpp peer/vouchers.cpp peer/fulfill_voucher.cpp peer/outbox.cpp peer/sockets.cpp
-        peer/redeem_voucher.cpp peer/redemptions.cpp
-    )
+    add_executable(sz_peer_request_test tests/peer_requests.cpp)
     target_include_directories(sz_peer_request_test PRIVATE peer p2p utils/include)
     target_compile_options(sz_peer_request_test PRIVATE -UNDEBUG)
     target_link_libraries(sz_peer_request_test PRIVATE node common sodium)

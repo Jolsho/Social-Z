@@ -11,7 +11,7 @@ namespace peer {
 
 struct Networker;
 
-bool listen_loopback(Networker& net, uint16_t& port);
+bool listen_peer(Networker& net, const char* bind_ip, uint16_t& port);
 void accept_peer(Networker& net);
 
 void trust_peer(Networker& net, const Key& key);

@@ -5,13 +5,21 @@
 
 #pragma once
 #include "sz_node/fs.h"
+#include "sz_node/peer.h"
 #include <string>
+#include <vector>
 
 struct NodeConfig {
     bool http_enabled = false;
     uint16_t http_port = 0;
+    uint16_t peer_port = 0;
+    std::string peer_bind;
     uint16_t offers_per_turn = 0;
-    FSConfig fs{};
+    uint16_t redemptions_per_batch = 0;
+    std::vector<PeerAddress> peers;
+    std::vector<PeerAccountRoute> account_routes;
+    FSConfig fs{.msgs_cap = 64, .map_size = 16 * 1024 * 1024,
+                .concurrent_sessions = 16, .allotted_space = 512 * 1024 * 1024};
     std::string data_dir;
 };
 

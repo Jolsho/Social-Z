@@ -83,7 +83,7 @@ int main() {
     pump_until([&] { return !peer::ready(bob, bob_id); });
 
     uint16_t port = 0;
-    assert(peer::listen_loopback(bob, port));
+    assert(peer::listen_peer(bob, nullptr, port));
     assert(peer::set_peer_address(alice, bob_key.pub, "127.0.0.1", port));
     peer::trust_peer(alice, bob_key.pub);
 
