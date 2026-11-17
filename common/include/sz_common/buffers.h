@@ -13,27 +13,21 @@
 extern "C" {
 #endif
 
-typedef uint64_t BufferSize; 
-#define BUFF_XXS    ((BufferSize)512)
-#define BUFF_XS     ((BufferSize)1024)
-#define BUFF_S      ((BufferSize)2048)
-#define BUFF_M      ((BufferSize)4096)
-#define BUFF_L      ((BufferSize)8192)
-#define BUFF_XL     ((BufferSize)16384)
-#define BUFF_XXL    ((BufferSize)32768)
+typedef uint64_t BufferSize;
+#define BUFF_512    ((BufferSize)512)
+#define BUFF_1K     ((BufferSize)1024)
+#define BUFF_8K     ((BufferSize)8192)
 #define BUFF_SU     ((BufferSize)65386)
+#define BUFF_1M     ((BufferSize)1048576)
 
-#define BUFFER_SIZE_CNT 8
+#define BUFFER_SIZE_CNT 5
 
 typedef struct BufferCaps {
-    size_t xxs;
-    size_t xs;
-    size_t s;
-    size_t m;
-    size_t l;
-    size_t xl;
-    size_t xxl;
-    size_t su;
+    size_t small;
+    size_t message;
+    size_t page;
+    size_t frame;
+    size_t file;
 } BufferCaps;
 
 typedef struct {
@@ -47,7 +41,8 @@ typedef struct {
 BufferCaps* default_caps();
 BufferStore* new_buffer_store(BufferCaps*);
 void delete_buffer_store(BufferStore* bs);
-Vec* grab_buff(BufferStore* bs, uint16_t size);
+// Requests through BUFF_SU use the smallest fitting bucket. Larger sizes stay exact.
+Vec* grab_buff(BufferStore* bs, size_t size);
 void put_buff(BufferStore* bs, Vec* v);
 
 #ifdef __cplusplus

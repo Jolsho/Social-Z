@@ -6,22 +6,25 @@
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
 #include "accounts.h"
+#include "sz_common/buffers.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
 #include <cassert>
 #include <cstdlib>
 #include <ctime>
-#include <fcntl.h>
 #include <filesystem>
 #include <sodium.h>
 #include <span>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 static constexpr Key source_peer{{2}};
+static constexpr size_t package_size = 2 * BUFF_1M + 32 * 1024;
+static constexpr size_t put_limit = 3 * BUFF_1M;
 
 struct BlobActorTest {
     SZT* node = new_sz();
@@ -45,9 +48,9 @@ struct BlobActorTest {
 
         FSConfig config{
             .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
-            .concurrent_sessions = 4, .allotted_space = 128 * 1024,
+            .concurrent_sessions = 4, .allotted_space = 7 * BUFF_1M,
             .data_dir = root,
-            .max_put_bytes = 64 * 1024,
+            .max_put_bytes = put_limit,
             .peer_key = source_peer,
         };
         fs = start_fs(actor, &config);
@@ -67,11 +70,12 @@ struct BlobActorTest {
     }
 
     std::vector<uint8_t> exchange(int code, ConnID id, int expected = 0,
-                                  std::span<const uint8_t> bytes = {}, int* fd = nullptr,
+                                  std::span<const uint8_t> bytes = {}, Vec** chunk = nullptr,
                                   Actors from = ACTOR_RPC) {
         Actor* actor = from == ACTOR_P2P ? peer : rpc;
-        Vec* input = nullptr;
+        Vec* input = chunk ? std::exchange(*chunk, nullptr) : nullptr;
         if (!bytes.empty()) {
+            assert(!input);
             input = new_vec(bytes.size());
             assert(input && vec_write(input, bytes.data(), bytes.size()));
         }
@@ -79,8 +83,7 @@ struct BlobActorTest {
         assert(!incoming->size_);
         Msg* msg = consume_msg(outgoing);
         assert(msg);
-        bool reliable = code == FS_BLOB_OPEN || code == FS_BLOB_RELEASE || from == ACTOR_P2P;
-        *msg = Msg{.too = ACTOR_FS, .from = from, .reliable = reliable, .id = id, .code = code,
+        *msg = Msg{.too = ACTOR_FS, .from = from, .reliable = true, .id = id, .code = code,
                    .priority = PRIORITY_WORK, .data = input};
         update_actor(actor, &incoming->cursor_, &outgoing->cursor_);
 
@@ -93,22 +96,19 @@ struct BlobActorTest {
             while (Msg* reply = consume_msg(incoming)) {
                 assert(reply->too == from);
                 if (reply->is_wiped) {
-                    assert(!returned && reply->from == from && reply->data == input);
-                    if (reliable) {
-                        assert(reply->id == id && reply->code == (expected ? expected : code));
-                    }
+                    bool ownership_transferred = code == FS_BLOB_NEXT || code == FS_BLOB_ABORT;
+                    assert(!returned && reply->from == from);
+                    assert(reply->data == (ownership_transferred ? nullptr : input));
+                    assert(reply->id == id && reply->code == (expected ? expected : code));
                     returned = true;
                 } else {
                     assert(!received && reply->from == ACTOR_FS && reply->id == id);
                     assert(reply->code == expected);
                     received = true;
-                    if (fd) {
-                        *fd = msg_take_fd(reply);
-                        assert(*fd >= 0);
-                    } else {
-                        assert(!reply->owned_fd);
-                    }
-                    if (reply->data) {
+                    if (chunk) {
+                        *chunk = std::exchange(reply->data, nullptr);
+                        assert(*chunk);
+                    } else if (reply->data) {
                         response.assign(reply->data->b, reply->data->b + reply->data->len);
                     }
                 }
@@ -122,40 +122,47 @@ struct BlobActorTest {
     }
 
     std::vector<uint8_t> request(const Request& req, ConnID id, int expected = 0,
-                                 int code = FS_BLOB_REQUEST, int* fd = nullptr) {
+                                 Vec** chunk = nullptr) {
         uint8_t header[BLOB_PUT_REQUEST_SIZE];
         size_t size = marshal_blob_request(header, &req);
         assert(size);
-        return exchange(code, id, expected, {header, size}, fd);
+        return exchange(FS_BLOB_REQUEST, id, expected, {header, size}, chunk);
     }
 };
+
+static void check_read_chunks(BlobActorTest& test, ConnID id, Vec*& chunk,
+                              std::span<const uint8_t> bytes, Actors from = ACTOR_RPC) {
+    size_t prefix = from == ACTOR_RPC ? BLOB_GET_HEADER_SIZE : 0;
+    Vec* first = chunk;
+    for (int i = 0; i < 3; i++) {
+        assert(chunk->cap == BUFF_1M && chunk->len > prefix);
+        size_t len = chunk->len - prefix;
+        assert(len <= bytes.size());
+        assert(memcmp(chunk->b + prefix, bytes.data(), len) == 0);
+        bytes = bytes.subspan(len);
+        if (i < 2) {
+            test.exchange(FS_BLOB_NEXT, id, i == 0 ? FS_BLOB_MORE : FS_BLOB_REPLY, {}, &chunk, from);
+            assert((chunk == first) == (i == 1));
+            prefix = 0;
+        }
+    }
+    assert(bytes.empty());
+}
 
 static void expect_get(BlobActorTest& test, const Request& put, ConnID id,
                        std::span<const uint8_t> bytes) {
     Request get = put;
     get.kind = REQUEST_BLOB_GET;
-    auto chunk = test.request(get, id, FS_BLOB_MORE);
+    Vec* chunk = nullptr;
+    test.request(get, id, FS_BLOB_MORE, &chunk);
     uint64_t size;
     HashT hash;
-    assert(chunk.size() > BLOB_GET_HEADER_SIZE);
-    assert(parse_blob_get_header(&hash, &size, chunk.data(), BLOB_GET_HEADER_SIZE) == 0);
-    assert(hash_is_equal(&hash, &put.data.blob.ciphertext_hash));
-    assert(size == bytes.size());
+    assert(chunk->len > BLOB_GET_HEADER_SIZE);
+    assert(parse_blob_get_header(&hash, &size, chunk->b, BLOB_GET_HEADER_SIZE) == 0);
+    assert(hash == put.data.blob.ciphertext_hash && size == bytes.size());
 
-    size_t offset = 0;
-    size_t prefix = BLOB_GET_HEADER_SIZE;
-    for (int i = 0; i < 3; i++) {
-        assert(chunk.size() > prefix);
-        size_t len = chunk.size() - prefix;
-        assert(len <= bytes.size() - offset);
-        assert(memcmp(chunk.data() + prefix, bytes.data() + offset, len) == 0);
-        offset += len;
-        if (i < 2) {
-            chunk = test.exchange(FS_BLOB_NEXT, id, i == 0 ? FS_BLOB_MORE : FS_BLOB_REPLY);
-            prefix = 0;
-        }
-    }
-    assert(offset == size);
+    check_read_chunks(test, id, chunk, bytes);
+    test.exchange(FS_BLOB_NEXT, id, 0, {}, &chunk);
 }
 
 static void expect_put_status(const std::vector<uint8_t>& reply, BlobPutStatus expected) {
@@ -172,7 +179,7 @@ static void check_voucher_reads(BlobActorTest& test, const Request& put,
         .package_hash = put.data.blob.ciphertext_hash, .package_size = bytes.size(),
         .expires_at = static_cast<uint64_t>(time(nullptr)) + 1800, .source_peer_key = source_peer,
     };
-    auto redeem = [&](Voucher ticket, ConnID id, int expected, int* fd = nullptr,
+    auto redeem = [&](Voucher ticket, ConnID id, int expected, Vec** chunk = nullptr,
                       bool bad_signature = false) {
         HashT digest = hash_voucher(&ticket);
         assert(sign_hash(&sender.priv, &ticket.signature, &digest) == 0);
@@ -181,14 +188,7 @@ static void check_voucher_reads(BlobActorTest& test, const Request& put,
         }
         uint8_t input[VOUCHER_SIZE];
         assert(marshal_voucher(input, &ticket) == sizeof(input));
-        auto reply = test.exchange(FS_VOUCHER_REDEEM_OPEN, id, expected, input, fd, ACTOR_P2P);
-        if (fd) {
-            FSBlobRead read;
-            assert(reply.size() == sizeof(read));
-            memcpy(&read, reply.data(), sizeof(read));
-            assert(read.hash == ticket.package_hash && read.size == ticket.package_size);
-            assert(read.offset == HASH_SIZE);
-        }
+        test.exchange(FS_VOUCHER_REDEEM, id, expected, input, chunk, ACTOR_P2P);
     };
 
     redeem(voucher, 9, FS_BLOB_DENIED, nullptr, true);
@@ -207,48 +207,36 @@ static void check_voucher_reads(BlobActorTest& test, const Request& put,
 
     Request get = put;
     get.kind = REQUEST_BLOB_GET;
-    int http_fd, bob_fd, carol_fd;
-    test.request(get, 9, FS_BLOB_OPENED, FS_BLOB_OPEN, &http_fd);
-    redeem(voucher, 9, FS_BLOB_OPENED, &bob_fd);
+    Vec* http = nullptr;
+    Vec* bob_chunk = nullptr;
+    Vec* carol_chunk = nullptr;
+    test.request(get, 9, FS_BLOB_MORE, &http);
+    redeem(voucher, 9, FS_BLOB_MORE, &bob_chunk);
     redeem(voucher, 10, FS_VOUCHER_REDEEM_BUSY);
     Voucher second = voucher;
     second.recipient = carol;
-    redeem(second, 10, FS_BLOB_OPENED, &carol_fd);
-    assert(close(http_fd) == 0);
-    test.exchange(FS_BLOB_RELEASE, 9);
+    redeem(second, 10, FS_BLOB_MORE, &carol_chunk);
+    test.exchange(FS_BLOB_ABORT, 9, 0, {}, &http);
 
-    // The leases have independent positions in the same package file.
-    std::vector<uint8_t> actual(bytes.size());
-    for (int fd : {bob_fd, carol_fd}) {
-        for (size_t offset = 0; offset < actual.size();) {
-            ssize_t n = read(fd, actual.data() + offset, actual.size() - offset);
-            assert(n > 0);
-            offset += n;
-        }
-        assert(memcmp(actual.data(), bytes.data(), bytes.size()) == 0);
-    }
-
+    check_read_chunks(test, 9, bob_chunk, bytes, ACTOR_P2P);
+    // The voucher stays busy until the network actor returns the final buffer.
     redeem(voucher, 11, FS_VOUCHER_REDEEM_BUSY);
-    assert(close(bob_fd) == 0);
-    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 9, 0, {}, nullptr, ACTOR_P2P);
-    redeem(voucher, 11, FS_BLOB_OPENED, &bob_fd);
-    assert(close(bob_fd) == 0 && close(carol_fd) == 0);
-    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 11, 0, {}, nullptr, ACTOR_P2P);
-    test.exchange(FS_VOUCHER_REDEEM_RELEASE, 10, 0, {}, nullptr, ACTOR_P2P);
+    test.exchange(FS_BLOB_NEXT, 9, 0, {}, &bob_chunk, ACTOR_P2P);
+    redeem(voucher, 11, FS_BLOB_MORE, &bob_chunk);
+    test.exchange(FS_BLOB_ABORT, 11, 0, {}, &bob_chunk, ACTOR_P2P);
+    redeem(voucher, 11, FS_BLOB_MORE, &bob_chunk);
+    test.exchange(FS_BLOB_ABORT, 11, 0, {}, &bob_chunk, ACTOR_P2P);
+
+    check_read_chunks(test, 10, carol_chunk, bytes, ACTOR_P2P);
+    test.exchange(FS_BLOB_NEXT, 10, 0, {}, &carol_chunk, ACTOR_P2P);
 }
 
-static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPair& keys,
-                            const std::vector<uint8_t>& bytes) {
+static void check_read_during_replace(BlobActorTest& test, const Request& put, const KeyPair& keys,
+                                       const std::vector<uint8_t>& bytes) {
     Request get = put;
     get.kind = REQUEST_BLOB_GET;
-    int fd = -1;
-    auto reply = test.request(get, 9, FS_BLOB_OPENED, FS_BLOB_OPEN, &fd);
-    FSBlobRead read{};
-    assert(reply.size() == sizeof(read));
-    memcpy(&read, reply.data(), sizeof(read));
-    assert(read.hash == put.data.blob.ciphertext_hash && read.size == bytes.size());
-    assert((fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY);
-    assert(fcntl(fd, F_GETFD) == FD_CLOEXEC);
+    Vec* chunk = nullptr;
+    test.request(get, 9, FS_BLOB_MORE, &chunk);
 
     auto replacement = bytes;
     replacement[0] ^= 1;
@@ -261,22 +249,14 @@ static void check_open_blob(BlobActorTest& test, const Request& put, const KeyPa
     test.exchange(FS_BLOB_DATA, 10, 0, replacement);
     expect_put_status(test.exchange(FS_BLOB_END, 10, FS_BLOB_REPLY), BLOB_PUT_STORED);
 
-    std::vector<uint8_t> original(bytes.size());
-    for (size_t offset = 0; offset < original.size();) {
-        ssize_t count = pread(fd, original.data() + offset, original.size() - offset,
-                              read.offset + offset);
-        assert(count > 0);
-        offset += count;
-    }
-    assert(original == bytes);
+    check_read_chunks(test, 9, chunk, bytes);
 
     // The old file still uses disk space while the read handle is open.
     Request large = update;
-    large.data.blob.ciphertext_size = 64 * 1024;
+    large.data.blob.ciphertext_size = put_limit;
     assert(sign_blob_request(&large, &keys.priv) == 0);
     expect_put_status(test.request(large, 11, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
-    assert(close(fd) == 0);
-    test.exchange(FS_BLOB_RELEASE, 9);
+    test.exchange(FS_BLOB_NEXT, 9, 0, {}, &chunk);
     test.request(large, 11);
     test.exchange(FS_BLOB_ABORT, 11);
 
@@ -442,7 +422,7 @@ int main() {
         assert(!locals.by_key.contains(unregistered.pub));
     }
 
-    std::vector<uint8_t> bytes(40 * 1024);
+    std::vector<uint8_t> bytes(package_size);
     randombytes_buf(bytes.data(), bytes.size());
     Hasher hasher = new_hasher();
     hash_update(&hasher, bytes.data(), bytes.size());
@@ -485,8 +465,8 @@ int main() {
             bad.data.blob.ciphertext_hash.b[0] ^= 1;
             assert(sign_blob_request(&bad, &keys.priv) == 0);
             test.request(bad, 4);
-            test.exchange(FS_BLOB_DATA, 4, 0, chunks.first(20 * 1024));
-            test.exchange(FS_BLOB_DATA, 4, 0, chunks.last(20 * 1024));
+            test.exchange(FS_BLOB_DATA, 4, 0, chunks.first(BUFF_1M));
+            test.exchange(FS_BLOB_DATA, 4, 0, chunks.subspan(BUFF_1M));
             expect_put_status(test.exchange(FS_BLOB_END, 4, FS_BLOB_REPLY), BLOB_PUT_REJECTED);
 
             Request missing = put;
@@ -508,17 +488,35 @@ int main() {
         check_incoming_offer(test, keys, other, true);
         expect_get(test, put, 6, bytes);
         check_voucher_reads(test, put, keys, other.pub, unregistered.pub, bytes);
-        check_open_blob(test, put, keys, bytes);
+        check_read_during_replace(test, put, keys, bytes);
 
         Request erase = put;
         erase.kind = REQUEST_BLOB_DELETE;
         assert(sign_blob_request(&erase, &keys.priv) == 0);
         assert(test.request(erase, 7, FS_BLOB_REPLY).empty());
         erase.kind = REQUEST_BLOB_GET;
-        auto reply = test.request(erase, 8, FS_BLOB_REPLY, FS_BLOB_OPEN);
+        auto reply = test.request(erase, 8, FS_BLOB_REPLY);
         BlobGetStatus get_status;
         assert(parse_blob_get_response(&get_status, reply.data(), reply.size()) == 0);
         assert(get_status == BLOB_GET_NOT_FOUND);
+
+        auto tiny = std::span<const uint8_t>(bytes).first(64);
+        Request small = put;
+        Hasher hash = new_hasher();
+        hash_update(&hash, tiny.data(), tiny.size());
+        small.data.blob.ciphertext_hash = hash_finalize(&hash);
+        small.data.blob.ciphertext_size = tiny.size();
+        assert(sign_blob_request(&small, &keys.priv) == 0);
+        test.request(small, 8);
+        test.exchange(FS_BLOB_DATA, 8, 0, tiny);
+        expect_put_status(test.exchange(FS_BLOB_END, 8, FS_BLOB_REPLY), BLOB_PUT_STORED);
+
+        small.kind = REQUEST_BLOB_GET;
+        Vec* chunk = nullptr;
+        test.request(small, 8, FS_BLOB_REPLY, &chunk);
+        assert(chunk->cap == BUFF_512 && chunk->len == BLOB_GET_HEADER_SIZE + tiny.size());
+        assert(memcmp(chunk->b + BLOB_GET_HEADER_SIZE, tiny.data(), tiny.size()) == 0);
+        test.exchange(FS_BLOB_NEXT, 8, 0, {}, &chunk);
     }
     std::filesystem::remove_all(root);
 }

@@ -31,12 +31,12 @@ typedef enum FSAccountEnrollResult {
 // Local enrollment. Run before starting FS for the same data directory.
 FSAccountEnrollResult fs_enroll_account(const char* data_dir, const char* username, const Key* key);
 
-// Internal RPC actor messages. One active blob request per nonzero Msg.id.
+// Internal storage messages. One active blob request per actor and nonzero Msg.id.
 // REQUEST carries one complete shared request header. PUT then receives raw DATA and END.
 // GET sends a shared reply header and ciphertext, then raw ciphertext for each NEXT.
-// ABORT releases a staged upload or open reader. Every input buffer is returned separately.
-// Reliable OPEN takes a GET header and returns OPENED with FSBlobRead and an owned fd.
-// Close the detached fd before sending reliable RELEASE for the same id.
+// NEXT returns the sent buffer to FS and requests the prefetched chunk. Return the final
+// buffer with NEXT as well to close the read. ABORT cancels and can return a held chunk.
+// FS takes ownership of buffers sent with NEXT or ABORT. Their acknowledgements have no buffer.
 // A missing blob returns the shared GET status in REPLY.
 // Reliable input returns preserve the id. Their code is the reply code if a reply follows,
 // or the original input code when the buffer return is the only acknowledgement.
@@ -56,9 +56,6 @@ typedef enum FSBlobMessage {
     FS_BLOB_REPLY,
     FS_BLOB_MORE,
     FS_BLOB_FAILED,
-    FS_BLOB_OPEN,
-    FS_BLOB_RELEASE,
-    FS_BLOB_OPENED,
     FS_BLOB_DENIED,
     FS_ACCOUNT_MISSING,
     FS_PERMISSION_BATCH,
@@ -72,11 +69,10 @@ typedef enum FSBlobMessage {
     FS_VOUCHER_OFFER,
     FS_VOUCHER_OFFER_REPLY,
     FS_VOUCHER_OFFER_FAILED,
-    // Reliable P2P OPEN takes one encoded Voucher. OPENED carries FSBlobRead and an owned fd.
-    // Close the fd before sending reliable RELEASE. IDs are scoped to the actor.
-    FS_VOUCHER_REDEEM_OPEN,
-    FS_VOUCHER_REDEEM_RELEASE,
-    FS_VOUCHER_REDEEM_BUSY, // This voucher already has a live read lease.
+    // Reliable P2P request with one encoded Voucher. Replies carry only ciphertext.
+    // Continue with FS_BLOB_NEXT and cancel with FS_BLOB_ABORT.
+    FS_VOUCHER_REDEEM,
+    FS_VOUCHER_REDEEM_BUSY,
     FS_VOUCHER_REDEEM_MISSING,
 } FSBlobMessage;
 
@@ -117,12 +113,6 @@ typedef struct FSOutboxUpdate {
     FSOutboxID id;
     uint64_t retry_at;
 } FSOutboxUpdate;
-
-typedef struct FSBlobRead {
-    HashT hash;
-    uint64_t size;
-    uint64_t offset; // Offset of the ciphertext in the file.
-} FSBlobRead;
 
 ActorThread* start_fs(Actor* actor, FSConfig* conf);
 

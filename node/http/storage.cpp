@@ -22,11 +22,19 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
     Vec* data = nullptr;
     bool get = blob.kind == REQUEST_BLOB_GET;
     if (get && blob.started) {
-        if (connection.fd >= 0) {
+        Vec* chunk = connection.download_chunk;
+        bool sent = chunk && !vec_remaining(chunk);
+        if (sent && (connection.fd >= 0 || connection.download_final)) {
+            code = FS_BLOB_NEXT;
+            blob.ended = connection.download_final;
+        } else if (connection.fd < 0) {
+            code = FS_BLOB_ABORT;
+            blob.ended = true;
+        } else {
             return;
         }
-        code = FS_BLOB_RELEASE;
-        blob.ended = true;
+        data = chunk;
+        connection.download_chunk = nullptr;
     } else if (connection.fd < 0 || !connection.response.empty()) {
         if (!blob.started) {
             return;
@@ -43,13 +51,13 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
             blob.upload_buffer = nullptr;
             code = blob.kind == REQUEST_QUEUE_VOUCHERS ? FS_VOUCHER_BATCH : FS_PERMISSION_BATCH;
         } else {
-            data = grab_buff(buffers, BUFF_XXS);
+            data = grab_buff(buffers, BUFF_512);
             if (!data) {
                 connection.response = http_response::FAILED;
                 return;
             }
             vec_write(data, blob.header.data(), blob.header_size);
-            code = get ? FS_BLOB_OPEN : FS_BLOB_REQUEST;
+            code = FS_BLOB_REQUEST;
         }
         blob.started = true;
         blob.ended = blob.kind != REQUEST_BLOB_PUT && !get;
@@ -70,9 +78,10 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
         .code = code, .priority = PRIORITY_WORK, .data = data,
     };
     blob.in_flight = true;
+    blob.got_reply = false;
 }
 
-static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
+static void prepare_blob_response(HttpConnection& connection, const Msg& msg, bool download) {
     if (msg.code == FS_ACCOUNT_MISSING) {
         connection.response = http_response::NOT_FOUND;
         return;
@@ -88,7 +97,6 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
     }
 
     bool get = connection.blob.kind == REQUEST_BLOB_GET;
-    bool opened = get && msg.code == FS_BLOB_OPENED;
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
     if (connection.blob.kind == REQUEST_ACCOUNT) {
         metadata_size = ACCOUNT_RESPONSE_SIZE;
@@ -98,12 +106,15 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
-    if (opened && msg.data && msg.data->len == sizeof(FSBlobRead) && msg.owned_fd) {
-        auto& download = connection.download;
-        memcpy(&download.file, msg.data->b, sizeof(download.file));
-        download.fd = msg_take_fd(&msg);
-        metadata_size = BLOB_GET_HEADER_SIZE;
-        length = metadata_size + download.file.size;
+    if (download) {
+        HashT hash;
+        uint64_t size;
+        if (parse_blob_get_header(&hash, &size, msg.data->b, BLOB_GET_HEADER_SIZE) != 0) {
+            connection.deadline = Clock::now();
+            return;
+        }
+        length = BLOB_GET_HEADER_SIZE + size;
+        metadata_size = 0; // The shared GET header stays in the first FS chunk.
     } else if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len != metadata_size) {
         connection.response = http_response::FAILED;
         return;
@@ -114,17 +125,12 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg) {
         "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/octet-stream\r\n"
         "Content-Length: %llu\r\n\r\n", static_cast<unsigned long long>(length));
     if (header < 0 || static_cast<size_t>(header) + metadata_size > bytes.size()) {
-        connection.download.close_file();
-        connection.response = http_response::FAILED;
+        connection.deadline = Clock::now();
         return;
     }
 
-    char* body = bytes.data() + header;
-    if (opened) {
-        const FSBlobRead& file = connection.download.file;
-        marshal_blob_get_header(reinterpret_cast<uint8_t*>(body), &file.hash, file.size);
-    } else {
-        memcpy(body, msg.data->b, metadata_size);
+    if (metadata_size) {
+        memcpy(bytes.data() + header, msg.data->b, metadata_size);
     }
     connection.response = {bytes.data(), static_cast<size_t>(header) + metadata_size};
 }
@@ -136,7 +142,7 @@ void handle_blob_reply(BufferStore* buffers, HttpConnection& connection, Msg& ms
         // The buffer return and reply use separate queues and can arrive in either order.
         blob.waiting_reply = !blob.got_reply &&
             (msg.code == FS_BLOB_REPLY || msg.code == FS_BLOB_FAILED ||
-             msg.code == FS_BLOB_OPENED || msg.code == FS_BLOB_DENIED ||
+             msg.code == FS_BLOB_MORE || msg.code == FS_BLOB_DENIED ||
              msg.code == FS_ACCOUNT_MISSING);
         if (msg.code == FS_BLOB_DATA && connection.fd >= 0 &&
             !connection.request_done && connection.response.empty()) {
@@ -148,10 +154,19 @@ void handle_blob_reply(BufferStore* buffers, HttpConnection& connection, Msg& ms
         msg.data = nullptr;
     } else if (msg.from == ACTOR_FS) {
         blob.got_reply = true;
-        blob.ended = msg.code != FS_BLOB_OPENED;
         blob.waiting_reply = false;
-        if (connection.fd >= 0 && connection.response.empty()) {
-            prepare_blob_response(connection, msg);
+        bool download = blob.kind == REQUEST_BLOB_GET && msg.data &&
+            (msg.code == FS_BLOB_MORE || msg.code == FS_BLOB_REPLY) &&
+            (connection.download_started || msg.data->len > BLOB_GET_HEADER_SIZE);
+        blob.ended = !download;
+        if (connection.fd >= 0 && !connection.download_started && connection.response.empty()) {
+            prepare_blob_response(connection, msg, download);
+        }
+        if (download) {
+            connection.download_started = true;
+            connection.download_final = msg.code == FS_BLOB_REPLY;
+            connection.download_chunk = msg.data;
+            msg.data = nullptr;
         }
     }
 }

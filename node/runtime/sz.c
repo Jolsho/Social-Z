@@ -174,7 +174,6 @@ int run(SZT* sz) {
                 }
                 *destination = *msg;
                 msg->data = NULL;
-                msg->owned_fd = 0;
             }
         }
         for (size_t i = 0; i < ACTOR_COUNT; i++) {

@@ -4,7 +4,6 @@
  */
 
 #pragma once
-#include "download.h"
 #include "request.h"
 #include "sz_common/buffers.h"
 #include <chrono>
@@ -27,7 +26,9 @@ struct HttpConnection {
     bool is_blob = false;
     BufferStore* buffers = nullptr;
     BlobRequestState blob;
-    BlobDownload download;
+    Vec* download_chunk = nullptr;
+    bool download_started = false;
+    bool download_final = false;
     std::array<char, 128 + ACCOUNT_RESPONSE_SIZE> response_bytes;
     std::string_view response;
     Clock::time_point deadline = Clock::now() + CONNECTION_TIMEOUT;

@@ -29,7 +29,6 @@ typedef struct Msg {
 
     ConnID      id;
     int         code;
-    int         owned_fd; // Zero means no attached descriptor.
     size_t      priority;
 
     Vec*        data;
@@ -37,8 +36,6 @@ typedef struct Msg {
 } Msg;
 Msg* msg_new(uint8_t from, size_t cap, uint8_t* bytes);
 void msg_wipe(Msg* m);
-// Detach an owned descriptor, or return -1 when the message has none.
-int msg_take_fd(Msg* m);
 void msg_discard(Msg* m);
 int msg_resize(Msg* m, size_t new_size);
 

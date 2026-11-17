@@ -707,8 +707,10 @@ PROPOSED: NODE MIGRATION AND CLEANUP
 
     What is live today
     HTTP sends account and blob requests to FS through ACTOR_RPC.
-    FS owns the local account indexes, blob locators, staging files, and read leases.
-    HTTP streams downloads from an FS read lease and returns the lease after closing the fd.
+    FS owns the local account indexes, blob locators, staging files, and open readers.
+    Small reads use a single fitting buffer. For large reads, HTTP sends one 1 MiB chunk
+    while FS fills the second buffer.
+    Returning a sent chunk advances the read. A final return or abort closes the file.
     P2P routes packet bodies to actors. FS dispatches its peer traffic through the older FS_PATH branch.
     FS_PATH covers permission give/ask/settle/revoke and voucher offer/redeem/reward.
     Its permission lookups and package transfers have their own keys, file paths, and sessions.
@@ -789,7 +791,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     4. Redeem into the existing blob store.
     Define a bounded peer transfer tied to the accepted voucher and its signed source peer key.
     A trusted peer can present the signed voucher without the recipient online.
-    The source checks the voucher signature and expiry. Each voucher can hold one active read lease.
+    The source checks the voucher signature and expiry. Each voucher can have one active read.
     The sender reads H(package_hash || sender_public_key).
     The recipient stages bytes for H(package_hash || recipient_public_key).
     Reuse the blob store's reservations, staged writes, exact size/hash checks, and commit behavior.

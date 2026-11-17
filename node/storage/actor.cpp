@@ -95,7 +95,7 @@ void StorageActor::poll_loop() {
         }
 
         handle_internal_msgs();
-        expire_blobs(blobs_);
+        expire_blobs(blobs_, buffers_);
 
         time_t now = time(nullptr);
         while (!pending_perms_.empty() && pending_perms_.front().expires <= now) {
@@ -117,5 +117,7 @@ void StorageActor::poll_loop() {
 
         handle_outbound();
         update_actor(chans_, &in_msgs_->cursor_, &free_out_msgs_->cursor_);
+        // The network actor can send the current chunk while FS fills the spare.
+        prefetch_blob_reads(blobs_, buffers_);
     }
 }

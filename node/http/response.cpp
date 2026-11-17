@@ -8,22 +8,26 @@
 #include <cerrno>
 #include <sys/socket.h>
 
+bool has_http_output(const HttpConnection& connection) {
+    return !connection.response.empty() ||
+        (connection.download_chunk && vec_remaining(connection.download_chunk));
+}
+
 bool write_http_response(HttpConnection& connection) {
     auto& response = connection.response;
-    if (response.empty()) {
-        uint64_t before = connection.download.sent;
-        bool keep = write_blob_download(connection.fd, connection.download);
-        if (connection.download.sent != before) {
-            connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
-        }
-        return keep;
-    }
-
-    ssize_t n = send(connection.fd, response.data(), response.size(), MSG_NOSIGNAL);
+    Vec* chunk = connection.download_chunk;
+    bool header = !response.empty();
+    const void* bytes = header ? static_cast<const void*>(response.data()) : chunk->c;
+    size_t size = header ? response.size() : vec_remaining(chunk);
+    ssize_t n = send(connection.fd, bytes, size, MSG_NOSIGNAL);
     if (n <= 0) {
         return n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK);
     }
-    response.remove_prefix(n);
+    if (header) {
+        response.remove_prefix(n);
+    } else {
+        chunk->c += n;
+    }
     connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
-    return !response.empty() || connection.download.fd >= 0;
+    return has_http_output(connection) || (connection.download_started && !connection.download_final);
 }

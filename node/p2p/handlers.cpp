@@ -13,7 +13,7 @@
 #include "sz_node/utils/error.h"
 
 bool P2P::queue_peer_packet(ConnID id, Msg& msg, PeerRequestID request_id) {
-    if (!id || id >= connections_.size() || msg.is_wiped || msg.owned_fd ||
+    if (!id || id >= connections_.size() || msg.is_wiped ||
         !msg.data || !msg.data->b ||
         !msg.data->len || msg.data->len > msg.data->cap || msg.data->len > Packet::MAX_LEN ||
         msg.code < 0 || msg.code > INT16_MAX || msg.from >= ACTOR_COUNT ||

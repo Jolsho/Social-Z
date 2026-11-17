@@ -27,7 +27,7 @@ LogAccumulator* new_accumulator(
     la->full_ = (Msg*)malloc(sizeof(Msg) * la->full_cap_);
     la->l_ = (Msg){
         .too = ACTOR_LOG, .from = from, .priority = PRIORITY_TELE,
-        .data = grab_buff(buffs, BUFF_XXS),
+        .data = grab_buff(buffs, BUFF_512),
     };
 
     if (!la->full_ || !la->l_.data) {
@@ -59,7 +59,7 @@ void log_msg(LogAccumulator* l, const char* msg, int r, int code) {
     size_t log_size = FIXED_LOG_PART + strlen(msg);
 
     if (l->l_.data->len + log_size >= l->l_.data->cap && l->full_size_ < l->full_cap_) {
-        Vec* next = grab_buff(l->buffers_, BUFF_M);
+        Vec* next = grab_buff(l->buffers_, BUFF_8K);
         if (!next) {
             return;
         }

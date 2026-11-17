@@ -22,7 +22,8 @@ using BlobSessionID = uint32_t; // Actor in the upper bits, actor-local ConnID b
 struct BlobSession {
     RequestKind kind;
     int fd = -1;
-    bool read_lease = false;
+    Vec* read_ahead = nullptr;
+    bool read_failed = false;
     std::optional<HashT> voucher_hash;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
@@ -59,14 +60,14 @@ struct BlobStore {
 struct BlobReply {
     FSBlobMessage code;
     Vec* body = nullptr;
-    int owned_fd = 0;
 };
 
 bool open_blob_store(BlobStore& store, const std::string& root,
                      size_t session_limit, uint64_t byte_limit, uint64_t max_put_bytes);
-void expire_blobs(BlobStore& store);
+void prefetch_blob_reads(BlobStore& store, BufferStore* buffers);
+void expire_blobs(BlobStore& store, BufferStore* buffers);
 
-// The actor takes ownership of the reply buffer and descriptor.
+// The actor takes ownership of the reply buffer.
 std::optional<BlobReply> handle_blob_message(
     BlobStore& store, const LocalAccounts& locals,
-    BufferStore* buffers, const Msg& msg);
+    BufferStore* buffers, Msg& msg);

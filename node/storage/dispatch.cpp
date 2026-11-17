@@ -27,25 +27,24 @@ void StorageActor::handle_internal_msgs() {
             returned = consume_msg(free_out_msgs_);
         }
         if (!msg->is_wiped) {
-            bool blob_request = (msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT) ||
-                msg->code == FS_BLOB_OPEN || msg->code == FS_BLOB_RELEASE;
-            bool redemption = msg->code == FS_VOUCHER_REDEEM_OPEN ||
-                msg->code == FS_VOUCHER_REDEEM_RELEASE;
+            bool blob_request = msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT;
+            bool redemption = msg->code == FS_VOUCHER_REDEEM || msg->code == FS_BLOB_NEXT ||
+                msg->code == FS_BLOB_ABORT;
             bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH;
             std::optional<BlobReply> reply;
-            if (blob_request || batch_request) {
+            if (msg->from == ACTOR_P2P && redemption) {
+                if (msg->reliable) {
+                    reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
+                }
+            } else if (blob_request || batch_request || msg->code == FS_VOUCHER_REDEEM) {
                 if (msg->from == ACTOR_RPC) {
                     if (msg->code == FS_PERMISSION_BATCH) {
                         reply = handle_permission_batch(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
                         reply = handle_voucher_batch(db_, locals_, buffers_, *msg);
-                    } else {
+                    } else if (blob_request) {
                         reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                     }
-                }
-            } else if (redemption) {
-                if (msg->from == ACTOR_P2P && msg->reliable) {
-                    reply = handle_blob_message(blobs_, locals_, buffers_, *msg);
                 }
             } else if (msg->code == FS_OUTBOX_PULL || msg->code == FS_OUTBOX_UPDATE) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
@@ -68,7 +67,6 @@ void StorageActor::handle_internal_msgs() {
                     .reliable = msg->reliable,
                     .id = msg->id,
                     .code = reply->code,
-                    .owned_fd = reply->owned_fd,
                     .priority = PRIORITY_WORK,
                     .data = reply->body,
                 };

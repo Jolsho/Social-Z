@@ -27,5 +27,6 @@ inline constexpr std::string_view FAILED =
 
 }
 
+bool has_http_output(const HttpConnection& connection);
 // False means the response finished or the socket failed.
 bool write_http_response(HttpConnection& connection);

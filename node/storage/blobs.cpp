@@ -20,6 +20,7 @@
 static constexpr auto BLOB_IDLE_TIMEOUT = std::chrono::seconds(60);
 
 BlobSession::~BlobSession() {
+    free_vec(read_ahead);
     if (fd >= 0) {
         close(fd);
     }
@@ -123,12 +124,12 @@ static bool has_blob_reader(const BlobStore& store, const struct stat& file,
     return false;
 }
 
-static void close_blob(BlobStore& store, BlobSessionID id) {
+static void close_blob(BlobStore& store, BufferStore* buffers, BlobSessionID id) {
     auto it = store.sessions.find(id);
     if (it == store.sessions.end()) {
         return;
     }
-    const BlobSession& session = it->second;
+    BlobSession& session = it->second;
     if (session.kind == REQUEST_BLOB_PUT) {
         store.reserved_bytes -= HASH_SIZE + session.size;
     } else {
@@ -139,32 +140,85 @@ static void close_blob(BlobStore& store, BlobSessionID id) {
             store.stored_bytes -= file.st_size;
         }
     }
+    put_buff(buffers, std::exchange(session.read_ahead, nullptr));
     store.sessions.erase(it);
 }
 
-static BlobReply send_blob_chunk(BlobStore& store, BufferStore* buffers,
-                                 BlobSessionID id, BlobSession& session) {
-    const bool first = session.transferred == 0;
-    const size_t prefix = first ? BLOB_GET_HEADER_SIZE : 0;
-    const size_t size = std::min<uint64_t>(BUFF_XL - prefix, session.size - session.transferred);
-    Vec* body = grab_buff(buffers, static_cast<uint16_t>(prefix + size));
-    if (!body || !read_all(session.fd, body->b + prefix, size)) {
-        put_buff(buffers, body);
-        close_blob(store, id);
-        return BlobReply{FS_BLOB_FAILED};
+static bool read_blob_chunk(BlobSession& session, Vec* body, size_t prefix = 0) {
+    if (!body) {
+        return false;
     }
-    if (first) {
+    const size_t size = std::min<uint64_t>(body->cap - prefix, session.size - session.transferred);
+    if (!read_all(session.fd, body->b + prefix, size)) {
+        return false;
+    }
+    if (prefix) {
         marshal_blob_get_header(body->b, &session.hash, session.size);
     }
-    vec_grow_by(body, prefix + size);
+    body->len = prefix + size;
+    body->c = body->b;
     session.transferred += size;
-    bool done = session.transferred == session.size;
-    if (done) {
-        close_blob(store, id);
-    } else {
-        session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+    return true;
+}
+
+static BlobReply start_blob_read(BlobStore& store, BufferStore* buffers,
+                                 BlobSessionID id, BlobSession& session) {
+    const size_t prefix = session.voucher_hash ? 0 : BLOB_GET_HEADER_SIZE;
+    const size_t capacity = std::min<uint64_t>(prefix + session.size, BUFF_1M);
+    Vec* body = grab_buff(buffers, capacity);
+    if (!read_blob_chunk(session, body, prefix)) {
+        put_buff(buffers, body);
+        close_blob(store, buffers, id);
+        return {FS_BLOB_FAILED};
     }
-    return {done ? FS_BLOB_REPLY : FS_BLOB_MORE, body};
+    session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+    return {session.transferred == session.size ? FS_BLOB_REPLY : FS_BLOB_MORE, body};
+}
+
+void prefetch_blob_reads(BlobStore& store, BufferStore* buffers) {
+    for (auto& [id, session] : store.sessions) {
+        if (session.kind != REQUEST_BLOB_GET || session.transferred == session.size ||
+            session.read_failed || (session.read_ahead && session.read_ahead->len)) {
+            continue;
+        }
+
+        // A returned chunk is the spare. Only the first prefetch needs a second buffer.
+        if (!session.read_ahead) {
+            session.read_ahead = grab_buff(buffers, BUFF_1M);
+        }
+        session.read_failed = !read_blob_chunk(session, session.read_ahead);
+    }
+}
+
+static std::optional<BlobReply> advance_blob_read(
+    BlobStore& store, BufferStore* buffers, BlobSessionID id, BlobSession& session, Vec* returned) {
+    if (!returned || session.read_failed) {
+        put_buff(buffers, returned);
+        close_blob(store, buffers, id);
+        return BlobReply{FS_BLOB_FAILED};
+    }
+
+    Vec* next = std::exchange(session.read_ahead, nullptr);
+    bool done = session.transferred == session.size;
+    if (!next) {
+        put_buff(buffers, returned);
+        close_blob(store, buffers, id);
+        if (done) {
+            // The network actor has finished sending the final chunk.
+            return std::nullopt;
+        }
+        return BlobReply{FS_BLOB_FAILED};
+    }
+
+    if (done) {
+        put_buff(buffers, returned);
+    } else {
+        returned->len = 0;
+        session.read_ahead = returned;
+    }
+
+    session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+    return BlobReply{done ? FS_BLOB_REPLY : FS_BLOB_MORE, next};
 }
 
 // 1 opens a reader, 0 means the file is absent, and -1 means storage failed.
@@ -194,23 +248,6 @@ static int open_blob_reader(BlobStore& store, BlobSessionID id, const char* loca
     return 1;
 }
 
-static BlobReply lease_blob(BlobStore& store, BufferStore* buffers,
-                            BlobSessionID id, BlobSession& session) {
-    // Keep the original open for quota accounting. The receiver owns the duplicate.
-    Vec* body = grab_buff(buffers, sizeof(FSBlobRead));
-    int fd = body ? fcntl(session.fd, F_DUPFD_CLOEXEC, 3) : -1;
-    if (fd < 0) {
-        put_buff(buffers, body);
-        close_blob(store, id);
-        return {FS_BLOB_FAILED};
-    }
-
-    FSBlobRead read{.hash = session.hash, .size = session.size, .offset = HASH_SIZE};
-    vec_write(body, &read, sizeof(read));
-    session.read_lease = true;
-    return {FS_BLOB_OPENED, body, fd};
-}
-
 static std::optional<BlobReply> begin_blob(
     BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg, BlobSessionID id) {
@@ -218,7 +255,6 @@ static std::optional<BlobReply> begin_blob(
     if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
         !msg.id || store.sessions.contains(id) ||
         parse_request(&request, msg.data->b, msg.data->len) != 0 ||
-        (msg.code == FS_BLOB_OPEN && (!msg.reliable || request.kind != REQUEST_BLOB_GET)) ||
         (request.kind != REQUEST_BLOB_PUT && request.kind != REQUEST_BLOB_GET &&
          request.kind != REQUEST_BLOB_DELETE && request.kind != REQUEST_ACCOUNT)) {
         return BlobReply{FS_BLOB_FAILED};
@@ -290,7 +326,7 @@ static std::optional<BlobReply> begin_blob(
                 return std::nullopt;
             }
         }
-        close_blob(store, id);
+        close_blob(store, buffers, id);
         return blob_put_reply(buffers, BLOB_PUT_REJECTED);
     }
 
@@ -312,14 +348,14 @@ static std::optional<BlobReply> begin_blob(
     BlobSession& session = store.sessions.at(id);
     if (account) {
         if (session.size != ENCRYPTED_ACCOUNT_HEADER_SIZE) {
-            close_blob(store, id);
+            close_blob(store, buffers, id);
             return BlobReply{FS_BLOB_FAILED};
         }
 
         Vec* body = grab_buff(buffers, ACCOUNT_RESPONSE_SIZE);
         if (!body || !read_all(session.fd, body->b + ACCOUNT_RESPONSE_METADATA_SIZE, session.size)) {
             put_buff(buffers, body);
-            close_blob(store, id);
+            close_blob(store, buffers, id);
             return BlobReply{FS_BLOB_FAILED};
         }
 
@@ -329,17 +365,13 @@ static std::optional<BlobReply> begin_blob(
         };
         marshal_account_response_metadata(body->b, &metadata);
         vec_grow_by(body, ACCOUNT_RESPONSE_SIZE);
-        close_blob(store, id);
+        close_blob(store, buffers, id);
         return BlobReply{FS_BLOB_REPLY, body};
     }
-    if (msg.code == FS_BLOB_OPEN) {
-        return lease_blob(store, buffers, id, session);
-    }
-
-    return send_blob_chunk(store, buffers, id, session);
+    return start_blob_read(store, buffers, id, session);
 }
 
-static BlobReply open_voucher_package(
+static BlobReply begin_voucher_read(
     BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg, BlobSessionID id) {
     const Vec* input = msg.data;
@@ -363,7 +395,7 @@ static BlobReply open_voucher_package(
         return {FS_BLOB_DENIED};
     }
 
-    // The shared session cap bounds this scan. Closing a lease also drops its voucher hash.
+    // The shared session cap bounds this scan. Closing the reader drops its voucher hash.
     for (const auto& [active_id, session] : store.sessions) {
         if (session.voucher_hash && hash_is_equal(&*session.voucher_hash, &digest)) {
             return {FS_VOUCHER_REDEEM_BUSY};
@@ -385,11 +417,11 @@ static BlobReply open_voucher_package(
     // PUT already validated the ciphertext. Match its stored hash and size to the voucher.
     BlobSession& session = store.sessions.at(id);
     if (session.size != voucher.package_size || !hash_is_equal(&session.hash, &voucher.package_hash)) {
-        close_blob(store, id);
+        close_blob(store, buffers, id);
         return {FS_BLOB_DENIED};
     }
     session.voucher_hash = digest;
-    return lease_blob(store, buffers, id, session);
+    return start_blob_read(store, buffers, id, session);
 }
 
 static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
@@ -400,7 +432,7 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
     if (session.transferred != session.size || !hash_is_equal(&hash, &session.hash) ||
         found < 0 || fsync(session.fd) != 0 ||
         renameat(AT_FDCWD, session.staging_path.c_str(), store.dir_fd, session.locator.data()) != 0) {
-        close_blob(store, id);
+        close_blob(store, buffers, id);
         return blob_put_reply(buffers, BLOB_PUT_REJECTED);
     }
 
@@ -409,7 +441,7 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
     if (found && !has_blob_reader(store, previous)) {
         store.stored_bytes -= previous.st_size;
     }
-    close_blob(store, id);
+    close_blob(store, buffers, id);
     // Rename already published the file. A failed directory sync cannot promise rejection.
     if (fsync(store.dir_fd) == 0) {
         return blob_put_reply(buffers, BLOB_PUT_STORED);
@@ -419,37 +451,32 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
 
 std::optional<BlobReply> handle_blob_message(
     BlobStore& store, const LocalAccounts& locals,
-    BufferStore* buffers, const Msg& msg) {
+    BufferStore* buffers, Msg& msg) {
     BlobSessionID id = (static_cast<BlobSessionID>(msg.from) << 16) | msg.id;
-    if (msg.code == FS_BLOB_REQUEST || msg.code == FS_BLOB_OPEN) {
+    if (msg.code == FS_BLOB_REQUEST) {
         return begin_blob(store, locals, buffers, msg, id);
     }
-    if (msg.code == FS_VOUCHER_REDEEM_OPEN) {
-        return open_voucher_package(store, locals, buffers, msg, id);
+    if (msg.code == FS_VOUCHER_REDEEM) {
+        return begin_voucher_read(store, locals, buffers, msg, id);
     }
     auto it = store.sessions.find(id);
     if (msg.code == FS_BLOB_ABORT) {
-        if (it != store.sessions.end() && !it->second.read_lease) {
-            close_blob(store, id);
-        }
+        put_buff(buffers, std::exchange(msg.data, nullptr));
+        close_blob(store, buffers, id);
         return std::nullopt;
     }
-    if (msg.code == FS_BLOB_RELEASE || msg.code == FS_VOUCHER_REDEEM_RELEASE) {
-        if (msg.reliable && it != store.sessions.end() && it->second.read_lease) {
-            close_blob(store, id);
+    if (msg.code == FS_BLOB_NEXT) {
+        Vec* returned = std::exchange(msg.data, nullptr);
+        if (it != store.sessions.end() && it->second.kind == REQUEST_BLOB_GET) {
+            return advance_blob_read(store, buffers, id, it->second, returned);
         }
-        return std::nullopt;
+        put_buff(buffers, returned);
+        return BlobReply{FS_BLOB_FAILED};
     }
     if (it == store.sessions.end()) {
         return BlobReply{FS_BLOB_FAILED};
     }
     BlobSession& session = it->second;
-    if (session.read_lease) {
-        return BlobReply{FS_BLOB_FAILED};
-    }
-    if (msg.code == FS_BLOB_NEXT && session.kind == REQUEST_BLOB_GET) {
-        return send_blob_chunk(store, buffers, id, session);
-    }
     if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
         return finish_blob_put(store, buffers, id, session);
     }
@@ -458,7 +485,7 @@ std::optional<BlobReply> handle_blob_message(
         if (!data || !data->b || !data->len || data->len > data->cap ||
             data->len > session.size - session.transferred ||
             !write_all(session.fd, data->b, data->len)) {
-            close_blob(store, id);
+            close_blob(store, buffers, id);
             return blob_put_reply(buffers, BLOB_PUT_REJECTED);
         }
         hash_update(&session.hasher, data->b, data->len);
@@ -467,17 +494,17 @@ std::optional<BlobReply> handle_blob_message(
         return std::nullopt;
     }
 
-    close_blob(store, id);
+    close_blob(store, buffers, id);
     return BlobReply{FS_BLOB_FAILED};
 }
 
-void expire_blobs(BlobStore& store) {
+void expire_blobs(BlobStore& store, BufferStore* buffers) {
     auto now = std::chrono::steady_clock::now();
     for (auto it = store.sessions.begin(); it != store.sessions.end();) {
         const auto& [id, session] = *it++;
-        // A handed-off read stays charged until the receiver closes it and releases the id.
-        if (!session.read_lease && session.deadline <= now) {
-            close_blob(store, id);
+        // P2P owns cancellation. Keep the voucher busy until the final return or abort.
+        if (!session.voucher_hash && session.deadline <= now) {
+            close_blob(store, buffers, id);
         }
     }
 }

@@ -4,12 +4,9 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
-#include "sz_common/vec.h"
 #include "sz_common/buffers.h"
 #include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
-
 
 BufferCaps* default_caps() {
     BufferCaps* caps = malloc(sizeof(BufferCaps));
@@ -17,21 +14,13 @@ BufferCaps* default_caps() {
         return NULL;
     }
 
-    caps->xxs = 16;
-    caps->xs  = 16;
-    caps->s   = 16;
-    caps->m   = 16;
-    caps->l   = 16;
-    caps->xl  = 16;
-    caps->xxl = 16;
-    caps->su  = 16;
+    *caps = (BufferCaps){.small = 16, .message = 16, .page = 16, .frame = 16, .file = 2};
 
     return caps;
 }
 
 
-BufferStore* new_buffer_store(BufferCaps* caps)
-{
+BufferStore* new_buffer_store(BufferCaps* caps) {
     BufferStore* bs = calloc(1, sizeof(BufferStore));
 
     if (!caps) {
@@ -43,18 +32,9 @@ BufferStore* new_buffer_store(BufferCaps* caps)
         return NULL;
     }
 
-    bs->sizes_[0] = BUFF_XXS;
-    bs->sizes_[1] = BUFF_XS;
-    bs->sizes_[2] = BUFF_S;
-    bs->sizes_[3] = BUFF_M;
-    bs->sizes_[4] = BUFF_L;
-    bs->sizes_[5] = BUFF_XL;
-    bs->sizes_[6] = BUFF_XXL;
-    bs->sizes_[7] = BUFF_SU;
-
-
+    const BufferSize sizes[] = {BUFF_512, BUFF_1K, BUFF_8K, BUFF_SU, BUFF_1M};
     const size_t capacities[] = {
-        caps->xxs, caps->xs, caps->s, caps->m, caps->l, caps->xl, caps->xxl, caps->su,
+        caps->small, caps->message, caps->page, caps->frame, caps->file,
     };
     free(caps);
     bs->buffers_ = calloc(BUFFER_SIZE_CNT, sizeof(*bs->buffers_));
@@ -63,6 +43,7 @@ BufferStore* new_buffer_store(BufferCaps* caps)
         return NULL;
     }
     for (size_t i = 0; i < BUFFER_SIZE_CNT; i++) {
+        bs->sizes_[i] = sizes[i];
         bs->capacities[i] = capacities[i];
         if (capacities[i]) {
             bs->buffers_[i] = calloc(capacities[i], sizeof(Vec*));
@@ -76,43 +57,38 @@ BufferStore* new_buffer_store(BufferCaps* caps)
 }
 
 
-Vec* grab_buff(BufferStore* bs, uint16_t size)
-{
-    if (size == 0)
+Vec* grab_buff(BufferStore* bs, size_t size) {
+    if (!size || size > BUFF_1M) {
         return NULL;
-
-
-    for (int i = 0; i < BUFFER_SIZE_CNT; i++) {
-
-        if (size <= bs->sizes_[i]) {
-
-            if (bs->sizes[i] == 0) {
-                Vec* v = calloc(1, sizeof(Vec));
-                if (!v) {
-                    return NULL;
-                }
-
-                v->b = malloc(size);
-                if (!v->b) {
-                    free(v);
-                    return NULL;
-                }
-                v->cap = size;
-                v->len = 0;
-                v->c = v->b;
-
-                return v;
-            }
-
-
-            Vec* v = bs->buffers_[i][bs->sizes[i] - 1];
-            bs->sizes[i]--;
-
-            return v;
-        }
     }
 
-    return NULL;
+    for (size_t i = 0; i < BUFFER_SIZE_CNT; i++) {
+        if (size > bs->sizes_[i]) {
+            continue;
+        }
+
+        // File readers request the full MiB explicitly. Intermediate sizes stay exact.
+        if (bs->sizes_[i] == BUFF_1M && size != BUFF_1M) {
+            break;
+        }
+        if (bs->sizes[i]) {
+            return bs->buffers_[i][--bs->sizes[i]];
+        }
+        size = bs->sizes_[i];
+        break;
+    }
+
+    Vec* v = malloc(sizeof(*v));
+    if (!v) {
+        return NULL;
+    }
+    uint8_t* bytes = malloc(size);
+    if (!bytes) {
+        free(v);
+        return NULL;
+    }
+    *v = (Vec){.b = bytes, .c = bytes, .cap = size};
+    return v;
 }
 
 void delete_buffer_store(BufferStore* bs) {
@@ -130,31 +106,22 @@ void delete_buffer_store(BufferStore* bs) {
 }
 
 
-void put_buff(BufferStore* bs, Vec* v)
-{
-    if (!v)
+void put_buff(BufferStore* bs, Vec* v) {
+    if (!v) {
         return;
-
-
-    for (int i = 0; i < BUFFER_SIZE_CNT; i++) {
-
-        if (v->cap == bs->sizes_[i]) {
-
-            if (bs->sizes[i] < bs->capacities[i]) {
-
-                v->len = 0;
-                v->c = v->b;
-                memset(v->b, 0, v->cap);
-
-                bs->buffers_[i][bs->sizes[i]] = v;
-                bs->sizes[i]++;
-
-                return;
-            }
-        }
     }
 
+    for (size_t i = 0; i < BUFFER_SIZE_CNT; i++) {
+        if (v->cap != bs->sizes_[i] || bs->sizes[i] == bs->capacities[i]) {
+            continue;
+        }
 
-    free(v->b);
-    free(v);
+        v->len = 0;
+        v->c = v->b;
+        memset(v->b, 0, v->cap);
+        bs->buffers_[i][bs->sizes[i]++] = v;
+        return;
+    }
+
+    free_vec(v);
 }

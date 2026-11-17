@@ -125,12 +125,7 @@ void free_msgs(Channel* c, size_t size) {
         size_t idx = *(size_t*)q_front(&c->in_use_);
         q_pop_front(&c->in_use_);
 
-        // The consumer owns the payload. Unclaimed descriptors close with their slots.
-        Msg* msg = &c->msgs_[idx];
-        if (msg->owned_fd) {
-            close(msg->owned_fd);
-        }
-        *msg = (Msg){.from = c->parent_};
+        c->msgs_[idx] = (Msg){.from = c->parent_};
         *(size_t*)q_reserve(&c->free_) = idx;
         q_commit(&c->free_);
     }

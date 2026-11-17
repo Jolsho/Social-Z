@@ -233,11 +233,10 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
                                    reply.size() - body) == 0 && status == BLOB_PUT_STORED);
     if (rpc) {
         auto* stats = poll_telemetry(rpc);
-        // Count the PUT header and END, one message per batch, and the preceding GET's messages.
+        // Count the PUT header and END plus one message per upload buffer.
         size_t put_messages = 2 + (bytes.size() + BUFF_SU - 1) / BUFF_SU;
         assert(stats && stats->out.work.dropped == 0);
-        assert(stats->out.work.accepted >= put_messages &&
-               stats->out.work.accepted <= put_messages + 2);
+        assert(stats->out.work.accepted == put_messages);
     }
     check_download(port, owner.pub, label, bytes);
 
@@ -627,6 +626,8 @@ int main(int argc, char** argv) {
     send_request(unknown, "POST /unknown HTTP/1.1\r\nHost: localhost\r\n\r\n");
     assert(read_response(unknown).starts_with("HTTP/1.1 404 "));
 
+    check_upload(port, store, owner, rpc);
+
     int slow_get = request_blob(port, owner.pub, large_label, 4096);
     std::string start;
     size_t body = std::string::npos;
@@ -652,8 +653,6 @@ int main(int argc, char** argv) {
     linger reset{.l_onoff = 1, .l_linger = 0};
     assert(setsockopt(slow_get, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset)) == 0);
     close(slow_get);
-
-    check_upload(port, store, owner, rpc);
 
     stop(node);
     router.join();

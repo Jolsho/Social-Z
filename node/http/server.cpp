@@ -9,7 +9,6 @@
 #include "storage.h"
 #include "sz_node/http.h"
 #include "sz_node/utils/shutdown.h"
-#include <csignal>
 #include <memory>
 #include <netinet/in.h>
 #include <new>
@@ -35,6 +34,7 @@ struct HttpServer {
                 close(connection.fd);
             }
             put_buff(buffers, connection.blob.upload_buffer);
+            put_buff(buffers, connection.download_chunk);
         }
         if (listener >= 0) {
             close(listener);
@@ -52,7 +52,7 @@ static bool update_socket_interest(HttpServer& server, ConnID id, HttpConnection
     bool buffer_full = blob.kind == REQUEST_BLOB_PUT && blob.upload_buffer &&
         blob.upload_buffer->len == blob.upload_buffer->cap;
     uint32_t events = 0;
-    if (!connection.response.empty() || connection.download.fd >= 0) {
+    if (has_http_output(connection)) {
         events = EPOLLOUT;
     } else if (!connection.request_done && !blob.in_flight && !blob.waiting_reply &&
                !buffer_full && (blob.started || !put_ready)) {
@@ -69,15 +69,6 @@ static bool update_socket_interest(HttpServer& server, ConnID id, HttpConnection
 static void* poll_http(void* context) {
     std::unique_ptr<HttpServer> server(static_cast<HttpServer*>(context));
     Actor* actor = server->actor;
-
-    // sendfile has no MSG_NOSIGNAL flag. Socket errors still reach the loop as errno.
-    sigset_t signals;
-    sigemptyset(&signals);
-    sigaddset(&signals, SIGPIPE);
-    if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0) {
-        sz_shutdown();
-        return nullptr;
-    }
 
     while (!should_shutdown()) {
         poll_actor(actor, server->events, server->incoming, server->outgoing, 100);
@@ -135,8 +126,7 @@ static void* poll_http(void* context) {
             if (keep && !connection.request_done && connection.response.empty() &&
                 (event.events & READ_EVENTS)) {
                 keep = read_http_request(connection);
-            } else if (keep && (event.events & EPOLLOUT) &&
-                       (!connection.response.empty() || connection.download.fd >= 0)) {
+            } else if (keep && (event.events & EPOLLOUT) && has_http_output(connection)) {
                 keep = write_http_response(connection);
             }
             if (!keep) {
@@ -148,12 +138,10 @@ static void* poll_http(void* context) {
         auto now = Clock::now();
         for (auto it = server->connections.begin(); it != server->connections.end();) {
             auto& [id, connection] = *it;
-            if (connection.fd >= 0 && connection.deadline <= now) {
+            if (connection.fd >= 0 && (connection.deadline <= now ||
+                (connection.download_started && connection.blob.ended))) {
                 close(connection.fd);
                 connection.fd = -1;
-            }
-            if (connection.fd < 0) {
-                connection.download.close_file();
             }
             if (connection.is_blob) {
                 submit_blob_step(server->buffers, server->outgoing, id, connection);
@@ -168,6 +156,7 @@ static void* poll_http(void* context) {
             if (connection.fd < 0 && !blob.in_flight && !blob.waiting_reply &&
                 (!blob.started || blob.ended)) {
                 put_buff(server->buffers, blob.upload_buffer);
+                put_buff(server->buffers, connection.download_chunk);
                 it = server->connections.erase(it);
             } else {
                 ++it;
