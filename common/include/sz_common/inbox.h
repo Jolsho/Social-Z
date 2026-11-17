@@ -16,13 +16,8 @@ typedef enum InboxKind {
     INBOX_FEED_REPLY = 2,
 } InboxKind;
 
-typedef enum InboxReadState {
-    INBOX_UNREAD = 0,
-    INBOX_READ = 1,
-} InboxReadState;
-
-// kind:u16 and node-owned read:u8 precede the complete CONTACT permission.
-#define INBOX_RECORD_HEADER_SIZE 3
+// kind:u16 precedes the complete CONTACT permission.
+#define INBOX_RECORD_HEADER_SIZE 2
 #define INBOX_INVITATION_SIZE \
     (INBOX_RECORD_HEADER_SIZE + CONTACT_PERMISSION_SIZE + FEED_INVITATION_SIZE)
 #define INBOX_REPLY_SIZE (INBOX_INVITATION_SIZE + FEED_PERMISSION_SIZE)
@@ -33,21 +28,19 @@ typedef enum InboxReadState {
 // Each message includes its permissions; no shared permission records or reference counters.
 typedef struct InboxRecord {
     InboxKind kind;
-    InboxReadState read;
     Perm contact_permission; // Admission CONTACT issued by the receiving account to this sender.
     Perm feed_permission; // REPLY: delivered content; unused for INVITATION.
     FeedInvitation invitation; // REPLY retains the original signed invitation too.
 } InboxRecord;
 
 // Integers are big-endian. There is no generic record length or native padding.
-// INVITATION: kind:2, read:1, CONTACT:138, invitation:255. Total:396.
-// REPLY: kind:2, read:1, CONTACT:138, invitation:255, returned FEED:309. Total:705.
-// Vouchers use their separate inbox's fixed VoucherSubmission packets, without read state.
-// Signed permission/invitation/voucher formats are unchanged; read is outside their signatures.
+// INVITATION: kind:2, CONTACT:138, invitation:255. Total:395.
+// REPLY: kind:2, CONTACT:138, invitation:255, returned FEED:309. Total:704.
+// Vouchers use their separate inbox's fixed VoucherSubmission packets.
 // A returned FEED permission is content; its parent need not match this message's admission CONTACT.
 
 // Caller supplies the selected kind's INBOX_*_SIZE bytes (at most INBOX_RECORD_MAX_SIZE).
-// Return bytes written, or zero for invalid arguments/kinds/read state. Failure leaves output unchanged.
+// Return bytes written, or zero for invalid arguments or kinds. Failure leaves output unchanged.
 // Inputs must not overlap output. No allocation, signing, verification, decryption, or admission checks.
 size_t marshal_inbox_record(uint8_t* out, const InboxRecord* record);
 
@@ -57,9 +50,8 @@ size_t marshal_inbox_record(uint8_t* out, const InboxRecord* record);
 // Pass only bytes remaining in this block. A partial final record means a truncated/malformed block.
 int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size);
 
-// Identity for duplicate lookup and read-state updates. Requires a valid parsed/constructed record.
-// Hash "sz/inbox-message" (no NUL), kind:u16, then all permission and payload bytes in wire order.
-// Skip the node-owned read byte; block identity/expiry are not part of message identity either.
+// Identity for duplicate lookup. Requires a valid parsed/constructed record.
+// Hash "sz/inbox-message" (no NUL) then the complete wire record.
 HashT hash_inbox_record(const InboxRecord* record);
 
 typedef struct InboxBlockHeader {

@@ -100,7 +100,7 @@ static void completed(
 
 static InboxRecord make_message(struct Client* cli, size_t index, size_t count) {
     InboxRecord record = {
-        .kind = (InboxKind)(index % 2 + 1), .read = index == 1 ? INBOX_READ : INBOX_UNREAD,
+        .kind = (InboxKind)(index % 2 + 1),
         .contact_permission = {.giver = cli->keys.pub, .recipient = {{11}},
             .kind = PERMISSION_CONTACT, .nonce = {{33}}, .signature = {{44}}},
         .invitation = {.sender = {{11}}, .recipient = cli->keys.pub,
@@ -197,7 +197,7 @@ static void newest_first_pages_and_refresh(void) {
         InboxPage* page = inbox_find_page(&cli->inbox, 30);
         assert(page && page->size == 3 && page->has_older);
         assert(page->messages[0].invitation.nonce.b[0] == 3);
-        assert(page->messages[1].invitation.nonce.b[0] == 2 && page->messages[1].read == INBOX_READ);
+        assert(page->messages[1].invitation.nonce.b[0] == 2);
         assert(page->messages[2].invitation.nonce.b[0] == 1);
         return_pending(cli, id);
 
@@ -288,9 +288,10 @@ static void malformed_and_interrupted_responses(void) {
         } else if (scenario == 5) {
             host.response[INBOX_GET_RESPONSE_SIZE] = 1; // Block version.
         } else if (scenario == 6) {
-            host.response[INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + 2] = 99;
+            host.response[INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + 1] = 99; // Message kind.
         } else if (scenario == 7) {
-            host.response[INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + 68] = PERMISSION_FEED;
+            size_t contact = INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + INBOX_RECORD_HEADER_SIZE;
+            host.response[contact + 2 * KEY_SIZE + 1] = PERMISSION_FEED;
         } else if (scenario == 8) {
             host.response[host.size++] = 0; // Reject a trailing byte before installing anything.
         } else if (scenario == 9) {

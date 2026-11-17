@@ -29,17 +29,16 @@ The parser rejects oversized replies, inconsistent lengths, zero/out-of-range bl
 An incomplete response remains pending; the host must report failure if delivery ends before completion.
 
 Incoming slices are borrowed only during parsing.
-A pooled receive buffer keeps at most 705 unparsed wire bytes between calls.
+A pooled receive buffer keeps at most 704 unparsed wire bytes between calls.
 Each complete message is immediately decoded into owned staging memory; no complete encoded page is accumulated.
 Typed message arrays grow as needed, bounded by the declared page size and record sizes.
-Read/unread flags and full permission bytes are retained with every decoded message.
+Each decoded message retains its full permission bytes.
 
 Only complete pages are installed in Client.inbox.
 A refresh replaces the same block rather than appending a duplicate page.
 Failed refreshes discard staging and preserve the previous page.
-At most one inbox request is active, whether fetching or updating a flag; serialize edits through its callback.
-This operation neither marks messages read nor validates their signatures, decrypts bodies, or changes feeds.
-Message handlers must perform those checks before acting on decoded data.
+At most one inbox fetch is active. Serialize page changes through its callback.
+Message handlers verify signatures and decrypt bodies before applying changes to feeds.
 
 ## Completion and lifetime
 
@@ -51,32 +50,11 @@ Cancel through client_cancel_request using the returned ContextID.
 The attempt's staging is released before its callback; the host's outgoing buffer may still be outstanding.
 The callback may start another fetch, but borrowed page/message views can move when later pages are installed or removed.
 
-## Read state
-
-inbox_set_read takes a valid loaded InboxRecord view and the desired INBOX_READ or INBOX_UNREAD value.
-The operation hashes the message identity, signs INBOX_SET_READ, and queues it through normal polling.
-Keep the inbox collection and message arrays stable until its callback; the operation borrows that view.
-Its request shares Inbox.request with fetching so a refresh cannot replace the selected record while updating it.
-Only an acknowledged OK changes the local flag; denial, cancellation, malformed replies, and transport failure preserve it.
-The message hash stays unchanged because read/unread is excluded from identity.
-Updates do not remove messages or refresh block expiry.
-An already absent/expired remote message is an idempotent success; updating a cached copy does not recreate it remotely.
-Even a matching cached flag submits a request because the node's current value may differ.
-Lost replies can follow an applied remote update; locate the record again and retry the same desired flag.
-
-InboxReadCallback reports CLIENT_PARSE_DONE, CLIENT_DENIED, or CLIENT_ERR once per queued attempt.
-Immediate errors queue no callback.
-The callback may unload the page or start another inbox request, even while the host retains the outgoing send copy.
-An InboxRecord view may move after subsequent fetches; obtain a current view before a later update.
-inbox_read_state.c owns one small operation state and accumulates the six-byte reply across host slices.
-Sending reuses inbox_send_request, the same begin/write/end bridge used by page fetches.
-
 ## Voucher pages
 
 Client.voucher_inbox owns a separate VoucherInbox vector of loaded VoucherPage values.
 Each page holds block metadata and an owned array of VoucherSubmission packets, newest first.
 Packets contain CONTACT permission:138, FEED permission:309, and signed voucher:317, totaling 764 bytes.
-There is no outer message kind or read flag; the signed voucher keeps its existing format and wrapped key.
 The same packets are already used in outgoing voucher batches.
 
 voucher_inbox_get_page signs VOUCHER_INBOX_GET=11 with the owner key to pull ready deliveries.
@@ -84,7 +62,7 @@ The node must include only vouchers whose packages are durably stored; node filt
 Its cursor, byte limit, reply header, and block header follow the message fetch conventions above.
 The request kind distinguishes the queues and is covered by the signature.
 VoucherInbox.request serializes voucher-page changes independently of Inbox.request.
-A voucher fetch can remain active while the message inbox fetches or updates a read flag.
+A voucher fetch can remain active during a message inbox fetch.
 
 One VoucherPageLoad tracks the reply, block header, and packet stages.
 A pooled fragment buffer accumulates at most one 764-byte packet; host slices are never retained.
@@ -149,14 +127,13 @@ Client-requested relaying remains separate from this persistent voucher delivery
 PENDING means a node fetch is already underway, rather than a definitive missing package.
 Once stored, the client can retrieve, decrypt, and commit plaintext to its local cache.
 Current-page duplicate checks can reuse an existing feed entry before acknowledging its voucher.
-The user-facing inbox's read/unread state is independent of these actions.
 Client-requested remote relays remain a separate batch operation, using owner authorization rather than vouchers.
 The current node forwards ciphertext to the client without persisting a copy or adding a ready-list entry.
 The relay request and data framing remain undefined; the former client redemption API has been removed.
 
 Node pagination/storage, automatic redemption, and ready-list handling remain unfinished.
 Fetching a page performs structural decoding only; it does not unwrap keys or apply feed changes.
-No automatic inbox fetch, cache eviction, or read-state update is performed.
+The caller initiates inbox fetches and cache eviction.
 
 ## References
 
@@ -164,9 +141,7 @@ No automatic inbox fetch, cache eviction, or read-state update is performed.
 - [inbox.c](../../client/src/inbox/inbox.c) installs, refreshes, finds, and unloads pages.
 - [inbox_requests.h](../../client/src/inbox/inbox_requests.h) defines paged fetch and callback lifetime.
 - [inbox_requests.c](../../client/src/inbox/inbox_requests.c) handles sending, streaming parsing, and cleanup.
-- [inbox_read_state.c](../../client/src/inbox/inbox_read_state.c) applies acknowledged read/unread changes.
 - [inbox_pages.c](../../client/tests/inbox_pages.c) exercises fragmentation, pagination, refreshes, and failures.
-- [inbox_read_state.c tests](../../client/tests/inbox_read_state.c) cover acknowledgement order and ownership.
 - [voucher_pages.h](../../client/src/inbox/voucher_pages.h) defines separate voucher-page ownership.
 - [voucher_ack.c](../../client/src/inbox/voucher_ack.c) sends signed acknowledgements and prunes loaded copies after confirmation.
 - [voucher_page_requests.c](../../client/src/inbox/voucher_page_requests.c) streams fixed packets into staging.

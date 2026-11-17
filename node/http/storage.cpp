@@ -61,7 +61,11 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
                 return;
             }
             vec_write(data, blob.header.data(), blob.header_size);
-            code = blob.kind == REQUEST_VOUCHER_INBOX_GET ? FS_VOUCHER_INBOX_GET : FS_BLOB_REQUEST;
+            switch (blob.kind) {
+                case REQUEST_INBOX_GET: code = FS_INBOX_GET; break;
+                case REQUEST_VOUCHER_INBOX_GET: code = FS_VOUCHER_INBOX_GET; break;
+                default: code = FS_BLOB_REQUEST; break;
+            }
         }
         blob.started = true;
         blob.ended = blob.kind != REQUEST_BLOB_PUT && !get;
@@ -110,11 +114,12 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
-    bool ready_page = connection.blob.kind == REQUEST_VOUCHER_INBOX_GET;
-    if (ready_page) {
+    RequestKind kind = connection.blob.kind;
+    bool inbox_page = kind == REQUEST_INBOX_GET || kind == REQUEST_VOUCHER_INBOX_GET;
+    if (inbox_page) {
         InboxResponse inbox;
         if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len < INBOX_GET_RESPONSE_SIZE ||
-            parse_inbox_response(&inbox, REQUEST_VOUCHER_INBOX_GET, msg.data->b,
+            parse_inbox_response(&inbox, kind, msg.data->b,
                                  INBOX_GET_RESPONSE_SIZE) != 0 ||
             inbox.page_size != msg.data->len - INBOX_GET_RESPONSE_SIZE) {
             connection.response = http_response::FAILED;
@@ -149,7 +154,7 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         memcpy(bytes.data() + header, msg.data->b, metadata_size);
     }
     connection.response = {bytes.data(), static_cast<size_t>(header) + metadata_size};
-    if (ready_page) {
+    if (inbox_page) {
         // The complete page is already in an FS buffer. Send it after the HTTP header.
         msg.data->c = msg.data->b;
         connection.download_chunk = msg.data;

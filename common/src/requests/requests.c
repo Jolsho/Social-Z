@@ -146,10 +146,7 @@ size_t marshal_voucher_batch_request(
 
 size_t marshal_inbox_request(uint8_t* out, const Request* request) {
     const InboxRequest* inbox = &request->data.inbox;
-    bool update = request->kind == REQUEST_INBOX_SET_READ;
-    if ((!update && request->kind != REQUEST_INBOX_GET &&
-         request->kind != REQUEST_VOUCHER_INBOX_GET) ||
-        (update && inbox->read != INBOX_UNREAD && inbox->read != INBOX_READ)) {
+    if (request->kind != REQUEST_INBOX_GET && request->kind != REQUEST_VOUCHER_INBOX_GET) {
         return 0;
     }
 
@@ -157,16 +154,9 @@ size_t marshal_inbox_request(uint8_t* out, const Request* request) {
     write_uint(out + 2, request->kind, 2);
     memcpy(out + 4, inbox->owner.b, KEY_SIZE);
     uint8_t* tail = out + 4 + KEY_SIZE;
-    if (update) {
-        memcpy(tail, inbox->message_hash.b, HASH_SIZE);
-        tail += HASH_SIZE;
-        *tail++ = (uint8_t)inbox->read;
-    } else {
-        write_uint(tail, inbox->before_block_id, 8);
-        tail += 8;
-    }
-    memcpy(tail, inbox->signature.b, SIGNATURE_SIZE);
-    return update ? INBOX_SET_READ_REQUEST_SIZE : INBOX_GET_REQUEST_SIZE;
+    write_uint(tail, inbox->before_block_id, 8);
+    memcpy(tail + 8, inbox->signature.b, SIGNATURE_SIZE);
+    return INBOX_GET_REQUEST_SIZE;
 }
 
 int parse_request(Request* out, const uint8_t* bytes, size_t size) {
@@ -265,29 +255,16 @@ int parse_request(Request* out, const uint8_t* bytes, size_t size) {
         break;
     }
     case REQUEST_INBOX_GET:
-    case REQUEST_VOUCHER_INBOX_GET:
-    case REQUEST_INBOX_SET_READ: {
-        bool update = kind == REQUEST_INBOX_SET_READ;
-        if (size != (update ? INBOX_SET_READ_REQUEST_SIZE : INBOX_GET_REQUEST_SIZE)) {
+    case REQUEST_VOUCHER_INBOX_GET: {
+        if (size != INBOX_GET_REQUEST_SIZE) {
             return -1;
         }
 
-        InboxRequest inbox = {0}; // GET clears fields absent from its wire format.
-        memcpy(inbox.owner.b, bytes + 4, KEY_SIZE);
+        InboxRequest* inbox = &out->data.inbox;
+        memcpy(inbox->owner.b, bytes + 4, KEY_SIZE);
         const uint8_t* tail = bytes + 4 + KEY_SIZE;
-        if (update) {
-            memcpy(inbox.message_hash.b, tail, HASH_SIZE);
-            tail += HASH_SIZE;
-            if (*tail != INBOX_UNREAD && *tail != INBOX_READ) {
-                return -1;
-            }
-            inbox.read = (InboxReadState)*tail++;
-        } else {
-            inbox.before_block_id = read_uint(tail, 8);
-            tail += 8;
-        }
-        memcpy(inbox.signature.b, tail, SIGNATURE_SIZE);
-        out->data.inbox = inbox;
+        inbox->before_block_id = read_uint(tail, 8);
+        memcpy(inbox->signature.b, tail + 8, SIGNATURE_SIZE);
         break;
     }
     default:
@@ -472,11 +449,9 @@ int parse_voucher_batch_response(
 
 size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxResponse* response) {
     if (!out || !response ||
-        (kind != REQUEST_INBOX_GET && kind != REQUEST_VOUCHER_INBOX_GET &&
-         kind != REQUEST_INBOX_SET_READ) ||
+        (kind != REQUEST_INBOX_GET && kind != REQUEST_VOUCHER_INBOX_GET) ||
         (response->status != INBOX_RESPONSE_OK && response->status != INBOX_RESPONSE_DENIED) ||
-        ((response->page_size || response->has_older) &&
-         (kind == REQUEST_INBOX_SET_READ || response->status != INBOX_RESPONSE_OK)) ||
+        (response->page_size && response->status != INBOX_RESPONSE_OK) ||
         (!response->page_size && response->has_older)) {
         return 0;
     }
@@ -484,23 +459,17 @@ size_t marshal_inbox_response(uint8_t* out, RequestKind kind, const InboxRespons
     write_uint(out, 1, 2);
     write_uint(out + 2, kind, 2);
     write_uint(out + 4, response->status, 2);
-    if (kind != REQUEST_INBOX_SET_READ) {
-        write_uint(out + 6, response->page_size, 8);
-        out[14] = response->has_older ? 1 : 0;
-        return INBOX_GET_RESPONSE_SIZE;
-    }
-    return INBOX_SET_READ_RESPONSE_SIZE;
+    write_uint(out + 6, response->page_size, 8);
+    out[14] = response->has_older ? 1 : 0;
+    return INBOX_GET_RESPONSE_SIZE;
 }
 
 int parse_inbox_response(
     InboxResponse* out, RequestKind expected, const uint8_t* bytes, size_t size
 ) {
-    size_t expected_size = expected == REQUEST_INBOX_SET_READ
-        ? INBOX_SET_READ_RESPONSE_SIZE : INBOX_GET_RESPONSE_SIZE;
     if (!out || !bytes ||
-        (expected != REQUEST_INBOX_GET && expected != REQUEST_VOUCHER_INBOX_GET &&
-         expected != REQUEST_INBOX_SET_READ) ||
-        size != expected_size ||
+        (expected != REQUEST_INBOX_GET && expected != REQUEST_VOUCHER_INBOX_GET) ||
+        size != INBOX_GET_RESPONSE_SIZE ||
         read_uint(bytes, 2) != 1 || read_uint(bytes + 2, 2) != expected) {
         return -1;
     }
@@ -509,18 +478,13 @@ int parse_inbox_response(
     if (status != INBOX_RESPONSE_OK && status != INBOX_RESPONSE_DENIED) {
         return -1;
     }
-    InboxResponse response = {.status = (InboxResponseStatus)status};
-    if (expected != REQUEST_INBOX_SET_READ) {
-        response.page_size = read_uint(bytes + 6, 8);
-        if (bytes[14] > 1) {
-            return -1;
-        }
-        response.has_older = bytes[14] != 0;
-        if ((status == INBOX_RESPONSE_DENIED && (response.page_size || response.has_older)) ||
-            (!response.page_size && response.has_older)) {
-            return -1;
-        }
+    uint64_t page_size = read_uint(bytes + 6, 8);
+    bool has_older = bytes[14] != 0;
+    if (bytes[14] > 1 || (page_size && status == INBOX_RESPONSE_DENIED) ||
+        (!page_size && has_older)) {
+        return -1;
     }
-    *out = response;
+    *out = (InboxResponse){.status = (InboxResponseStatus)status,
+                           .page_size = page_size, .has_older = has_older};
     return 0;
 }

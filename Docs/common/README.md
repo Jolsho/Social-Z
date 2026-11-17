@@ -47,14 +47,14 @@ The codec does not decrypt or verify authorization.
 Client [voucher helpers](../client/feed.md#vouchers) wrap and open the package key; delivery remains to be connected.
 
 [Inbox records](../../common/include/sz_common/inbox.h) are self-contained invitations and replies in expiring account-owned blocks.
-Each record begins with kind:u16 and read:u8 (0 unread, 1 read), followed by its complete authorization bytes.
+Each record begins with kind:u16, followed by its complete authorization bytes.
 Integers are big-endian; there is no generic record length or native padding.
 Permissions are repeated when messages share authorization, so decoding requires no reference lookup.
 
-| Kind | Fields after kind and read | Total bytes |
+| Kind | Fields after kind | Total bytes |
 | --- | --- | --- |
-| Invitation = 1 | CONTACT:138, signed invitation:255 | 396 |
-| Reply = 2 | CONTACT:138, original invitation:255, returned FEED:309 | 705 |
+| Invitation = 1 | CONTACT:138, signed invitation:255 | 395 |
+| Reply = 2 | CONTACT:138, original invitation:255, returned FEED:309 | 704 |
 
 The returned FEED permission in a reply is content, distinct from the CONTACT permission admitting that reply.
 Its parent can belong to the other account's node.
@@ -65,16 +65,13 @@ Their signatures, current registration, identities, expiry, and private routing 
 marshal_inbox_record() encodes one message into caller-owned storage.
 parse_inbox_record() returns its consumed size, zero for incomplete input, or -1 for invalid input.
 Success copies fields, so input may be released immediately; incomplete/invalid input leaves output unchanged.
-Callers retain incomplete bytes for another call, needing at most INBOX_RECORD_MAX_SIZE (705 bytes).
+Callers retain incomplete bytes for another call, needing at most INBOX_RECORD_MAX_SIZE (704 bytes).
 Node inboxes remain packed bytes, with hashes and locations in the index.
 Client pages may own decoded InboxRecord arrays, retaining only explicitly loaded pages.
 Codecs allocate nothing and do not verify signatures or decrypt bodies.
 
-hash_inbox_record() hashes "sz/inbox-message" without its terminator, then the kind and complete permission/payload bytes.
-It skips the mutable read byte; block placement and expiry are outside the message too.
-Thus marking a message read changes neither its identity nor its inner signatures.
-New messages start unread; updates require the owning client's signature and fetching alone changes nothing.
-Read does not mean that the message's side effects have completed.
+hash_inbox_record() hashes "sz/inbox-message" without its terminator, then the complete encoded record.
+The same message retains its identity across blocks.
 
 A paged fetch returns one consistent block view at a time.
 Each 22-byte header contains version:u16=1, id:u64, expires_at:u64 UTC seconds, and payload_size:u32, all big-endian.
@@ -87,20 +84,19 @@ Header parsing does not allocate the declared payload; readers must enforce thei
 The planned node keeps one writable block per account and rolls over when the next complete message will not fit.
 Size and retention are configurable; starting suggestions are 64 KiB and 24 hours.
 Each distinct new entry sets its block's expiry to admission time plus retention.
-Closed blocks receive no new messages; duplicate submissions and flag changes never extend expiry.
+Closed blocks receive no new messages. Duplicate submissions never extend expiry.
 An expired block cannot be revived by appending.
-Read and unread messages remain until their entire block expires; expiry removes their index entries too.
+Messages remain available until their entire block expires.
 This does not remove saved posts/packages, revoke permissions, or extend signed voucher/transfer deadlines.
-The index maps message hashes to block IDs and offsets, without separate permission entries or reference counters.
-Duplicate checks cover all unexpired blocks and preserve the existing read flag.
+The index maps message hashes to block IDs for duplicate checks across all unexpired blocks.
 Block IDs increase monotonically per account and inbox, persist across restarts, start above zero, and are never reused.
-The node retains a consistent view for each page fetch; later arrivals and flag changes appear on refresh.
+The node retains a consistent view for each page fetch. Later arrivals appear on refresh.
 Paged replies emit messages newest first by node admission order, independent of sender timestamps.
 Existing account/contact/node quotas still apply, including every repeated authorization copy.
 
 The separate voucher inbox uses the same block header and newest-first cursor scheme.
 Its payload contains fixed 764-byte VoucherSubmission packets: CONTACT:138, FEED:309, signed voucher:317.
-There is no outer message kind or read flag; a block must contain only complete packets.
+A block contains only complete packets.
 marshal_voucher_submission() and parse_voucher_submission() are reused from the outgoing batch format.
 The recipient node must validate both permissions, their parent binding, and the signed voucher before admission.
 Voucher queues have their own quota; invitations and replies do not compete with automatic deliveries for space.
@@ -183,14 +179,13 @@ The sender node forwards and retries independently after the client disconnects.
 Client [vouchers_queue](../client/feed.md#vouchers) batches a loaded feed's recipients using these formats.
 Durable node outbox storage and forwarding remain to be wired.
 
-The [inbox request helpers](../../common/include/sz_common/requests/inbox.h) support INBOX_GET=9, INBOX_SET_READ=10, and VOUCHER_INBOX_GET=11.
+The [inbox request helpers](../../common/include/sz_common/requests/inbox.h) support INBOX_GET=9 and VOUCHER_INBOX_GET=11.
 Both GET kinds carry owner:32, before_block_id:u64, and signature:64 after the common prefix, totaling 108 bytes.
 Their distinct signed kinds select the message or voucher queue; a signature cannot be reused across them.
 Zero selects the newest block; otherwise select the newest retained block strictly below that ID, skipping expired gaps.
-SET_READ carries owner:32, message_hash:32, read:u8 (0 or 1), and signature:64, totaling 133 bytes.
 inbox_request_signing_hash() hashes "sz/inbox-request" without NUL, then the complete canonical request before its signature.
 sign_inbox_request() requires the matching owner key; verify_inbox_request_signature() checks the claimed owner's signature.
-All three operations are signed, including retrieval; successful parsing alone authorizes nothing.
+Both fetch operations require a valid owner signature.
 Node handlers must enforce local account eligibility, owner scope, and transport freshness/replay protection.
 These signatures do not establish a fresh transport session or encrypt the returned inbox.
 
@@ -198,15 +193,11 @@ Inbox replies start with version:u16=1, original kind:u16, and status:u16 (OK=0,
 Either GET adds page_size:u64 and has_older:u8 (0 or 1), then one block header and its record bytes.
 The complete GET reply header is 15 bytes; has_older reports older blocks present when the view was captured.
 No matching block is OK with zero size and has_older=0; DENIED has the same empty fields and no body.
-SET_READ returns only the six-byte prefix/status, after durable application.
-Repeating a flag update or targeting a message already expired/absent is a successful no-op.
-Flag updates neither delete messages nor refresh their block expiry.
 marshal_inbox_response() and parse_inbox_response() handle the fixed reply header and check its expected operation.
 Page readers must enforce their byte budget and exact declared length while processing chunks.
 The shared codecs allocate nothing or retain input pointers.
-Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded pages; node handlers remain unwired.
-Client inbox_set_read waits for the SET_READ acknowledgement before changing a loaded message's flag.
-Client voucher_inbox_get_page independently stages voucher packets; it has no read-state operation.
+Client [inbox_get_page](../client/inbox.md) stages decoded messages into loaded pages.
+Client voucher_inbox_get_page independently stages voucher packets.
 VOUCHER_INBOX_GET=11 is the ready-list pull; the node must filter out deliveries whose packages are not stored yet.
 
 VOUCHER_INBOX_ACK=12 uses the signed HashBatch request format with hash_voucher() IDs and no expiry field.

@@ -11,7 +11,7 @@ int inbox_request_signing_hash(HashT* out, const Request* request) {
     if (!out || !request) {
         return -1;
     }
-    uint8_t bytes[INBOX_SET_READ_REQUEST_SIZE];
+    uint8_t bytes[INBOX_GET_REQUEST_SIZE];
     size_t size = marshal_inbox_request(bytes, request);
     if (!size) {
         return -1;

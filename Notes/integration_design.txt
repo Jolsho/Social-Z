@@ -365,11 +365,16 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
 
 
 AGREED: NODE INBOX
-    This block/read-state design applies to user-facing invitations and replies.
-    Automated vouchers use a separate queue, fetch operation, and quota, with no read flag.
-    Each account owns an inbox made of append-only blocks; read flags remain mutable.
-    Scope reads and updates by the recipient account.
+    These blocks contain user-facing invitations and replies.
+    Automated vouchers use a separate queue, fetch operation, and quota.
+    L1 uses the configured account-to-peer routes. Ledger lookup can come later.
+    A send is queued once the sender's node has saved it to its outbox.
+    The sender's node retries until the destination confirms durable inbox storage or the message expires.
+    Bob chooses a destination feed and accepts once. Alice's client validates and saves his reply automatically.
+    Each account owns an inbox made of append-only blocks.
+    Scope fetches by the recipient account.
     Messages are self-contained, with the full CONTACT permission and any required FEED permission.
+    This is the direct account-authorized format. Later modes can reuse the same block storage.
     Repeat authorization bytes in each message; no shared permission records or reference counters.
     The recipient node validates the CONTACT giver, holder, signature, and owner-scoped registry membership.
     An invitation reply's returned FEED permission is content; its parent may belong to the other account's node.
@@ -383,53 +388,46 @@ AGREED: NODE INBOX
     On each distinct admitted message, set the writable block's expiry to now plus retention time.
     Expire at now >= expires_at; never revive an expired block by appending to it.
     Closed blocks retain their last deadline because no further messages are appended.
-    Exact duplicates and read-state updates do not extend expiry.
+    Exact duplicates do not extend expiry.
     Retention does not extend any signed message deadline or transfer authorization.
-    Drop the entire expired block and its index entries; retain read and unread items until then.
+    Drop the entire expired block and its index entries.
     Completion or dismissal does not delete individual messages.
     Block expiry does not delete feed entries/packages or revoke permissions; transfers retain their own rules.
 
-    The index maps message hashes to block IDs and byte offsets, without permission entries or reference counts.
-    Load it for duplicate checks and direct read-state updates; it covers all unexpired blocks.
-    Exact queued duplicates add no bytes/quota and do not reset their read flag.
+    The index maps message hashes to block IDs and covers all unexpired blocks.
+    Exact queued duplicates add no bytes or quota usage.
     Once a block expires, a message may be admitted again only if its authorization and signed expiry still allow it.
     Blocks are authoritative; rebuild the index by scanning their messages.
     Persist block, index, expiry, and quota updates atomically before acknowledging a mutation.
-    PROPOSED: use FS's existing LMDB for those atomic updates.
-    New messages start unread; read/unread is node metadata changed only by an owner-signed client request.
-    Fetching changes no flags and includes read items too; read is distinct from successful handling or package transfer.
-    Identify updates by message hash, not an internal block offset.
-    Hash "sz/inbox-message" without NUL, then kind:u16 and all permission/payload bytes in wire order.
-    Exclude the read byte and block metadata, so flag updates and block placement preserve identity.
+    Hash "sz/inbox-message" without NUL, then the complete encoded record.
 
-    Fetch one block per request, newest first by node admission order, including read items.
+    Fetch one block per request, newest first by node admission order.
     Block IDs are positive, monotonically increasing per account/inbox, persisted across restart, and never reused.
     A signed before_block_id=0 selects newest; otherwise return the newest retained block below that ID.
     Skip expired gaps; new arrivals do not shift older-page navigation, and refreshing newest picks up new messages.
-    Each page has one consistent view; messages arriving or flags changing afterward appear on its next refresh.
+    Each page has one consistent view. Later arrivals appear on its next refresh.
     Preserve an active read's view through completion even if a block expires meanwhile.
-    Read/flag updates do not authorize replayed side effects; clients still recognize already saved feed entries.
+    Clients recognize already saved permissions when processing messages again.
     A successful page contains exactly one block header followed by its declared record bytes, newest first.
     Block header: version:u16=1, id:u64, expires_at:u64 UTC seconds, payload_size:u32. Total:22 bytes.
-    Each record begins kind:u16 and read:u8 (0 unread, 1 read); all integers are big-endian.
-    INVITATION=1: full CONTACT then signed invitation. Total:396 bytes.
-    REPLY=2: full CONTACT, original invitation, returned FEED permission. Total:705 bytes.
+    Each record begins with a big-endian kind:u16.
+    INVITATION=1 carries full CONTACT then signed invitation (395 bytes total).
+    REPLY=2 carries full CONTACT, original invitation, and returned FEED permission (704 bytes total).
     Signed inner formats remain unchanged; no generic record length or native padding.
     Shared parse_inbox_record copies one complete message, returning consumed bytes, zero for more input, or -1 for invalid input.
     Never let a record cross its block's declared byte boundary; reject partial records at block end.
     Node blocks remain packed; client InboxPage values own decoded InboxRecord arrays with size/capacity.
     Client Inbox caches only explicitly loaded pages, ordered by descending block ID; pages can be explicitly unloaded.
     inbox_get_page streams into owned staging with one bounded pooled fragment, installing only a complete page.
-    Partial/failed refresh leaves the existing page unchanged; fetching changes no flags and applies no message side effects.
+    Partial or failed refresh leaves the existing page unchanged. Fetching applies no message side effects.
     Codecs perform no allocation, signature checks, private-body decryption, storage, or timer processing.
 
     Default budgets remain 1 MiB per contact relationship and 16 MiB per account, configurable by the node.
-    Limit each contact relationship to 4,096 retained messages, including read messages.
+    Limit each contact relationship to 4,096 retained messages.
     Charge every stored authorization copy and account for block/index overhead.
     Reject as INBOX_FULL when a limit would be exceeded; do not evict unexpired blocks to admit new entries.
     A node-wide storage budget also limits total usage.
     Shared INBOX_GET=9 request: version:u16=1, kind:u16, owner:32, before_block_id:u64, signature:64. Total:108 bytes.
-    INBOX_SET_READ=10 carries owner:32, message_hash:32, read:u8 (0/1), signature:64 after the prefix. Total:133 bytes.
     Sign H("sz/inbox-request" || canonical request before signature), excluding NUL; verify under the claimed owner key.
     Parsing copies fields without authorizing; the node also checks local account eligibility, owner scope, and transport freshness/replay rules.
     Signatures authenticate contents, not session freshness or reply confidentiality; node transport integration must supply those guarantees.
@@ -437,12 +435,11 @@ AGREED: NODE INBOX
     GET adds page_size:u64 and has_older:u8 (0/1), followed by exactly one page's block/record bytes.
     Readers enforce a per-fetch byte budget including the block header; has_older is a hint at view creation.
     No matching block is OK with zero size and has_older=0; DENIED has the same empty fields and no payload.
-    SET_READ replies have no size/payload; OK confirms a durable update, including repeated flags or already absent/expired messages.
-    Client inbox_set_read borrows a loaded record until callback and changes its local flag only after OK.
-    Fetches and flag updates share Inbox.request, serializing inbox edits; failure leaves the cached flag unchanged.
-    Shared request/response codecs and signature helpers are implemented; index serialization remains open.
-    Client paged fetching/storage and explicit read-state updates are implemented; authorization/body validation and message handling remain unwired.
-    Node enforcement/storage, rollover/expiry, and consistent newest-first page streaming remain unwired.
+    Client paged fetching and storage are implemented. Message validation and handling remain unwired.
+    FS stores packed blocks and the message index in LMDB with atomic appends.
+    Signed HTTP inbox reads return a newest-first block snapshot and skip expired blocks.
+    Block size and retention use the starting defaults. Inbox quotas and expired-block reclamation remain unwired.
+    Peer admission, sender outbox delivery, and client reply handling remain unwired.
 
 
 PERMISSIONS AND VOUCHERS
@@ -529,7 +526,7 @@ PERMISSIONS AND VOUCHERS
 
 
 AGREED: INCOMING FEED DELIVERY
-    Voucher work belongs in a separate inbox/queue with its own quota and no read/unread state.
+    Voucher work belongs in a separate inbox with its own quota.
     Invitations and replies remain in the user-facing inbox.
     Client VoucherInbox owns loaded VoucherPage values independently of the message inbox.
     Each page owns decoded VoucherSubmission packets, preserving full CONTACT, FEED permission, and signed voucher.

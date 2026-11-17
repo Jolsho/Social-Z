@@ -37,7 +37,7 @@ target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_exchange.c
     ../src/inbox/voucher_pages.c ../src/inbox/voucher_page_requests.c ../src/inbox/voucher_ack.c
     ../src/inbox/voucher_page_pass.c
-    ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_read_state.c
+    ../src/inbox/inbox.c ../src/inbox/inbox_requests.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
     ../src/feed/feed_post_save.c
@@ -203,9 +203,6 @@ target_link_libraries(sz_voucher_queue_test PRIVATE sodium blake3)
 sz_add_test(client inbox_pages inbox_pages.c ${client_sources})
 target_link_libraries(sz_inbox_pages_test PRIVATE sodium blake3)
 target_compile_definitions(sz_inbox_pages_test PRIVATE realloc=inbox_test_realloc)
-
-sz_add_test(client inbox_read_state inbox_read_state.c ${client_sources})
-target_link_libraries(sz_inbox_read_state_test PRIVATE sodium blake3)
 
 sz_add_test(client voucher_pages voucher_pages.c ${client_sources})
 target_link_libraries(sz_voucher_pages_test PRIVATE sodium blake3)

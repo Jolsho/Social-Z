@@ -22,15 +22,13 @@ size_t marshal_inbox_record(uint8_t* out, const InboxRecord* record) {
         return 0;
     }
     size_t size = inbox_record_size(record->kind);
-    if (!size || (record->read != INBOX_UNREAD && record->read != INBOX_READ) ||
-        record->contact_permission.kind != PERMISSION_CONTACT ||
+    if (!size || record->contact_permission.kind != PERMISSION_CONTACT ||
         (record->kind != INBOX_FEED_INVITATION && record->feed_permission.kind != PERMISSION_FEED)) {
         return 0;
     }
 
     out[0] = (uint8_t)((uint16_t)record->kind >> 8);
     out[1] = (uint8_t)record->kind;
-    out[2] = (uint8_t)record->read; // Mutable node metadata, not part of the message hash.
     uint8_t* cursor = out + INBOX_RECORD_HEADER_SIZE;
     cursor += marshal_perm(cursor, &record->contact_permission);
 
@@ -45,7 +43,7 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size) {
     if (!out || (!bytes && size)) {
         return -1;
     }
-    if (size < 2) {
+    if (size < INBOX_RECORD_HEADER_SIZE) {
         return 0;
     }
     InboxKind kind = (InboxKind)(((uint16_t)bytes[0] << 8) | bytes[1]);
@@ -56,12 +54,8 @@ int parse_inbox_record(InboxRecord* out, const uint8_t* bytes, size_t size) {
     if (size < consumed) {
         return 0;
     }
-    if (bytes[2] != INBOX_UNREAD && bytes[2] != INBOX_READ) {
-        return -1;
-    }
-
     // Decode into scratch so a malformed later field cannot publish partial state.
-    InboxRecord record = {.kind = kind, .read = (InboxReadState)bytes[2]};
+    InboxRecord record = {.kind = kind};
     const uint8_t* cursor = bytes + INBOX_RECORD_HEADER_SIZE;
     if (unmarshal_perm(cursor, CONTACT_PERMISSION_SIZE, &record.contact_permission)
         != CONTACT_PERMISSION_SIZE) {
@@ -92,8 +86,7 @@ HashT hash_inbox_record(const InboxRecord* record) {
 
     Hasher hasher = new_hasher();
     hash_update(&hasher, domain, sizeof(domain) - 1);
-    hash_update(&hasher, bytes, 2); // Kind precedes the one-byte read flag, which is skipped.
-    hash_update(&hasher, bytes + INBOX_RECORD_HEADER_SIZE, size - INBOX_RECORD_HEADER_SIZE);
+    hash_update(&hasher, bytes, size);
     return hash_finalize(&hasher);
 }
 

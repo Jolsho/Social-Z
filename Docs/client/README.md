@@ -56,7 +56,7 @@ Login stages the account's contact-page range before installing contacts alongsi
 
 inbox/ owns separate loaded collections for messages and automatic-delivery vouchers, with paged network fetching.
 Pages and messages are newest first; loading and unloading pages is explicit.
-Invitations and replies have read/unread state; voucher packets do not.
+The message inbox holds invitations and replies until their block expires.
 Validation, key unwrapping, and application are separate from receiving either kind of page.
 
 ### blob

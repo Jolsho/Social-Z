@@ -127,6 +127,7 @@ static int read_body(llhttp_t* parser, const char* bytes, size_t size) {
             case REQUEST_VOUCHER_INBOX_ACK:
                 blob.header_limit = HASH_BATCH_HEADER_SIZE;
                 break;
+            case REQUEST_INBOX_GET:
             case REQUEST_VOUCHER_INBOX_GET:
                 blob.header_limit = INBOX_GET_REQUEST_SIZE;
                 break;

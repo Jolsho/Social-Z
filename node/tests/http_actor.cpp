@@ -4,6 +4,7 @@
  */
 
 #include "sz_node/http.h"
+#include "../storage/inbox.h"
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
 #include "sz_node/utils/identity.h"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <endian.h>
 #include <fcntl.h>
 #include <filesystem>
@@ -337,6 +339,70 @@ static HashBatchStatus post_hash_batch(
         &status, kind, reinterpret_cast<const uint8_t*>(reply.data()), reply.size()
     ) == 0);
     return status;
+}
+
+static void seed_inbox(const char* dir, const Key& owner, const Key& sender) {
+    auto path = std::filesystem::path(dir) / "fs/lmdb";
+    LMDB* db = new_lmdb(path.c_str(), 4 * 1024 * 1024);
+    BufferStore* buffers = new_buffer_store(nullptr);
+    assert(db && buffers);
+    MDB_txn* txn;
+    assert(mdb_txn_begin(db->env_, nullptr, 0, &txn) == 0);
+
+    constexpr uint64_t day = 24 * 60 * 60;
+    uint64_t now = std::time(nullptr);
+    InboxRecord invite{.kind = INBOX_FEED_INVITATION};
+    invite.contact_permission = {.giver = owner, .recipient = sender, .kind = PERMISSION_CONTACT};
+    invite.invitation = {.sender = sender, .recipient = owner, .expires_at = now + day};
+    assert(append_inbox_record(db, txn, buffers, owner, invite, now - day - 1) == 0);
+    invite.invitation.nonce.b[0] = 1;
+    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
+    invite.invitation.nonce.b[0] = 2;
+    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
+    assert(append_inbox_record(db, txn, buffers, owner, invite, now) == 0);
+    assert(mdb_txn_commit(txn) == 0);
+
+    delete_buffer_store(buffers);
+    close_lmdb(db);
+}
+
+static void check_inbox(uint16_t port, const KeyPair& owner, const KeyPair& other) {
+    auto fetch = [&](const KeyPair& signer, uint64_t before, InboxResponseStatus expected) {
+        Request request{.kind = REQUEST_INBOX_GET,
+                        .data = {.inbox = {.owner = signer.pub, .before_block_id = before}}};
+        assert(sign_inbox_request(&request, &signer.priv) == 0);
+        if (expected == INBOX_RESPONSE_DENIED) {
+            request.data.inbox.signature.b[0] ^= 1;
+        }
+        uint8_t wire[INBOX_GET_REQUEST_SIZE];
+        assert(marshal_inbox_request(wire, &request) == sizeof(wire));
+        auto reply = post_social_bytes(port, {reinterpret_cast<const char*>(wire), sizeof(wire)});
+        const auto* bytes = reinterpret_cast<const uint8_t*>(reply.data());
+        InboxResponse response;
+        assert(reply.size() >= INBOX_GET_RESPONSE_SIZE);
+        assert(parse_inbox_response(&response, request.kind, bytes, INBOX_GET_RESPONSE_SIZE) == 0);
+        assert(response.status == expected && reply.size() == INBOX_GET_RESPONSE_SIZE + response.page_size);
+        assert(!response.has_older);
+        return reply.substr(INBOX_GET_RESPONSE_SIZE);
+    };
+
+    assert(fetch(owner, 0, INBOX_RESPONSE_DENIED).empty());
+    assert(fetch(other, 0, INBOX_RESPONSE_OK).empty());
+    auto page = fetch(owner, 0, INBOX_RESPONSE_OK);
+    assert(page.size() == INBOX_BLOCK_HEADER_SIZE + 2 * INBOX_INVITATION_SIZE);
+    const auto* bytes = reinterpret_cast<const uint8_t*>(page.data());
+    InboxBlockHeader block;
+    assert(parse_inbox_block_header(&block, bytes, page.size()) == INBOX_BLOCK_HEADER_SIZE);
+    assert(block.id == 2 && block.payload_size == 2 * INBOX_INVITATION_SIZE);
+
+    InboxRecord record;
+    bytes += INBOX_BLOCK_HEADER_SIZE;
+    assert(parse_inbox_record(&record, bytes, INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
+    assert(record.invitation.nonce.b[0] == 2);
+    assert(parse_inbox_record(&record, bytes + INBOX_INVITATION_SIZE,
+                              INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
+    assert(record.invitation.nonce.b[0] == 1);
+    assert(fetch(owner, block.id, INBOX_RESPONSE_OK).empty());
 }
 
 static auto seed_ready_vouchers(const char* dir, const Key& owner) {
@@ -777,6 +843,7 @@ int main(int argc, char** argv) {
     assert(crypto_sign_keypair(other.pub.b, other.priv.b) == 0);
     assert(fs_enroll_account(data_dir, "bob", &other.pub) == FS_ACCOUNT_ENROLLED);
     auto ready = seed_ready_vouchers(data_dir, owner.pub);
+    seed_inbox(data_dir, owner.pub, other.pub);
     auto store = std::filesystem::path(data_dir) / "fs/f_tree/blobs";
     HashT large_label{{9}};
     constexpr uint64_t large_size = 5ULL * 1024 * 1024 * 1024;
@@ -847,6 +914,7 @@ int main(int argc, char** argv) {
 
     check_upload(port, store, owner, rpc);
     check_ready_vouchers(port, owner, other, ready);
+    check_inbox(port, owner, other);
 
     int slow_get = request_blob(port, owner.pub, large_label, 4096);
     std::string start;

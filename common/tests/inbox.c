@@ -14,7 +14,7 @@ static const Perm contact = {
 
 static InboxRecord example(InboxKind kind) {
     InboxRecord record = {
-        .kind = kind, .read = INBOX_UNREAD, .contact_permission = contact,
+        .kind = kind, .contact_permission = contact,
         .invitation = {.sender = contact.recipient, .recipient = contact.giver, .nonce = {{33}},
             .expires_at = UINT64_C(0x0102030405060708), .data = {44}, .signature = {{55}}},
     };
@@ -44,28 +44,24 @@ static void expect_encoding(const InboxRecord* record, const uint8_t* expected, 
 }
 
 static void exact_record_format(void) {
-    _Static_assert(INBOX_INVITATION_SIZE == 396 && INBOX_REPLY_SIZE == 705, "Message wire sizes");
-    _Static_assert(INBOX_RECORD_MAX_SIZE == 705, "Largest message inbox record");
+    _Static_assert(INBOX_INVITATION_SIZE == 395 && INBOX_REPLY_SIZE == 704, "Message wire sizes");
+    _Static_assert(INBOX_RECORD_MAX_SIZE == 704, "Largest message inbox record");
 
     for (int kind = INBOX_FEED_INVITATION; kind <= INBOX_FEED_REPLY; kind++) {
         InboxRecord record = example((InboxKind)kind);
-        record.read = INBOX_READ;
-        uint8_t expected[INBOX_RECORD_MAX_SIZE] = {0, (uint8_t)kind, 1};
-        assert(marshal_perm(expected + 3, &record.contact_permission) == CONTACT_PERMISSION_SIZE);
-        assert(marshal_feed_invitation(expected + 141, &record.invitation) == 0);
+        uint8_t expected[INBOX_RECORD_MAX_SIZE] = {0, (uint8_t)kind};
+        assert(marshal_perm(expected + 2, &record.contact_permission) == CONTACT_PERMISSION_SIZE);
+        assert(marshal_feed_invitation(expected + 140, &record.invitation) == 0);
         size_t size = INBOX_INVITATION_SIZE;
         if (kind == INBOX_FEED_REPLY) {
-            assert(marshal_perm(expected + 396, &record.feed_permission) == FEED_PERMISSION_SIZE);
+            assert(marshal_perm(expected + 395, &record.feed_permission) == FEED_PERMISSION_SIZE);
             size = INBOX_REPLY_SIZE;
         }
-        expect_encoding(&record, expected, size);
-        record.read = INBOX_UNREAD;
-        expected[2] = 0;
         expect_encoding(&record, expected, size);
     }
 }
 
-static void message_identities_exclude_read_state(void) {
+static void message_identities(void) {
     static const uint8_t domain[] = "sz/inbox-message";
     for (int kind = INBOX_FEED_INVITATION; kind <= INBOX_FEED_REPLY; kind++) {
         InboxRecord record = example((InboxKind)kind);
@@ -74,22 +70,16 @@ static void message_identities_exclude_read_state(void) {
         size_t size = marshal_inbox_record(wire, &record);
         Hasher hasher = new_hasher();
         hash_update(&hasher, domain, sizeof(domain) - 1);
-        hash_update(&hasher, wire, 2);
-        hash_update(&hasher, wire + 3, size - 3);
+        hash_update(&hasher, wire, size);
         HashT expected = hash_finalize(&hasher);
         assert(hash_is_equal(&identity, &expected));
 
-        record.read = INBOX_READ;
-        HashT changed = hash_inbox_record(&record);
-        assert(hash_is_equal(&identity, &changed));
-        assert(marshal_inbox_record(wire, &record) == size && wire[2] == 1);
-
         // Every structurally valid permission/payload byte, including signatures, affects identity.
-        for (size_t i = 3; i < size; i++) {
+        for (size_t i = INBOX_RECORD_HEADER_SIZE; i < size; i++) {
             wire[i] ^= 1;
             InboxRecord decoded;
             if (parse_inbox_record(&decoded, wire, size) == (int)size) {
-                changed = hash_inbox_record(&decoded);
+                HashT changed = hash_inbox_record(&decoded);
                 assert(!hash_is_equal(&identity, &changed));
             }
             wire[i] ^= 1;
@@ -97,7 +87,7 @@ static void message_identities_exclude_read_state(void) {
         if (kind == INBOX_FEED_INVITATION) {
             // Unused FEED storage must affect neither the encoding nor message identity.
             memset(&record.feed_permission, 0xa5, sizeof(record.feed_permission));
-            changed = hash_inbox_record(&record);
+            HashT changed = hash_inbox_record(&record);
             assert(hash_is_equal(&identity, &changed));
             record.kind = INBOX_FEED_REPLY;
             record.feed_permission = example(INBOX_FEED_REPLY).feed_permission;
@@ -121,19 +111,19 @@ static void partial_and_invalid_records(void) {
             assert(memcmp(&output, before, sizeof(output)) == 0);
         }
 
-        // Mutating the read byte or a nested prefix must not publish partial output.
-        const size_t common_fields[] = {2, 67, 68};
+        // Mutating a nested permission kind must not publish partial output.
+        const size_t common_fields[] = {66, 67};
         for (size_t i = 0; i < sizeof(common_fields) / sizeof(common_fields[0]); i++) {
             wire[common_fields[i]] ^= 0x80;
             assert(parse_inbox_record(&output, wire, size) == -1);
             assert(memcmp(&output, before, sizeof(output)) == 0);
             wire[common_fields[i]] ^= 0x80;
         }
-        wire[68] = PERMISSION_FEED;
+        wire[67] = PERMISSION_FEED;
         assert(parse_inbox_record(&output, wire, size) == -1);
-        wire[68] = PERMISSION_CONTACT;
+        wire[67] = PERMISSION_CONTACT;
 
-        size_t payload = 141;
+        size_t payload = 140;
         for (size_t i = 0; i < 4; i++) {
             wire[payload + i] ^= 0x80;
             assert(parse_inbox_record(&output, wire, size) == -1);
@@ -141,7 +131,7 @@ static void partial_and_invalid_records(void) {
             wire[payload + i] ^= 0x80;
         }
         if (kind != INBOX_FEED_INVITATION) {
-            size_t permission = 396;
+            size_t permission = 395;
             wire[permission + 65] = PERMISSION_CONTACT;
             assert(parse_inbox_record(&output, wire, size) == -1);
             assert(memcmp(&output, before, sizeof(output)) == 0);
@@ -164,19 +154,15 @@ static void rejected_record_writes(void) {
     uint8_t wire[INBOX_RECORD_MAX_SIZE], before[INBOX_RECORD_MAX_SIZE];
     memset(wire, 0xa5, sizeof(wire));
     memcpy(before, wire, sizeof(wire));
-    for (int scenario = 0; scenario < 7; scenario++) {
+    for (int scenario = 0; scenario < 5; scenario++) {
         InboxRecord record = example(INBOX_FEED_REPLY);
         if (scenario == 0) {
             record.kind = (InboxKind)4;
         } else if (scenario == 1) {
-            record.read = (InboxReadState)2;
-        } else if (scenario == 2) {
-            record.read = (InboxReadState)-1;
-        } else if (scenario == 3) {
             record.contact_permission.kind = PERMISSION_FEED;
-        } else if (scenario == 4) {
+        } else if (scenario == 2) {
             record.contact_permission.kind = (PermissionKind)0;
-        } else if (scenario == 5) {
+        } else if (scenario == 3) {
             record.feed_permission.kind = PERMISSION_CONTACT;
         } else {
             record.kind = (InboxKind)3;
@@ -273,7 +259,6 @@ static void self_contained_messages_in_blocks(void) {
         example(INBOX_FEED_INVITATION), example(INBOX_FEED_INVITATION),
         example(INBOX_FEED_REPLY), example(INBOX_FEED_INVITATION),
     };
-    records[3].read = INBOX_READ;
     uint8_t bytes[3 * INBOX_BLOCK_HEADER_SIZE + 4 * INBOX_RECORD_MAX_SIZE];
     size_t cursor = 0, offsets[4], boundaries[3];
     for (size_t b = 0; b < 3; b++) {
@@ -306,7 +291,6 @@ static void self_contained_messages_in_blocks(void) {
     InboxRecord first, duplicate, reply;
     assert(parse_inbox_record(&first, bytes + offsets[1], INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
     assert(parse_inbox_record(&duplicate, bytes + offsets[3], INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
-    assert(first.read == INBOX_UNREAD && duplicate.read == INBOX_READ);
     HashT identity = hash_inbox_record(&first), same = hash_inbox_record(&duplicate);
     assert(hash_is_equal(&identity, &same));
     assert(parse_inbox_record(&reply, bytes + offsets[2], INBOX_REPLY_SIZE) == INBOX_REPLY_SIZE);
@@ -326,7 +310,7 @@ static void self_contained_messages_in_blocks(void) {
 
 int main(void) {
     exact_record_format();
-    message_identities_exclude_read_state();
+    message_identities();
     partial_and_invalid_records();
     rejected_record_writes();
     exact_block_header_format();

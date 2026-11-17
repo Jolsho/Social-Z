@@ -46,7 +46,6 @@ typedef enum RequestKind {
     REQUEST_REVOKE_PERMISSIONS = 7,
     REQUEST_QUEUE_VOUCHERS = 8,
     REQUEST_INBOX_GET = 9,
-    REQUEST_INBOX_SET_READ = 10,
     REQUEST_VOUCHER_INBOX_GET = 11,
     REQUEST_VOUCHER_INBOX_ACK = 12,
 } RequestKind;
@@ -79,7 +78,6 @@ typedef struct Request {
  * VOUCHER_INBOX_GET uses the same fields for the separate voucher inbox.
  * VOUCHER_INBOX_ACK: owner:32, count:u32, voucher hashes:32 each, signature:64.
  * ACK removes only ready vouchers in that owner's queue; it neither redeems nor deletes packages.
- * INBOX_SET_READ: owner:32, message_hash:32, read:u8, signature:64.
  */
 typedef struct AccountResponseMetadata {
     Key account;

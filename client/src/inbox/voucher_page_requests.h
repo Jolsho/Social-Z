@@ -13,7 +13,7 @@ typedef void (*VoucherPageCallback)(
 
 // Signed fetch of one ready-voucher block into cli->voucher_inbox.
 // Zero selects newest; otherwise newest ID below it. The node includes only durably stored deliveries.
-// byte_limit includes the block header. Message-inbox fetching/read-state updates remain independent.
+// byte_limit includes the block header. Message inbox fetches remain independent.
 // A block contains only complete 764-byte VoucherSubmission packets; no message kind or read byte.
 // Decode into one exactly sized array, then install only on full completion; failures preserve cached pages.
 // ready reports DONE with a borrowed page, NOT_FOUND/DENIED with NULL, or ERR for failure/cancellation.

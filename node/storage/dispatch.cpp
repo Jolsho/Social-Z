@@ -5,6 +5,7 @@
  */
 
 #include "storage_actor.h"
+#include "inbox.h"
 #include "permissions.h"
 #include "vouchers.h"
 #include "sz_common/paths.h"
@@ -38,7 +39,7 @@ void StorageActor::handle_internal_msgs() {
                 }
             } else if (blob_request || batch_request || msg->code == FS_VOUCHER_REDEEM ||
                        msg->code == FS_VOUCHER_STAGE || msg->code == FS_VOUCHER_INBOX_GET ||
-                       msg->code == FS_VOUCHER_INBOX_ACK) {
+                       msg->code == FS_VOUCHER_INBOX_ACK || msg->code == FS_INBOX_GET) {
                 if (msg->from == ACTOR_RPC) {
                     if (msg->code == FS_PERMISSION_BATCH) {
                         reply = handle_permission_batch(db_, locals_, buffers_, *msg);
@@ -48,6 +49,8 @@ void StorageActor::handle_internal_msgs() {
                         reply = get_ready_vouchers(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_INBOX_ACK) {
                         reply = ack_ready_vouchers(db_, locals_, buffers_, *msg);
+                    } else if (msg->code == FS_INBOX_GET) {
+                        reply = get_inbox_page(db_, locals_, buffers_, *msg);
                     } else if (blob_request) {
                         reply = handle_blob_message(blobs_, locals_, db_, buffers_, *msg);
                     }

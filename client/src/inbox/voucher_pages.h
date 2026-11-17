@@ -10,7 +10,7 @@
 
 typedef struct VoucherPage {
     InboxBlockHeader block;
-    VoucherSubmission* vouchers; // Owned, newest first; no read/unread or processing flags.
+    VoucherSubmission* vouchers; // Owned, newest first.
     size_t size;
     bool has_older;
 } VoucherPage;
