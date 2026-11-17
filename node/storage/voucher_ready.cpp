@@ -118,7 +118,7 @@ int mark_voucher_ready(LMDB* db, const FSVoucherID& id, const Voucher& voucher) 
     if (status == MDB_NOTFOUND) {
         MDB_val key{pending.size(), pending.data()}, offer;
         status = mdb_get(txn, db->dbi_, &key, &offer);
-        if (status == 0 && offer.mv_size == FS_VOUCHER_OFFER_SIZE) {
+        if (status == 0 && valid_pending_voucher_size(offer.mv_size)) {
             uint64_t ready_at = htobe64(static_cast<uint64_t>(now));
             uint8_t record[OLD_RECORD_SIZE];
             memcpy(record, &ready_at, sizeof(ready_at));

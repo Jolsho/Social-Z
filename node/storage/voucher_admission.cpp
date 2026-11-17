@@ -105,7 +105,7 @@ int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher) {
     if (result == 0) {
         VoucherSubmission offer;
         const auto* bytes = static_cast<const uint8_t*>(value.mv_data);
-        if (value.mv_size == FS_VOUCHER_OFFER_SIZE &&
+        if (valid_pending_voucher_size(value.mv_size) &&
             parse_voucher_submission(&offer, bytes + KEY_SIZE, VOUCHER_SUBMISSION_SIZE) > 0) {
             result = check_offer_permissions(db, txn, offer);
             if (result == 0) {

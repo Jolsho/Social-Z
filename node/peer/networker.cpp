@@ -126,6 +126,9 @@ bool poll_once(Networker& net, int wait_ms) {
     if (net.outbox_.offers_per_turn) {
         poll_outbox(net, now);
     }
+    if (net.redemptions_.limit) {
+        poll_redemptions(net, now);
+    }
     if (net.incoming_->cursor_ || net.outgoing_->cursor_) {
         update_actor(&net.actor_, &net.incoming_->cursor_, &net.outgoing_->cursor_);
     }

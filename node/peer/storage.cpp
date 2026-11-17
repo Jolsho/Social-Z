@@ -75,6 +75,10 @@ void receive_storage(Networker& net, Msg& msg) {
         (msg.code == FS_BLOB_DATA || msg.code == FS_BLOB_NEXT || msg.code == FS_BLOB_ABORT);
     if (!msg.is_wiped && (msg.code == FS_OUTBOX_REPLY || msg.code == FS_OUTBOX_FAILED)) {
         receive_outbox(net, msg);
+    } else if (!msg.is_wiped &&
+               (msg.code == FS_REDEMPTION_PAGE || msg.code == FS_REDEMPTION_UPDATED ||
+                msg.code == FS_REDEMPTION_FAILED)) {
+        receive_redemptions(net, msg);
     } else if ((!msg.is_wiped || storage_ack) && msg.id && msg.id < OUTBOX_PULL_ID) {
         size_t index = msg.id - 1;
         Connection& conn = net.connections_[1 + index / REQUEST_SLOTS];

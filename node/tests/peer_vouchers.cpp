@@ -141,7 +141,9 @@ static void check_incoming_offer(const char* dir, const Key& recipient, const Ha
     memcpy(key + 1, recipient.b, KEY_SIZE);
     memcpy(key + 1 + KEY_SIZE, hash.b, HASH_SIZE);
     MDB_val id{sizeof(key), key}, stored;
-    assert(mdb_get(txn, db->dbi_, &id, &stored) == 0 && stored.mv_size == FS_VOUCHER_OFFER_SIZE);
+    assert(mdb_get(txn, db->dbi_, &id, &stored) == 0);
+    assert(stored.mv_size == FS_VOUCHER_OFFER_SIZE ||
+           stored.mv_size == FS_VOUCHER_OFFER_SIZE + sizeof(uint64_t));
     const auto* packet = static_cast<const uint8_t*>(stored.mv_data);
     assert(memcmp(packet, forwarder.b, KEY_SIZE) == 0);
     VoucherSubmission saved;
@@ -358,6 +360,13 @@ static void check_ready_vouchers(const char* dir, std::span<const ExpectedVouche
         memcpy(key + 1 + KEY_SIZE, voucher.id.packet_hash.b, HASH_SIZE);
         MDB_val id{sizeof(key), key}, record;
         assert(mdb_get(txn, db->dbi_, &id, &record) == (voucher.ready ? MDB_NOTFOUND : 0));
+        if (!voucher.ready) {
+            assert(record.mv_size == FS_VOUCHER_OFFER_SIZE + sizeof(uint64_t));
+            uint64_t retry_at;
+            const auto* bytes = static_cast<const uint8_t*>(record.mv_data);
+            memcpy(&retry_at, bytes + FS_VOUCHER_OFFER_SIZE, sizeof(retry_at));
+            assert(be64toh(retry_at) > static_cast<uint64_t>(time(nullptr)));
+        }
 
         key[0] = 'R';
         memcpy(key + 1 + KEY_SIZE, voucher.digest.b, HASH_SIZE);
@@ -389,6 +398,11 @@ void test_peer_vouchers() {
     const auto package = store_package(alice_dir, sender.pub, ciphertext);
     const auto corrupt = store_package(alice_dir, sender.pub, std::span(ciphertext).first(4096), true);
     const auto existing = store_package(dir, recipient.pub, std::span(ciphertext).subspan(4096, 4096));
+    std::array<HashT, 3> scheduled_packages;
+    for (size_t i = 0; i < scheduled_packages.size(); ++i) {
+        auto bytes = std::span(ciphertext).subspan((i + 2) * 4096, 4096);
+        scheduled_packages[i] = store_package(alice_dir, sender.pub, bytes);
+    }
 
     SZT* node = new_sz();
     SZT* alice_node = new_sz();
@@ -434,7 +448,7 @@ void test_peer_vouchers() {
     assert(sign_hash(&sender.priv, &offer.voucher.signature, &signature_hash) == 0);
 
     std::array<HashT, 3> queued;
-    std::array<ExpectedVoucher, 3> redeemed;
+    std::array<ExpectedVoucher, 6> redeemed;
     time_t started = time(nullptr);
     {
         peer::VoucherOffer without_home_binding, saved, denied;
@@ -509,8 +523,36 @@ void test_peer_vouchers() {
         // Repeating an offer while it is ready must leave the pending row absent.
         assert(admit_for_redemption(recover).packet_hash == admitted_existing.packet_hash);
 
+        for (size_t i = 0; i < scheduled_packages.size(); ++i) {
+            redeem.package_hash = scheduled_packages[i];
+            redeemed[3 + i] = {admit_for_redemption(redeem), hash_voucher(&redeem), true};
+        }
         peer::close_connection(alice, alice.connections_[a]);
         pump_until([&] { return !peer::ready(bob, b); });
+
+        // Bob dials the signed source with a two-job limit and no client-triggered redemption.
+        uint16_t source_port = 0;
+        assert(peer::listen_loopback(alice, source_port));
+        peer::trust_peer(alice, bob_key.pub);
+        assert(peer::set_peer_address(bob, alice_key.pub, "127.0.0.1", source_port));
+        peer::enable_redemptions(bob, 2);
+        size_t largest_batch = 0;
+        pump_until([&] {
+            const auto& queue = bob.redemptions_;
+            largest_batch = std::max(largest_batch, queue.count);
+            assert(queue.count <= 2);
+            auto jobs = std::span(queue.jobs).first(queue.count);
+            bool finished = std::all_of(jobs.begin(), jobs.end(), [](const auto& job) {
+                return job.phase == peer::RedemptionPhase::Done;
+            });
+            return finished && !queue.pulling && key_is_zero(&queue.cursor.recipient) &&
+                queue.next_pull > peer::Clock::now() &&
+                std::all_of(scheduled_packages.begin(), scheduled_packages.end(), [&](const HashT& hash) {
+                    return std::filesystem::exists(package_path(dir, recipient.pub, hash));
+                });
+        });
+        assert(largest_batch == 2);
+
         uint16_t port = 0;
         assert(peer::listen_loopback(bob, port));
         peer::trust_peer(bob, alice_key.pub);

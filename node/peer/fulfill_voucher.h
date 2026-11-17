@@ -18,6 +18,7 @@ enum : PktCode {
 
 enum class VoucherRedeemError : uint8_t { Retry = 1, Busy, Missing, Denied };
 
+Clock::time_point voucher_transfer_deadline(uint64_t expires_at);
 extern const Handler fulfill_voucher_handler;
 
 }

@@ -7,6 +7,7 @@
 #pragma once
 #include "connection.h"
 #include "outbox.h"
+#include "redemptions.h"
 #include "sz_node/utils/key.hpp"
 #include <netinet/in.h>
 #include <unordered_map>
@@ -40,6 +41,7 @@ struct Networker {
     std::unordered_map<Key, sockaddr_in, KeyHash> peers_;
     std::vector<AccountPeer> account_peers_;
     Outbox outbox_;
+    Redemptions redemptions_;
 };
 
 bool poll_once(Networker& net, int wait_ms);

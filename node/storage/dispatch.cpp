@@ -57,6 +57,11 @@ void StorageActor::handle_internal_msgs() {
                     reply = msg->code == FS_OUTBOX_PULL
                         ? pull_outbox(db_, buffers_, *msg) : update_outbox(db_, *msg);
                 }
+            } else if (msg->code == FS_REDEMPTION_PULL || msg->code == FS_REDEMPTION_UPDATE) {
+                if (msg->from == ACTOR_P2P && msg->reliable) {
+                    reply = msg->code == FS_REDEMPTION_PULL
+                        ? pull_pending_vouchers(db_, buffers_, *msg) : update_pending_voucher(db_, *msg);
+                }
             } else if (msg->code == FS_VOUCHER_OFFER) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
                     reply = admit_voucher_offer(db_, locals_, blobs_.max_put_bytes, buffers_, *msg);

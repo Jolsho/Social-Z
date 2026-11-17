@@ -12,6 +12,12 @@ struct LMDB;
 
 using VoucherQueueKey = std::array<uint8_t, 1 + KEY_SIZE + HASH_SIZE>;
 
+constexpr size_t FS_DEFERRED_VOUCHER_SIZE = FS_VOUCHER_OFFER_SIZE + sizeof(uint64_t);
+
+inline bool valid_pending_voucher_size(size_t size) {
+    return size == FS_VOUCHER_OFFER_SIZE || size == FS_DEFERRED_VOUCHER_SIZE;
+}
+
 inline VoucherQueueKey voucher_queue_key(uint8_t kind, const Key& recipient, const HashT& hash) {
     VoucherQueueKey key{kind};
     memcpy(key.data() + 1, recipient.b, KEY_SIZE);
@@ -31,3 +37,5 @@ int mark_voucher_ready(LMDB* db, const FSVoucherID& id, const Voucher& voucher);
 int number_existing_ready_vouchers(LMDB* db);
 BlobReply get_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
 BlobReply ack_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
+BlobReply pull_pending_vouchers(LMDB* db, BufferStore* buffers, const Msg& msg);
+BlobReply update_pending_voucher(LMDB* db, const Msg& msg);

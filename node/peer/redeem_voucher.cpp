@@ -7,6 +7,7 @@
 #include "fulfill_voucher.h"
 #include "networker.h"
 #include "storage.h"
+#include <algorithm>
 #include <new>
 #include <utility>
 
@@ -17,6 +18,8 @@ enum class RedeemPhase { Reserve, Request, Receive, Write, WriteFinal, Abort };
 struct VoucherTransfer {
     FSVoucherID voucher;
     VoucherRedemption& result;
+    Clock::time_point deadline;
+    uint64_t expires_at = 0;
     RedeemPhase phase = RedeemPhase::Reserve;
     VoucherRedemption abort_result = VoucherRedemption::Disconnected;
     std::array<uint8_t, VOUCHER_SIZE> wire;
@@ -28,11 +31,12 @@ PeerRequestID redeem_voucher(Networker& net, ConnID id, const FSVoucherID& vouch
     if (!ready(net, id)) {
         return 0;
     }
-    auto* transfer = new (std::nothrow) VoucherTransfer{voucher, result};
+    auto* transfer = new (std::nothrow) VoucherTransfer{voucher, result, deadline};
     if (!transfer) {
         return 0;
     }
-    auto* request = reserve_request(net.connections_[id], HandlerID::RedeemVoucher, transfer, deadline);
+    auto initial = std::min(deadline, voucher_transfer_deadline(UINT64_MAX));
+    auto* request = reserve_request(net.connections_[id], HandlerID::RedeemVoucher, transfer, initial);
     if (!request) {
         delete transfer;
         return 0;
@@ -86,6 +90,8 @@ static void handle_package_write_reply(Networker& net, Connection& conn, Request
             unmarshal_voucher(msg.data->b, msg.data->len, &voucher) == VOUCHER_SIZE &&
             voucher.source_peer_key == conn.remote) {
             memcpy(transfer.wire.data(), msg.data->b, VOUCHER_SIZE);
+            transfer.expires_at = voucher.expires_at;
+            request.deadline = std::min(transfer.deadline, voucher_transfer_deadline(transfer.expires_at));
             transfer.phase = RedeemPhase::Request;
         } else {
             transfer.abort_result = VoucherRedemption::Denied;
@@ -102,6 +108,7 @@ static void handle_package_write_reply(Networker& net, Connection& conn, Request
         close_connection(net, conn);
     }
     if (msg.code == FS_BLOB_DATA) {
+        request.deadline = std::min(transfer.deadline, voucher_transfer_deadline(transfer.expires_at));
         transfer.phase = RedeemPhase::Receive;
         return;
     }

@@ -81,6 +81,11 @@ typedef enum FSBlobMessage {
     FS_VOUCHER_STAGE,
     FS_VOUCHER_STAGED,
     FS_VOUCHER_STORED,
+    FS_REDEMPTION_PULL,
+    FS_REDEMPTION_PAGE,
+    FS_REDEMPTION_UPDATE,
+    FS_REDEMPTION_UPDATED,
+    FS_REDEMPTION_FAILED,
 } FSBlobMessage;
 
 // Internal offer: authenticated source node key followed by one encoded submission.
@@ -96,6 +101,31 @@ typedef struct FSVoucherID {
     Key recipient;
     HashT packet_hash;
 } FSVoucherID;
+
+#define FS_REDEMPTION_PAGE_CAP 8
+
+typedef struct FSRedemptionPull {
+    FSVoucherID after; // Resume strictly after the last scanned key. Zero starts at the beginning.
+    uint8_t limit;
+} FSRedemptionPull;
+
+typedef struct FSRedemptionPage {
+    FSVoucherID next;
+    uint8_t count;
+    bool more;
+} FSRedemptionPage;
+
+typedef struct FSRedemptionEntry {
+    FSVoucherID id;
+    Key source_peer;
+    HashT package_hash;
+    uint64_t expires_at;
+} FSRedemptionEntry;
+
+typedef struct FSRedemptionUpdate {
+    FSVoucherID id;
+    uint64_t retry_at; // UTC seconds, or zero to discard this pending entry.
+} FSRedemptionUpdate;
 
 #define FS_OUTBOX_PAGE_CAP 8
 

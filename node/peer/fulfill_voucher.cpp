@@ -20,7 +20,7 @@ struct VoucherFulfillment {
     bool sent = false;
 };
 
-static Clock::time_point transfer_deadline(uint64_t expires_at) {
+Clock::time_point voucher_transfer_deadline(uint64_t expires_at) {
     using namespace std::chrono;
     auto utc = system_clock::now().time_since_epoch();
     auto seconds_now = floor<seconds>(utc);
@@ -75,7 +75,7 @@ static void handle_package_read_reply(
         transfer.chunk = msg.data;
         msg.data = nullptr;
         transfer.final_chunk = msg.code == FS_BLOB_REPLY;
-        request.deadline = transfer_deadline(transfer.expires_at);
+        request.deadline = voucher_transfer_deadline(transfer.expires_at);
         return;
     }
 
