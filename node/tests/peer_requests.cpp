@@ -7,11 +7,13 @@
 #include "networker.h"
 #include "sockets.h"
 #include "sz_common/crypto.h"
+#include "sz_common/paths.h"
 #include <cassert>
 #include <memory>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
 #ifdef SZ_PEER_TEST_FS
 void test_peer_vouchers();
@@ -52,6 +54,15 @@ int main() {
         return outgoing.result == RequestResult::Complete &&
                incoming.result == RequestResult::Complete;
     });
+
+    // The completed request ignores its reply only after the full frame authenticates.
+    std::vector<uint8_t> frame(BUFF_1M + 1, 0x5a);
+    auto& sender = alice.connections_[alice_id];
+    auto& receiver = bob.connections_[bob_id];
+    assert(!peer::queue_frame(alice, sender, P2P_PONG, b, frame.data(), frame.size()));
+    assert(peer::queue_frame(alice, sender, P2P_PONG, b, frame.data(), BUFF_1M));
+    pump_until([&] { return sender.writes.empty() && !receiver.reader.prefix_cursor_; });
+    assert(peer::ready(alice, alice_id) && peer::ready(bob, bob_id));
 
     PeerRequestID old = peer::ping(alice, alice_id, expired, Clock::now());
     assert(old && peer::poll_once(alice, 10) && expired.result == RequestResult::TimedOut);

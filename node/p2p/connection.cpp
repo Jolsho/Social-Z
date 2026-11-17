@@ -54,7 +54,8 @@ Error conn::read_(Connection& conn, BufferStore* buffers) {
 
         if (*offset == target) {
             packet.get_len(&target);
-            if (!target || target > Packet::MAX_LEN) {
+            bool handshake = conn.status_ == Status::CryptoSynAck || conn.status_ == Status::CryptoAck;
+            if (!target || target > Packet::MAX_LEN || (handshake && target != KEY_SIZE)) {
                 return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid peer packet size"};
             }
 

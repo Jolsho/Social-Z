@@ -50,7 +50,7 @@ private:
 public:
     inline bool is_done() { return done; }
 
-    static constexpr size_t MAX_LEN     = BUFF_SU;
+    static constexpr size_t MAX_LEN     = BUFF_1M;
     static constexpr size_t PREFIX_LEN  = TAG_OFF + TAG_LEN;
 
     uint64_t        prefix_cursor_ = 0;

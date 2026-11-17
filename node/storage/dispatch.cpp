@@ -155,6 +155,7 @@ void StorageActor::handle_fs_path(Msg* msg) {
 
 void StorageActor::handle_outbound() {
     const int MAX_OUTS_PER_ROUND = 8;
+    constexpr uint64_t LEGACY_TRANSFER_CHUNK_SIZE = 65386;
     for (int i = 0; i < MAX_OUTS_PER_ROUND && !outbound_.empty(); i++) {
         Session& s = outbound_.front();
 
@@ -162,7 +163,8 @@ void StorageActor::handle_outbound() {
         if (!m) break;
 
         m->priority = PRIORITY_WORK;
-        uint64_t si = std::min(static_cast<uint64_t>(BUFF_SU), s.file->size - s.byte_count + SID_SZ + sizeof(uint64_t));
+        uint64_t si = std::min(LEGACY_TRANSFER_CHUNK_SIZE,
+                               s.file->size - s.byte_count + SID_SZ + sizeof(uint64_t));
         m->data = grab_buff(buffers_, si);
         m->too = s.actor;
 

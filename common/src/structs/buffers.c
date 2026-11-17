@@ -14,7 +14,7 @@ BufferCaps* default_caps() {
         return NULL;
     }
 
-    *caps = (BufferCaps){.small = 16, .message = 16, .page = 16, .frame = 16, .file = 2};
+    *caps = (BufferCaps){.small = 16, .message = 16, .page = 16, .large = 2};
 
     return caps;
 }
@@ -32,10 +32,8 @@ BufferStore* new_buffer_store(BufferCaps* caps) {
         return NULL;
     }
 
-    const BufferSize sizes[] = {BUFF_512, BUFF_1K, BUFF_8K, BUFF_SU, BUFF_1M};
-    const size_t capacities[] = {
-        caps->small, caps->message, caps->page, caps->frame, caps->file,
-    };
+    const BufferSize sizes[] = {BUFF_512, BUFF_1K, BUFF_8K, BUFF_1M};
+    const size_t capacities[] = {caps->small, caps->message, caps->page, caps->large};
     free(caps);
     bs->buffers_ = calloc(BUFFER_SIZE_CNT, sizeof(*bs->buffers_));
     if (!bs->buffers_) {
@@ -67,7 +65,7 @@ Vec* grab_buff(BufferStore* bs, size_t size) {
             continue;
         }
 
-        // File readers request the full MiB explicitly. Intermediate sizes stay exact.
+        // Cache full MiB buffers. Intermediate requests keep their requested capacity.
         if (bs->sizes_[i] == BUFF_1M && size != BUFF_1M) {
             break;
         }

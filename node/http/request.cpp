@@ -12,8 +12,8 @@
 #include <sys/socket.h>
 
 static constexpr size_t MAX_REQUEST_BYTES = 16 * 1024;
-static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_SU);
-static_assert(VOUCHER_BATCH_MAX_SIZE <= BUFF_SU);
+static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_1M);
+static_assert(VOUCHER_BATCH_MAX_SIZE <= BUFF_1M);
 static_assert(HASH_BATCH_HEADER_SIZE == VOUCHER_BATCH_HEADER_SIZE);
 static constexpr uint16_t READ_SIZE = 4096;
 
@@ -184,7 +184,9 @@ static int read_body(llhttp_t* parser, const char* bytes, size_t size) {
     }
     if (size) {
         if (!blob.upload_buffer) {
-            blob.upload_buffer = grab_buff(connection.buffers, BUFF_SU);
+            size_t capacity = std::min<uint64_t>(blob.remaining, BUFF_1M);
+            // Small uploads still need only one fitting buffer.
+            blob.upload_buffer = grab_buff(connection.buffers, capacity);
         }
         if (!blob.upload_buffer || !vec_write(blob.upload_buffer, bytes, size)) {
             connection.response = http_response::FAILED;

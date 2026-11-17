@@ -12,6 +12,7 @@
 #include <sodium.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
 static void read_packet_parts(Packet& sent, const Key& session, const uint8_t* body, size_t size) {
     int sockets[2];
@@ -70,12 +71,12 @@ static void write_packet_parts(const Key& session) {
     receiver.status_ = conn::Status::Live;
     receiver.keys_.rx_ = session;
 
-    uint8_t body[Packet::MAX_LEN];
-    randombytes_buf(body, sizeof(body));
+    std::vector<uint8_t> body(Packet::MAX_LEN);
+    randombytes_buf(body.data(), body.size());
     Packet& packet = sender.wpkt_;
-    packet.buff_ = grab_buff(buffers, sizeof(body));
-    assert(packet.buff_ && vec_write(packet.buff_, body, sizeof(body)));
-    packet.set_len(sizeof(body));
+    packet.buff_ = grab_buff(buffers, body.size());
+    assert(packet.buff_ && vec_write(packet.buff_, body.data(), body.size()));
+    packet.set_len(body.size());
     packet.set_code(PEER_VOUCHER_OFFER);
     packet.set_too(ACTOR_FS);
     assert(packet.encrypt_body(sender.keys_.tx_) == 0);
@@ -85,21 +86,21 @@ static void write_packet_parts(const Key& session) {
     assert(!is_err(&error) && !complete);
     assert(packet.prefix_cursor_ == Packet::PREFIX_LEN);
     uint64_t cursor = packet.body_cursor_;
-    assert(cursor > 0 && cursor < sizeof(body));
+    assert(cursor > 0 && cursor < body.size());
     error = conn::write_packet(sender, complete);
     assert(!is_err(&error) && !complete && packet.body_cursor_ == cursor);
 
-    for (int attempt = 0; attempt < 32 && !complete; ++attempt) {
+    while (!complete) {
         error = conn::read_(receiver, buffers);
         assert(!is_err(&error) && !receiver.rpkt_.is_done());
+        cursor = packet.body_cursor_;
         error = conn::write_packet(sender, complete);
-        assert(!is_err(&error));
+        assert(!is_err(&error) && packet.body_cursor_ > cursor);
     }
-    assert(complete);
     error = conn::read_(receiver, buffers);
     assert(!is_err(&error) && receiver.rpkt_.is_done());
-    assert(receiver.rpkt_.buff_->len == sizeof(body));
-    assert(memcmp(receiver.rpkt_.buff_->b, body, sizeof(body)) == 0);
+    assert(receiver.rpkt_.buff_->len == body.size());
+    assert(memcmp(receiver.rpkt_.buff_->b, body.data(), body.size()) == 0);
 
     // A closed peer fails the next send without advancing its cursor or raising SIGPIPE.
     close(sockets[1]);

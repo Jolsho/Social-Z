@@ -711,6 +711,7 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Small reads use a single fitting buffer. For large reads, HTTP sends one 1 MiB chunk
     while FS fills the second buffer.
     Returning a sent chunk advances the read. A final return or abort closes the file.
+    HTTP uploads and peer frame bodies also have a 1 MiB chunk limit.
     P2P routes packet bodies to actors. FS dispatches its peer traffic through the older FS_PATH branch.
     FS_PATH covers permission give/ask/settle/revoke and voucher offer/redeem/reward.
     Its permission lookups and package transfers have their own keys, file paths, and sessions.
@@ -784,8 +785,9 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
 
     Deferred performance work.
-    BufferStore allocates exact sizes on a miss and only caches bucket-sized returns.
-    Profile allocation churn and retained memory under sustained voucher traffic before tuning buckets.
+    BufferStore allocates exact sizes above 8 KiB and below 1 MiB, then frees those buffers on return.
+    Repeated peer frames in that range can drive allocator churn. Receive buffers are allocated before frame authentication.
+    Measure allocation rate and retained memory under sustained peer traffic before tuning buckets.
     The new peer actor and FS both hash the incoming offer. Measure that work before changing the handoff.
 
     4. Redeem into the existing blob store.

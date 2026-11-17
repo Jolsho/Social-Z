@@ -204,7 +204,7 @@ static void check_download(uint16_t port, const Key& owner, const HashT& label,
 static void check_upload(uint16_t port, const std::filesystem::path& store, const KeyPair& owner,
                          Actor* rpc = nullptr) {
     const HashT label{{7}};
-    std::string bytes(600 * 1024, '\0');
+    std::string bytes(rpc ? BUFF_1M + 128 * 1024 : 600 * 1024, '\0');
     randombytes_buf(bytes.data(), bytes.size());
     std::string header = put_header(owner, label, bytes);
     int fd = connect_http(port);
@@ -234,7 +234,7 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     if (rpc) {
         auto* stats = poll_telemetry(rpc);
         // Count the PUT header and END plus one message per upload buffer.
-        size_t put_messages = 2 + (bytes.size() + BUFF_SU - 1) / BUFF_SU;
+        size_t put_messages = 2 + (bytes.size() + BUFF_1M - 1) / BUFF_1M;
         assert(stats && stats->out.work.dropped == 0);
         assert(stats->out.work.accepted == put_messages);
     }
@@ -576,7 +576,7 @@ int main(int argc, char** argv) {
     assert(fs);
     FSConfig storage{
         .msgs_cap = 4, .map_size = 4 * 1024 * 1024,
-        .concurrent_sessions = 2, .allotted_space = large_size + 2 * 1024 * 1024,
+        .concurrent_sessions = 2, .allotted_space = large_size + 3 * BUFF_1M,
         .data_dir = data_dir,
     };
     ActorThread* fs_thread = start_fs(fs, &storage);

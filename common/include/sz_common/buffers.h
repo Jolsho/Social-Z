@@ -17,17 +17,15 @@ typedef uint64_t BufferSize;
 #define BUFF_512    ((BufferSize)512)
 #define BUFF_1K     ((BufferSize)1024)
 #define BUFF_8K     ((BufferSize)8192)
-#define BUFF_SU     ((BufferSize)65386)
 #define BUFF_1M     ((BufferSize)1048576)
 
-#define BUFFER_SIZE_CNT 5
+#define BUFFER_SIZE_CNT 4
 
 typedef struct BufferCaps {
     size_t small;
     size_t message;
     size_t page;
-    size_t frame;
-    size_t file;
+    size_t large;
 } BufferCaps;
 
 typedef struct {
@@ -41,7 +39,7 @@ typedef struct {
 BufferCaps* default_caps();
 BufferStore* new_buffer_store(BufferCaps*);
 void delete_buffer_store(BufferStore* bs);
-// Requests through BUFF_SU use the smallest fitting bucket. Larger sizes stay exact.
+// Requests through BUFF_8K use the smallest fitting bucket. Larger sizes stay exact.
 Vec* grab_buff(BufferStore* bs, size_t size);
 void put_buff(BufferStore* bs, Vec* v);
 
