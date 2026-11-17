@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "connection.h"
 #include "networker.h"
 #include "sz_common/crypto.h"
 #include <algorithm>
@@ -18,13 +19,26 @@ namespace peer {
 
 constexpr uint64_t PEER_VERSION = 1;
 
-ConnID Networker::attach(int fd, const Key& remote, bool initiator) {
+bool ready(const Networker& net, ConnID id) {
+    return id && id < net.connections_.size() && net.connections_[id].ready;
+}
+
+static bool watch(Networker& net, Connection& conn, int op, bool writable) {
+    EpollEvent event{
+        .events = static_cast<uint32_t>(writable ? EPOLLIN | EPOLLOUT : EPOLLIN),
+        .fd = conn.fd,
+        .tag = static_cast<uint32_t>(&conn - net.connections_.data()),
+    };
+    return ctl_epoll(&net.actor_, &event, op) == 0;
+}
+
+ConnID attach(Networker& net, int fd, const Key& remote, bool initiator) {
     if (fd < 0) {
         return 0;
     }
     ConnID id = 1;
-    while (id < connections_.size()) {
-        const Connection& slot = connections_[id];
+    while (id < net.connections_.size()) {
+        const Connection& slot = net.connections_[id];
         bool pending = std::any_of(slot.requests.begin(), slot.requests.end(),
             [](const RequestContext& request) { return request.waiting_for_storage; });
         if (slot.fd < 0 && !pending) {
@@ -33,29 +47,30 @@ ConnID Networker::attach(int fd, const Key& remote, bool initiator) {
         ++id;
     }
     int flags = fcntl(fd, F_GETFL);
-    if (!buffers_ || !events_ || !incoming_ || !outgoing_ || id == connections_.size() || flags < 0 ||
+    if (!net.buffers_ || !net.events_ || !net.incoming_ || !net.outgoing_ ||
+        id == net.connections_.size() || flags < 0 ||
         fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
         close(fd);
         return 0;
     }
 
-    Connection& conn = connections_[id];
+    Connection& conn = net.connections_[id];
     conn.fd = fd;
     conn.initiator = initiator;
     conn.remote = remote;
     conn.requests = {};
     conn.next_generation = REQUEST_SLOTS;
-    if (auth_session_keys(&conn.rx, &conn.tx, &identity_, &remote, !initiator) != 0 ||
+    if (auth_session_keys(&conn.rx, &conn.tx, &net.identity_, &remote, !initiator) != 0 ||
         crypto_kx_keypair(conn.handshake.pub.b, conn.handshake.priv.b) != 0 ||
-        !watch(conn, EPOLL_CTL_ADD, false) ||
-        (initiator && !queue_frame(conn, ACTOR_P2P, 0, conn.handshake.pub.b, KEY_SIZE))) {
-        close_connection(conn);
+        !watch(net, conn, EPOLL_CTL_ADD, false) ||
+        (initiator && !queue_frame(net, conn, ACTOR_P2P, 0, conn.handshake.pub.b, KEY_SIZE))) {
+        close_connection(net, conn);
         return 0;
     }
     return id;
 }
 
-void Networker::close_connection(Connection& conn) {
+void close_connection(Networker& net, Connection& conn) {
     close(conn.fd);
     for (RequestContext& request : conn.requests) {
         // Keep a storage correlation slot reserved until the actor replies.
@@ -64,9 +79,9 @@ void Networker::close_connection(Connection& conn) {
         }
     }
     for (Packet& packet : conn.writes) {
-        put_buff(buffers_, packet.buff_);
+        put_buff(net.buffers_, packet.buff_);
     }
-    put_buff(buffers_, conn.reader.buff_);
+    put_buff(net.buffers_, conn.reader.buff_);
     sodium_memzero(&conn.rx, sizeof(conn.rx));
     sodium_memzero(&conn.tx, sizeof(conn.tx));
     sodium_memzero(&conn.handshake, sizeof(conn.handshake));
@@ -76,35 +91,35 @@ void Networker::close_connection(Connection& conn) {
     conn.reader = Packet{};
 }
 
-bool Networker::queue_frame(Connection& conn, PktCode code, PeerRequestID request,
-                            const void* body, size_t size) {
+bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
+                 const void* body, size_t size) {
     constexpr size_t WRITE_CAP = 16;
     if (!size || size > Packet::MAX_LEN || conn.writes.size() == WRITE_CAP) {
         return false;
     }
 
-    Packet packet(grab_buff(buffers_, size));
+    Packet packet(grab_buff(net.buffers_, size));
     if (!packet.buff_) {
         return false;
     }
     vec_write(packet.buff_, body, size);
     packet.set_len(size);
-    packet.set_key(identity_.pub);
+    packet.set_key(net.identity_.pub);
     packet.set_version(PEER_VERSION);
     packet.set_code(code);
     packet.set_too(ACTOR_P2P);
     packet.set_request_id(request);
 
     if (packet.encrypt_body(conn.tx) != 0 ||
-        (conn.writes.empty() && !watch(conn, EPOLL_CTL_MOD, true))) {
-        put_buff(buffers_, packet.buff_);
+        (conn.writes.empty() && !watch(net, conn, EPOLL_CTL_MOD, true))) {
+        put_buff(net.buffers_, packet.buff_);
         return false;
     }
     conn.writes.push_back(packet);
     return true;
 }
 
-bool Networker::finish_handshake(Connection& conn) {
+static bool finish_handshake(Networker& net, Connection& conn) {
     const Vec& body = *conn.reader.buff_;
     PktCode code;
     conn.reader.get_code(&code);
@@ -113,7 +128,7 @@ bool Networker::finish_handshake(Connection& conn) {
     }
 
     // The acceptor queues its reply under the static keys before installing the session keys.
-    if (!conn.initiator && !queue_frame(conn, ACTOR_P2P, 0, conn.handshake.pub.b, KEY_SIZE)) {
+    if (!conn.initiator && !queue_frame(net, conn, ACTOR_P2P, 0, conn.handshake.pub.b, KEY_SIZE)) {
         return false;
     }
     auto exchange = conn.initiator ? crypto_kx_client_session_keys : crypto_kx_server_session_keys;
@@ -123,7 +138,7 @@ bool Networker::finish_handshake(Connection& conn) {
     return conn.ready;
 }
 
-bool Networker::read_frame(Connection& conn) {
+bool read_frame(Networker& net, Connection& conn) {
     Packet& packet = conn.reader;
     while (true) {
         bool prefix = packet.prefix_cursor_ < Packet::PREFIX_LEN;
@@ -134,7 +149,7 @@ bool Networker::read_frame(Connection& conn) {
                 return false;
             }
             if (!packet.buff_) {
-                packet.buff_ = grab_buff(buffers_, size);
+                packet.buff_ = grab_buff(net.buffers_, size);
                 if (!packet.buff_) {
                     return false;
                 }
@@ -165,14 +180,14 @@ bool Networker::read_frame(Connection& conn) {
     bool valid = memcmp(sender.b, conn.remote.b, KEY_SIZE) == 0 &&
         destination == ACTOR_P2P && version == PEER_VERSION &&
         packet.decrypt_body(conn.rx) == 0 &&
-        (conn.ready ? dispatch_frame(conn) : finish_handshake(conn));
+        (conn.ready ? dispatch_frame(net, conn) : finish_handshake(net, conn));
 
-    put_buff(buffers_, packet.buff_);
+    put_buff(net.buffers_, packet.buff_);
     packet = Packet{};
     return valid;
 }
 
-bool Networker::write_frame(Connection& conn) {
+bool write_frame(Networker& net, Connection& conn) {
     if (conn.writes.empty()) {
         return true;
     }
@@ -195,9 +210,9 @@ bool Networker::write_frame(Connection& conn) {
         }
     }
 
-    put_buff(buffers_, packet.buff_);
+    put_buff(net.buffers_, packet.buff_);
     conn.writes.pop_front();
-    return !conn.writes.empty() || watch(conn, EPOLL_CTL_MOD, false);
+    return !conn.writes.empty() || watch(net, conn, EPOLL_CTL_MOD, false);
 }
 
 }

@@ -5,6 +5,8 @@
  */
 
 #include "networker.h"
+#include "storage.h"
+#include <algorithm>
 #include <sodium.h>
 #include <sys/epoll.h>
 
@@ -24,7 +26,7 @@ Networker::Networker(Actor& actor, const KeyPair& identity)
 Networker::~Networker() {
     for (Connection& conn : connections_) {
         if (conn.fd >= 0) {
-            close_connection(conn);
+            close_connection(*this, conn);
         }
         for (RequestContext& request : conn.requests) {
             if (request.handler != HandlerID::None) {
@@ -39,38 +41,28 @@ Networker::~Networker() {
     sodium_memzero(&identity_, sizeof(identity_));
 }
 
-bool Networker::ready(ConnID id) const {
-    return id && id < connections_.size() && connections_[id].ready;
-}
-
-bool Networker::watch(Connection& conn, int op, bool writable) {
-    EpollEvent event{
-        .events = static_cast<uint32_t>(writable ? EPOLLIN | EPOLLOUT : EPOLLIN),
-        .fd = conn.fd,
-        .tag = static_cast<uint32_t>(&conn - connections_.data()),
-    };
-    return ctl_epoll(&actor_, &event, op) == 0;
-}
-
-bool Networker::poll_once(int wait_ms) {
-    if (!events_ || !incoming_ || !outgoing_) {
+bool poll_once(Networker& net, int wait_ms) {
+    if (!net.events_ || !net.incoming_ || !net.outgoing_) {
         return false;
     }
-    poll_actor(&actor_, events_, incoming_, outgoing_, wait_ms);
-    if (events_->size < 0) {
+    if (net.outbox_.offers_per_turn && (wait_ms < 0 || wait_ms > 1000)) {
+        wait_ms = 1000; // An idle socket cannot wake the periodic outbox scan.
+    }
+    poll_actor(&net.actor_, net.events_, net.incoming_, net.outgoing_, wait_ms);
+    if (net.events_->size < 0) {
         return false;
     }
 
-    while (Msg* msg = consume_msg(incoming_)) {
-        if (!msg->is_wiped && msg->data && !msg_has_room(outgoing_, PRIORITY_CONT)) {
-            unconsume_msg(incoming_);
+    while (Msg* msg = consume_msg(net.incoming_)) {
+        if (!msg->is_wiped && msg->data && !msg_has_room(net.outgoing_, PRIORITY_CONT)) {
+            unconsume_msg(net.incoming_);
             break;
         }
-        receive_storage(*msg);
+        receive_storage(net, *msg);
     }
 
     const auto now = Clock::now();
-    for (Connection& conn : connections_) {
+    for (Connection& conn : net.connections_) {
         if (conn.fd < 0) {
             continue;
         }
@@ -83,27 +75,46 @@ bool Networker::poll_once(int wait_ms) {
     }
 
     // Level-triggered readiness lets each socket advance one frame per direction per pass.
-    for (int i = 0; i < events_->size; ++i) {
-        const auto& event = events_->events[i];
-        if (!event.tag || event.tag >= connections_.size()) {
+    for (int i = 0; i < net.events_->size; ++i) {
+        const auto& event = net.events_->events[i];
+        if (!event.tag || event.tag >= net.connections_.size()) {
             continue;
         }
-        Connection& conn = connections_[event.tag];
+        Connection& conn = net.connections_[event.tag];
         if (conn.fd != event.fd) {
             continue;
         }
         uint32_t flags = event.events;
-        if ((flags & EPOLLERR) || ((flags & EPOLLIN) && !read_frame(conn)) ||
-            ((flags & EPOLLOUT) && !write_frame(conn)) ||
+        if ((flags & EPOLLERR) || ((flags & EPOLLIN) && !read_frame(net, conn)) ||
+            ((flags & EPOLLOUT) && !write_frame(net, conn)) ||
             ((flags & EPOLLHUP) && !(flags & EPOLLIN))) {
-            close_connection(conn);
+            close_connection(net, conn);
         }
     }
 
-    if (incoming_->cursor_ || outgoing_->cursor_) {
-        update_actor(&actor_, &incoming_->cursor_, &outgoing_->cursor_);
+    if (net.outbox_.offers_per_turn) {
+        poll_outbox(net, now);
+    }
+    if (net.incoming_->cursor_ || net.outgoing_->cursor_) {
+        update_actor(&net.actor_, &net.incoming_->cursor_, &net.outgoing_->cursor_);
     }
     return true;
+}
+
+void bind_account(Networker& net, const Key& account, const Key& peer) {
+    auto route = std::find_if(net.account_peers_.begin(), net.account_peers_.end(),
+        [&](const AccountPeer& row) { return memcmp(row.account.b, account.b, KEY_SIZE) == 0; });
+    if (route == net.account_peers_.end()) {
+        net.account_peers_.push_back({account, peer});
+    } else {
+        route->peer = peer;
+    }
+}
+
+const Key* account_peer(const Networker& net, const Key& account) {
+    auto route = std::find_if(net.account_peers_.begin(), net.account_peers_.end(),
+        [&](const AccountPeer& row) { return memcmp(row.account.b, account.b, KEY_SIZE) == 0; });
+    return route == net.account_peers_.end() ? nullptr : &route->peer;
 }
 
 }

@@ -1,0 +1,158 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ *
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#include "outbox.h"
+#include "networker.h"
+#include "storage.h"
+#include "sz_common/crypto.h"
+#include <algorithm>
+#include <ctime>
+#include <span>
+
+namespace peer {
+
+constexpr size_t OUTBOX_PEER_LIMIT = 4;
+constexpr auto OUTBOX_SCAN_INTERVAL = std::chrono::seconds(1);
+constexpr auto OFFER_REPLY_TIMEOUT = std::chrono::seconds(10);
+constexpr uint64_t OFFER_RETRY_DELAY = 30;
+
+void enable_outbox(Networker& net, uint16_t offers_per_turn) {
+    net.outbox_.offers_per_turn = offers_per_turn ? offers_per_turn : 8;
+}
+
+static ConnID ready_peer(const Networker& net, const Key& key) {
+    for (ConnID id = 1; id < net.connections_.size(); ++id) {
+        const auto& conn = net.connections_[id];
+        if (conn.ready && memcmp(conn.remote.b, key.b, KEY_SIZE) == 0) {
+            return id;
+        }
+    }
+    return 0;
+}
+
+void poll_outbox(Networker& net, Clock::time_point now) {
+    Outbox& outbox = net.outbox_;
+    if (outbox.pulling) {
+        return;
+    }
+
+    auto page = std::span(outbox.page).first(outbox.count);
+    size_t in_flight = 0;
+    for (auto& offer : page) {
+        if (offer.phase == OutboxPhase::Sending && offer.reply.result != RequestResult::Pending) {
+            offer.phase = OutboxPhase::Update;
+        }
+        in_flight += offer.phase == OutboxPhase::Sending;
+    }
+
+    bool page_done = true;
+    for (auto& offer : page) {
+        page_done &= offer.phase == OutboxPhase::Done;
+        if (offer.phase == OutboxPhase::Queued && in_flight < OUTBOX_PEER_LIMIT) {
+            bool peer_busy = std::any_of(page.begin(), page.end(), [&](const OutboxOffer& other) {
+                return other.phase == OutboxPhase::Sending &&
+                    memcmp(other.peer.b, offer.peer.b, KEY_SIZE) == 0;
+            });
+            if (!peer_busy) {
+                ConnID conn = ready_peer(net, offer.peer);
+                offer.phase = OutboxPhase::Update;
+                if (conn && start_voucher_offer(net, conn, offer.entry.packet,
+                                                offer.entry.id.packet_hash,
+                                                offer.reply, now + OFFER_REPLY_TIMEOUT)) {
+                    offer.phase = OutboxPhase::Sending;
+                    ++in_flight;
+                }
+            }
+        }
+
+        if (offer.phase == OutboxPhase::Update) {
+            FSOutboxUpdate update{.id = offer.entry.id};
+            if (offer.reply.result != RequestResult::Complete ||
+                offer.reply.status == VOUCHER_OFFER_RETRY) {
+                time_t utc = time(nullptr);
+                if (utc < 0) {
+                    continue;
+                }
+                update.retry_at = static_cast<uint64_t>(utc) + OFFER_RETRY_DELAY;
+            }
+
+            // Outbox IDs follow the connection slots. Retain the page until FS commits the updates.
+            auto id = static_cast<ConnID>(OUTBOX_PULL_ID + 1 + (&offer - page.data()));
+            if (queue_storage(net, id, FS_OUTBOX_UPDATE, &update, sizeof(update))) {
+                offer.phase = OutboxPhase::Updating;
+            }
+        }
+    }
+
+    if (!page_done || now < outbox.next_pull) {
+        return;
+    }
+
+    bool next_owner = !outbox.more || outbox.remaining == 0;
+    size_t budget = next_owner ? outbox.offers_per_turn : outbox.remaining;
+    FSOutboxPull pull{
+        .after = outbox.cursor,
+        .limit = static_cast<uint8_t>(std::min<size_t>(budget, FS_OUTBOX_PAGE_CAP)),
+        .next_owner = next_owner,
+    };
+    if (queue_storage(net, OUTBOX_PULL_ID, FS_OUTBOX_PULL, &pull, sizeof(pull))) {
+        outbox.remaining = budget;
+        outbox.pulling = true;
+    }
+}
+
+void receive_outbox(Networker& net, const Msg& msg) {
+    Outbox& outbox = net.outbox_;
+    if (msg.id != OUTBOX_PULL_ID) {
+        size_t index = msg.id > OUTBOX_PULL_ID ? msg.id - OUTBOX_PULL_ID - 1 : outbox.count;
+        if (index < outbox.count && outbox.page[index].phase == OutboxPhase::Updating) {
+            // A failed update will leave the entry eligible on the next scan.
+            outbox.page[index].phase = OutboxPhase::Done;
+        }
+        return;
+    }
+    if (!outbox.pulling) {
+        return;
+    }
+
+    outbox.pulling = false;
+    outbox.count = 0;
+    outbox.more = false;
+    outbox.next_pull = Clock::now() + OUTBOX_SCAN_INTERVAL;
+
+    FSOutboxPage page;
+    if (msg.code != FS_OUTBOX_REPLY || !msg.data || msg.data->len < sizeof(page)) {
+        return;
+    }
+    memcpy(&page, msg.data->b, sizeof(page));
+    if (page.count > outbox.page.size() || page.count > outbox.remaining ||
+        msg.data->len != sizeof(page) + page.count * sizeof(FSOutboxEntry)) {
+        return;
+    }
+
+    const uint8_t* entry = msg.data->b + sizeof(page);
+    for (auto& offer : std::span(outbox.page).first(page.count)) {
+        offer = {};
+        memcpy(&offer.entry, entry, sizeof(offer.entry));
+        entry += sizeof(offer.entry);
+
+        VoucherSubmission voucher;
+        if (parse_voucher_submission(&voucher, offer.entry.packet, sizeof(offer.entry.packet)) > 0) {
+            if (const Key* peer = account_peer(net, voucher.voucher.recipient)) {
+                offer.peer = *peer;
+            }
+        }
+    }
+    outbox.cursor = page.next;
+    outbox.count = page.count;
+    outbox.remaining -= page.count;
+    outbox.more = page.more;
+    if (!key_is_zero(&page.next.owner)) {
+        outbox.next_pull = {};
+    }
+}
+
+}

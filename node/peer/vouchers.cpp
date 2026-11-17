@@ -4,41 +4,38 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "vouchers.h"
 #include "networker.h"
+#include "storage.h"
 #include "sz_common/hash.h"
 #include "sz_node/fs.h"
-#include <algorithm>
 #include <new>
 
 namespace peer {
 
-void Networker::bind_account(const Key& account, const Key& peer) {
-    auto route = std::find_if(account_peers_.begin(), account_peers_.end(),
-        [&](const AccountPeer& row) { return memcmp(row.account.b, account.b, KEY_SIZE) == 0; });
-    if (route == account_peers_.end()) {
-        account_peers_.push_back({account, peer});
-    } else {
-        route->peer = peer;
-    }
-}
-
-PeerRequestID Networker::offer_voucher(ConnID id, const VoucherSubmission& offer,
-                                       VoucherOffer& context, Clock::time_point deadline) {
+PeerRequestID offer_voucher(Networker& net, ConnID id, const VoucherSubmission& offer,
+                            VoucherOffer& context, Clock::time_point deadline) {
     uint8_t bytes[VOUCHER_SUBMISSION_SIZE];
     if (marshal_voucher_submission(bytes, &offer) != sizeof(bytes)) {
         return 0;
     }
-    auto request = start_request(id, HandlerID::SendVoucher, &context, deadline,
-                                 PEER_VOUCHER_OFFER, bytes, sizeof(bytes));
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, bytes, sizeof(bytes));
+    return start_voucher_offer(net, id, bytes, hash_finalize(&hasher), context, deadline);
+}
+
+PeerRequestID start_voucher_offer(Networker& net, ConnID id, const uint8_t* packet,
+                                  const HashT& hash, VoucherOffer& context,
+                                  Clock::time_point deadline) {
+    auto request = start_request(net, id, HandlerID::SendVoucher, &context, deadline,
+                                 PEER_VOUCHER_OFFER, packet, VOUCHER_SUBMISSION_SIZE);
     if (request) {
-        Hasher hasher = new_hasher();
-        hash_update(&hasher, bytes, sizeof(bytes));
-        context = {.hash = hash_finalize(&hasher)};
+        context = {.hash = hash};
     }
     return request;
 }
 
-Networker::FrameResult Networker::receive_voucher_reply(
+static FrameResult receive_voucher_reply(
     Networker&, Connection&, RequestContext& request, PktCode code, const Vec& body
 ) {
     auto& offer = *static_cast<VoucherOffer*>(request.context);
@@ -54,14 +51,14 @@ Networker::FrameResult Networker::receive_voucher_reply(
     return FrameResult::Done;
 }
 
-bool Networker::queue_voucher_reply(Connection& conn, PeerRequestID id,
-                                   VoucherOfferStatus status, const HashT& hash) {
+static bool queue_voucher_reply(Networker& net, Connection& conn, PeerRequestID id,
+                                VoucherOfferStatus status, const HashT& hash) {
     uint8_t bytes[VOUCHER_OFFER_REPLY_SIZE];
     marshal_voucher_offer_reply(bytes, status, &hash);
-    return queue_frame(conn, PEER_VOUCHER_OFFER_REPLY, id, bytes, sizeof(bytes));
+    return queue_frame(net, conn, PEER_VOUCHER_OFFER_REPLY, id, bytes, sizeof(bytes));
 }
 
-Networker::FrameResult Networker::receive_voucher(
+static FrameResult receive_voucher(
     Networker& net, Connection& conn, RequestContext& request, PktCode code, const Vec& body
 ) {
     if (code != PEER_VOUCHER_OFFER || body.len != VOUCHER_SUBMISSION_SIZE) {
@@ -78,17 +75,14 @@ Networker::FrameResult Networker::receive_voucher(
     VoucherOfferStatus status = VOUCHER_OFFER_DENIED;
     VoucherSubmission offer;
     if (parse_voucher_submission(&offer, body.b, body.len) > 0) {
-        auto route = std::find_if(net.account_peers_.begin(), net.account_peers_.end(),
-            [&](const AccountPeer& row) {
-                return memcmp(row.account.b, offer.voucher.sender.b, KEY_SIZE) == 0;
-            });
-        if (route == net.account_peers_.end()) {
+        const Key* peer = account_peer(net, offer.voucher.sender);
+        if (!peer) {
             status = VOUCHER_OFFER_RETRY;
-        } else if (memcmp(route->peer.b, conn.remote.b, KEY_SIZE) == 0) {
+        } else if (memcmp(peer->b, conn.remote.b, KEY_SIZE) == 0) {
             status = VOUCHER_OFFER_RETRY;
             auto* pending = new (std::nothrow) HashT(hash);
-            if (pending && net.submit_storage(conn, request, FS_VOUCHER_OFFER,
-                                               conn.remote.b, KEY_SIZE, body)) {
+            if (pending && submit_storage(net, conn, request, FS_VOUCHER_OFFER,
+                                          conn.remote.b, KEY_SIZE, body)) {
                 request.context = pending;
                 return FrameResult::Pending;
             }
@@ -96,18 +90,29 @@ Networker::FrameResult Networker::receive_voucher(
         }
     }
 
-    return net.queue_voucher_reply(conn, request.id, status, hash)
+    return queue_voucher_reply(net, conn, request.id, status, hash)
         ? FrameResult::Done : FrameResult::Invalid;
 }
 
-bool Networker::finish_voucher_admission(Networker& net, Connection& conn, RequestContext& request,
-                                        const Msg& msg) {
+static bool finish_voucher_admission(Networker& net, Connection& conn, RequestContext& request,
+                                     const Msg& msg) {
     const auto& hash = *static_cast<HashT*>(request.context);
     if (msg.code == FS_VOUCHER_OFFER_FAILED || !msg.data) {
-        return net.queue_voucher_reply(conn, request.id, VOUCHER_OFFER_RETRY, hash);
+        return queue_voucher_reply(net, conn, request.id, VOUCHER_OFFER_RETRY, hash);
     }
 
-    return net.queue_frame(conn, PEER_VOUCHER_OFFER_REPLY, request.id, msg.data->b, msg.data->len);
+    return queue_frame(net, conn, PEER_VOUCHER_OFFER_REPLY, request.id, msg.data->b, msg.data->len);
 }
+
+const Handler send_voucher_handler{
+    receive_voucher_reply,
+    [](void* context, RequestResult result) { static_cast<VoucherOffer*>(context)->result = result; },
+};
+
+const Handler receive_voucher_handler{
+    receive_voucher,
+    [](void* context, RequestResult) { delete static_cast<HashT*>(context); },
+    finish_voucher_admission,
+};
 
 }
