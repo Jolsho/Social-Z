@@ -144,7 +144,7 @@ static void check_outbox(const std::string& dir, const Key& owner,
         int result = mdb_get(txn, db->dbi_, &id, &stored);
         if (i == 1 || i == 2) { // DENIED and SAVED.
             assert(result == MDB_NOTFOUND);
-        } else { // RETRY, timeout, and disconnect preserve the offer with a retry time.
+        } else { // Missing route, timeout, and disconnect keep the offer queued.
             uint64_t retry_at;
             assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at));
             const auto* value = static_cast<const uint8_t*>(stored.mv_data);
@@ -199,6 +199,7 @@ int main() {
     }
     std::string client_dir = std::string(dir) + "/alice";
     std::string server_dir = std::string(dir) + "/bob";
+    std::string other_dir = std::string(dir) + "/other";
     assert(fs_enroll_account(client_dir.c_str(), "alice", &sender.pub) == FS_ACCOUNT_ENROLLED);
     assert(fs_enroll_account(client_dir.c_str(), "sister", &sister.pub) == FS_ACCOUNT_ENROLLED);
     assert(fs_enroll_account(server_dir.c_str(), "bob", &recipient.pub) == FS_ACCOUNT_ENROLLED);
@@ -216,16 +217,20 @@ int main() {
     config.id = ACTOR_FS;
     Actor* client_fs = new_actor(client_node, &config);
     Actor* server_fs = new_actor(server_node, &config);
+    Actor* other_fs = new_actor(other_node, &config);
     assert(client_actor && server_actor && other_actor && client_rpc && server_rpc &&
-           client_fs && server_fs);
+           client_fs && server_fs && other_fs);
 
     FSConfig client_storage{.concurrent_sessions = 4, .data_dir = client_dir.c_str()};
     FSConfig server_storage{.concurrent_sessions = 4, .data_dir = server_dir.c_str()};
+    FSConfig other_storage{.concurrent_sessions = 4, .data_dir = other_dir.c_str()};
     ActorThread* client_worker = start_fs(client_fs, &client_storage);
     ActorThread* server_worker = start_fs(server_fs, &server_storage);
-    assert(client_worker && server_worker);
+    ActorThread* other_worker = start_fs(other_fs, &other_storage);
+    assert(client_worker && server_worker && other_worker);
     std::thread client_router([&] { assert(run(client_node) == 0); });
     std::thread server_router([&] { assert(run(server_node) == 0); });
+    std::thread other_router([&] { assert(run(other_node) == 0); });
 
     HashT hashes[2];
     VoucherSubmission offer = prepare_offer(sender, recipient, hashes);
@@ -244,8 +249,6 @@ int main() {
         assert(client.start_server() == 0 && server.start_server() == 0 && other.start_server() == 0);
         add_route(client, server, recipient.pub);
         add_route(client, other, other_recipient.pub);
-        other.account_peers_.emplace(sender.pub, server_key.pub); // This peer will deny Alice.
-
         auto wait_until = [&](auto condition) {
             for (int pass = 0; pass < 500 && !condition(); ++pass) {
                 assert(client.poll_once(3) && server.poll_once(3) && other.poll_once(3));
@@ -254,15 +257,25 @@ int main() {
         };
 
         for (size_t i = 0; i < queued.size(); ++i) {
+            VoucherSubmission candidate = offer;
+            candidate.voucher.package_hash.b[0] = static_cast<uint8_t>(i);
             if (i == 1) {
-                server.account_peers_.emplace(sender.pub, server_key.pub); // DENIED.
-            } else if (i == 2) {
-                server.account_peers_.insert_or_assign(sender.pub, client_key.pub); // SAVED.
+                candidate.voucher.permission_hash.b[0] ^= 1; // FS denies this binding.
             }
-            offer.voucher.package_hash.b[0] = static_cast<uint8_t>(i);
-            queued[i] = queue_offer(client_rpc, sender, offer);
 
             auto& current = client.outbox_.offers[0];
+            if (i == 0) {
+                client.account_peers_.erase(recipient.pub);
+                queued[i] = queue_offer(client_rpc, sender, candidate);
+                wait_until([&] {
+                    return current.phase == OutboxPhase::Done &&
+                        hash_is_equal(&current.entry.id.packet_hash, &queued[i]);
+                });
+                client.account_peers_.emplace(recipient.pub, server_key.pub);
+                continue;
+            }
+
+            queued[i] = queue_offer(client_rpc, sender, candidate);
             wait_until([&] {
                 return client.outbox_.count == 1 && current.phase == OutboxPhase::AwaitingReply;
             });
@@ -363,9 +376,11 @@ int main() {
 
     stop(client_node);
     stop(server_node);
+    stop(other_node);
     client_router.join();
     server_router.join();
-    for (ActorThread* worker : {client_worker, server_worker}) {
+    other_router.join();
+    for (ActorThread* worker : {client_worker, server_worker, other_worker}) {
         wait_on_actor_thread(worker);
         delete worker;
     }

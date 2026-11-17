@@ -772,14 +772,19 @@ PROPOSED: NODE MIGRATION AND CLEANUP
     FS admission currently stores the authenticated forwarding node key and the full packet in LMDB.
     Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
     An individual offer and its reply can now travel over an authenticated peer connection.
-    The loopback test provides the forwarding account-to-peer binding explicitly.
+    The loopback test provides the recipient account-to-peer binding and trusted peer keys explicitly.
     P2P rotates through accounts. offers_per_turn controls the turn size and defaults to 8.
     During one account's turn, up to four peers can have an outstanding offer.
     A matching SAVED or DENIED removes it. RETRY, disconnects, and unavailable routes defer it.
-    Before forwarding to FS, bind the authenticated forwarding node to the voucher sender's home node.
-    Check that binding through the Ledger lookup used for peer delivery.
+    A valid offer can arrive through any authenticated peer allowed to connect.
+    The forwarding node and the signed package source key can identify different nodes.
     Share admission rules for same-node and cross-node delivery.
     Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
+
+    Deferred performance work.
+    BufferStore allocates exact sizes on a miss and only caches bucket-sized returns.
+    Profile allocation churn and retained memory under sustained voucher traffic before tuning buckets.
+    The new peer actor and FS both hash the incoming offer. Measure that work before changing the handoff.
 
     4. Redeem into the existing blob store.
     Define a bounded peer transfer tied to the accepted voucher and its signed source peer key.

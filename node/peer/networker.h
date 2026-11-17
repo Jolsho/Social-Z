@@ -7,6 +7,9 @@
 #pragma once
 #include "connection.h"
 #include "outbox.h"
+#include "sz_node/utils/key.hpp"
+#include <netinet/in.h>
+#include <unordered_map>
 #include <vector>
 
 namespace peer {
@@ -30,8 +33,11 @@ struct Networker {
     BufferStore* buffers_ = nullptr;
 
     KeyPair identity_;
+    int listener_ = -1;
     std::array<Connection, CONNECTION_CAP + 1> connections_{};
 
+    // A zero port means the key is trusted for inbound connections and has no dial address.
+    std::unordered_map<Key, sockaddr_in, KeyHash> peers_;
     std::vector<AccountPeer> account_peers_;
     Outbox outbox_;
 };

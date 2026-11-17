@@ -17,6 +17,8 @@ struct Connection {
     int fd = -1;
     bool initiator = false;
     bool ready = false;
+    bool connecting = false;
+    Clock::time_point handshake_deadline{};
     Key remote{};
     Key rx{}, tx{};
     ExchangeKeyPair handshake{};
@@ -28,6 +30,8 @@ struct Connection {
 
 // Takes ownership of a connected socket, even on failure.
 ConnID attach(Networker& net, int fd, const Key& remote, bool initiator);
+// The first handshake frame supplies the key to check against the trusted peer list.
+ConnID attach_incoming(Networker& net, int fd);
 bool ready(const Networker& net, ConnID id);
 void close_connection(Networker& net, Connection& conn);
 

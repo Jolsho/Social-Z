@@ -6,6 +6,7 @@
 
 #include "connection.h"
 #include "networker.h"
+#include "sockets.h"
 #include "sz_common/crypto.h"
 #include <algorithm>
 #include <cerrno>
@@ -32,7 +33,7 @@ static bool watch(Networker& net, Connection& conn, int op, bool writable) {
     return ctl_epoll(&net.actor_, &event, op) == 0;
 }
 
-ConnID attach(Networker& net, int fd, const Key& remote, bool initiator) {
+static ConnID attach_socket(Networker& net, int fd, const Key* remote, bool initiator) {
     if (fd < 0) {
         return 0;
     }
@@ -57,10 +58,11 @@ ConnID attach(Networker& net, int fd, const Key& remote, bool initiator) {
     Connection& conn = net.connections_[id];
     conn.fd = fd;
     conn.initiator = initiator;
-    conn.remote = remote;
+    conn.remote = remote ? *remote : Key{};
+    conn.handshake_deadline = Clock::now() + std::chrono::seconds(5);
     conn.requests = {};
     conn.next_generation = REQUEST_SLOTS;
-    if (auth_session_keys(&conn.rx, &conn.tx, &net.identity_, &remote, !initiator) != 0 ||
+    if ((remote && auth_session_keys(&conn.rx, &conn.tx, &net.identity_, remote, !initiator) != 0) ||
         crypto_kx_keypair(conn.handshake.pub.b, conn.handshake.priv.b) != 0 ||
         !watch(net, conn, EPOLL_CTL_ADD, false) ||
         (initiator && !queue_frame(net, conn, ACTOR_P2P, 0, conn.handshake.pub.b, KEY_SIZE))) {
@@ -68,6 +70,14 @@ ConnID attach(Networker& net, int fd, const Key& remote, bool initiator) {
         return 0;
     }
     return id;
+}
+
+ConnID attach(Networker& net, int fd, const Key& remote, bool initiator) {
+    return attach_socket(net, fd, &remote, initiator);
+}
+
+ConnID attach_incoming(Networker& net, int fd) {
+    return attach_socket(net, fd, nullptr, false);
 }
 
 void close_connection(Networker& net, Connection& conn) {
@@ -87,6 +97,7 @@ void close_connection(Networker& net, Connection& conn) {
     sodium_memzero(&conn.handshake, sizeof(conn.handshake));
     conn.fd = -1;
     conn.ready = false;
+    conn.connecting = false;
     conn.writes.clear();
     conn.reader = Packet{};
 }
@@ -119,6 +130,23 @@ bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID r
     return true;
 }
 
+static bool authenticate_frame(Networker& net, Connection& conn, Packet& packet) {
+    Key sender;
+    packet.get_key(&sender);
+    if (key_is_zero(&conn.remote)) {
+        // An accepted TCP socket proves its peer's identity with its first frame.
+        if (!trusted_peer(net, sender) ||
+            auth_session_keys(&conn.rx, &conn.tx, &net.identity_, &sender, true) != 0 ||
+            packet.decrypt_body(conn.rx) != 0) {
+            return false;
+        }
+        conn.remote = sender;
+        return true;
+    }
+
+    return memcmp(sender.b, conn.remote.b, KEY_SIZE) == 0 && packet.decrypt_body(conn.rx) == 0;
+}
+
 static bool finish_handshake(Networker& net, Connection& conn) {
     const Vec& body = *conn.reader.buff_;
     PktCode code;
@@ -145,7 +173,7 @@ bool read_frame(Networker& net, Connection& conn) {
         uint64_t size = Packet::PREFIX_LEN;
         if (!prefix) {
             packet.get_len(&size);
-            if (!size || size > Packet::MAX_LEN) {
+            if (!size || size > Packet::MAX_LEN || (!conn.ready && size != KEY_SIZE)) {
                 return false;
             }
             if (!packet.buff_) {
@@ -171,15 +199,12 @@ bool read_frame(Networker& net, Connection& conn) {
         }
     }
 
-    Key sender;
     Actors destination;
     uint64_t version;
-    packet.get_key(&sender);
     packet.get_too(&destination);
     packet.get_version(&version);
-    bool valid = memcmp(sender.b, conn.remote.b, KEY_SIZE) == 0 &&
-        destination == ACTOR_P2P && version == PEER_VERSION &&
-        packet.decrypt_body(conn.rx) == 0 &&
+    bool valid = destination == ACTOR_P2P && version == PEER_VERSION &&
+        authenticate_frame(net, conn, packet) &&
         (conn.ready ? dispatch_frame(net, conn) : finish_handshake(net, conn));
 
     put_buff(net.buffers_, packet.buff_);
@@ -188,6 +213,14 @@ bool read_frame(Networker& net, Connection& conn) {
 }
 
 bool write_frame(Networker& net, Connection& conn) {
+    if (conn.connecting) {
+        int error;
+        socklen_t size = sizeof(error);
+        if (getsockopt(conn.fd, SOL_SOCKET, SO_ERROR, &error, &size) != 0 || error != 0) {
+            return false;
+        }
+        conn.connecting = false;
+    }
     if (conn.writes.empty()) {
         return true;
     }

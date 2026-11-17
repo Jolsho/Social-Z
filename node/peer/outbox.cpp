@@ -6,6 +6,7 @@
 
 #include "outbox.h"
 #include "networker.h"
+#include "sockets.h"
 #include "storage.h"
 #include "sz_common/crypto.h"
 #include <algorithm>
@@ -23,16 +24,6 @@ void enable_outbox(Networker& net, uint16_t offers_per_turn) {
     net.outbox_.offers_per_turn = offers_per_turn ? offers_per_turn : 8;
 }
 
-static ConnID ready_peer(const Networker& net, const Key& key) {
-    for (ConnID id = 1; id < net.connections_.size(); ++id) {
-        const auto& conn = net.connections_[id];
-        if (conn.ready && memcmp(conn.remote.b, key.b, KEY_SIZE) == 0) {
-            return id;
-        }
-    }
-    return 0;
-}
-
 void poll_outbox(Networker& net, Clock::time_point now) {
     Outbox& outbox = net.outbox_;
     if (outbox.pulling) {
@@ -42,10 +33,16 @@ void poll_outbox(Networker& net, Clock::time_point now) {
     auto page = std::span(outbox.page).first(outbox.count);
     size_t in_flight = 0;
     for (auto& offer : page) {
-        if (offer.phase == OutboxPhase::Sending && offer.reply.result != RequestResult::Pending) {
+        if (offer.phase == OutboxPhase::Connecting) {
+            const Connection& conn = net.connections_[offer.connection];
+            if (conn.fd < 0 || memcmp(conn.remote.b, offer.peer.b, KEY_SIZE) != 0) {
+                offer.phase = OutboxPhase::Update;
+            }
+        } else if (offer.phase == OutboxPhase::Sending &&
+                   offer.reply.result != RequestResult::Pending) {
             offer.phase = OutboxPhase::Update;
         }
-        in_flight += offer.phase == OutboxPhase::Sending;
+        in_flight += offer.phase == OutboxPhase::Connecting || offer.phase == OutboxPhase::Sending;
     }
 
     bool page_done = true;
@@ -53,18 +50,30 @@ void poll_outbox(Networker& net, Clock::time_point now) {
         page_done &= offer.phase == OutboxPhase::Done;
         if (offer.phase == OutboxPhase::Queued && in_flight < OUTBOX_PEER_LIMIT) {
             bool peer_busy = std::any_of(page.begin(), page.end(), [&](const OutboxOffer& other) {
-                return other.phase == OutboxPhase::Sending &&
+                return (other.phase == OutboxPhase::Connecting ||
+                        other.phase == OutboxPhase::Sending) &&
                     memcmp(other.peer.b, offer.peer.b, KEY_SIZE) == 0;
             });
             if (!peer_busy) {
-                ConnID conn = ready_peer(net, offer.peer);
-                offer.phase = OutboxPhase::Update;
-                if (conn && start_voucher_offer(net, conn, offer.entry.packet,
-                                                offer.entry.id.packet_hash,
-                                                offer.reply, now + OFFER_REPLY_TIMEOUT)) {
-                    offer.phase = OutboxPhase::Sending;
+                offer.connection = connect_peer(net, offer.peer);
+                if (offer.connection) {
+                    offer.phase = OutboxPhase::Connecting;
                     ++in_flight;
+                } else {
+                    offer.phase = OutboxPhase::Update;
                 }
+            }
+        }
+
+        // Connection setup occupies a peer slot. The offer timeout starts after the handshake.
+        if (offer.phase == OutboxPhase::Connecting && ready(net, offer.connection)) {
+            if (start_voucher_offer(net, offer.connection, offer.entry.packet,
+                                    offer.entry.id.packet_hash, offer.reply,
+                                    now + OFFER_REPLY_TIMEOUT)) {
+                offer.phase = OutboxPhase::Sending;
+            } else {
+                offer.phase = OutboxPhase::Update;
+                --in_flight;
             }
         }
 

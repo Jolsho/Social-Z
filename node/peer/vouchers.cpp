@@ -72,25 +72,16 @@ static FrameResult receive_voucher(
     hash_update(&hasher, body.b, body.len);
     HashT hash = hash_finalize(&hasher);
 
-    VoucherOfferStatus status = VOUCHER_OFFER_DENIED;
-    VoucherSubmission offer;
-    if (parse_voucher_submission(&offer, body.b, body.len) > 0) {
-        const Key* peer = account_peer(net, offer.voucher.sender);
-        if (!peer) {
-            status = VOUCHER_OFFER_RETRY;
-        } else if (memcmp(peer->b, conn.remote.b, KEY_SIZE) == 0) {
-            status = VOUCHER_OFFER_RETRY;
-            auto* pending = new (std::nothrow) HashT(hash);
-            if (pending && submit_storage(net, conn, request, FS_VOUCHER_OFFER,
-                                          conn.remote.b, KEY_SIZE, body)) {
-                request.context = pending;
-                return FrameResult::Pending;
-            }
-            delete pending;
-        }
+    // FS checks the signed offer and the recipient's registered permissions.
+    auto* pending = new (std::nothrow) HashT(hash);
+    if (pending && submit_storage(net, conn, request, FS_VOUCHER_OFFER,
+                                  conn.remote.b, KEY_SIZE, body)) {
+        request.context = pending;
+        return FrameResult::Pending;
     }
+    delete pending;
 
-    return queue_voucher_reply(net, conn, request.id, status, hash)
+    return queue_voucher_reply(net, conn, request.id, VOUCHER_OFFER_RETRY, hash)
         ? FrameResult::Done : FrameResult::Invalid;
 }
 

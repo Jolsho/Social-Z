@@ -5,6 +5,7 @@
  */
 
 #include "networker.h"
+#include "sockets.h"
 #include "sz_common/crypto.h"
 #include <cassert>
 #include <memory>
@@ -68,6 +69,24 @@ int main() {
     assert(shutdown(sockets[1], SHUT_RDWR) == 0);
     pump_until([&] { return disconnected.result == RequestResult::Disconnected; });
     assert(!peer::ready(alice, alice_id));
+    pump_until([&] { return !peer::ready(bob, bob_id); });
+
+    uint16_t port = 0;
+    assert(peer::listen_loopback(bob, port));
+    assert(peer::set_peer_address(alice, bob_key.pub, "127.0.0.1", port));
+    peer::trust_peer(alice, bob_key.pub);
+
+    // An address lets Alice dial Bob. Bob still needs Alice's trusted key to accept her.
+    alice_id = peer::connect_peer(alice, bob_key.pub);
+    assert(alice_id);
+    pump_until([&] { return alice.connections_[alice_id].fd < 0; });
+    assert(!peer::ready(bob, bob_id));
+
+    peer::trust_peer(bob, alice_key.pub);
+    alice_id = peer::connect_peer(alice, bob_key.pub);
+    assert(alice_id && peer::connect_peer(alice, bob_key.pub) == alice_id);
+    pump_until([&] { return peer::ready(alice, alice_id); });
+    assert(peer::ready(bob, bob_id));
 
 #ifdef SZ_PEER_TEST_FS
     test_peer_vouchers();

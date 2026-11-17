@@ -13,13 +13,14 @@ namespace peer {
 
 constexpr ConnID OUTBOX_PULL_ID = CONNECTION_CAP * REQUEST_SLOTS + 1;
 
-enum class OutboxPhase { Queued, Sending, Update, Updating, Done };
+enum class OutboxPhase { Queued, Connecting, Sending, Update, Updating, Done };
 
 struct OutboxOffer {
     FSOutboxEntry entry;
     Key peer;
     VoucherOffer reply;
     OutboxPhase phase;
+    ConnID connection = 0;
 };
 
 struct Outbox {

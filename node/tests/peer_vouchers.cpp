@@ -5,6 +5,7 @@
  */
 
 #include "networker.h"
+#include "sockets.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include "sz_common/requests/requests.h"
@@ -123,11 +124,30 @@ static void check_outbox(const std::string& dir, const Key& owner,
     close_lmdb(db);
 }
 
+static void check_incoming_offer(const char* dir, const Key& recipient, const HashT& hash,
+                                 const Key& forwarder, const Key& source) {
+    LMDB* db = new_lmdb((std::string(dir) + "/fs/lmdb").c_str(), 0);
+    assert(db);
+    MDB_txn* txn = start_rd_txn(db);
+    uint8_t key[1 + KEY_SIZE + HASH_SIZE] = {'I'};
+    memcpy(key + 1, recipient.b, KEY_SIZE);
+    memcpy(key + 1 + KEY_SIZE, hash.b, HASH_SIZE);
+    MDB_val id{sizeof(key), key}, stored;
+    assert(mdb_get(txn, db->dbi_, &id, &stored) == 0 && stored.mv_size == FS_VOUCHER_OFFER_SIZE);
+    const auto* packet = static_cast<const uint8_t*>(stored.mv_data);
+    assert(memcmp(packet, forwarder.b, KEY_SIZE) == 0);
+    VoucherSubmission saved;
+    assert(parse_voucher_submission(&saved, packet + KEY_SIZE, VOUCHER_SUBMISSION_SIZE) > 0);
+    assert(memcmp(saved.voucher.source_peer_key.b, source.b, KEY_SIZE) == 0);
+    mdb_txn_abort(txn);
+    close_lmdb(db);
+}
+
 void test_peer_vouchers() {
     char dir[] = "/tmp/sz-peer-vouchers-XXXXXX";
     assert(mkdtemp(dir));
-    KeyPair alice_key, bob_key, sender, recipient;
-    for (KeyPair* key : {&alice_key, &bob_key, &sender, &recipient}) {
+    KeyPair alice_key, bob_key, source_peer, sender, recipient;
+    for (KeyPair* key : {&alice_key, &bob_key, &source_peer, &sender, &recipient}) {
         assert(new_keypair(key) == 0);
     }
     assert(fs_enroll_account(dir, "bob", &recipient.pub) == FS_ACCOUNT_ENROLLED);
@@ -169,7 +189,7 @@ void test_peer_vouchers() {
 
     offer.voucher.sender = sender.pub;
     offer.voucher.recipient = recipient.pub;
-    offer.voucher.source_peer_key = alice_key.pub;
+    offer.voucher.source_peer_key = source_peer.pub;
     offer.voucher.package_size = 1024;
     offer.voucher.expires_at = time(nullptr) + 60;
     offer.voucher.permission_hash = hashes[1];
@@ -179,7 +199,7 @@ void test_peer_vouchers() {
     std::array<HashT, 3> queued;
     time_t started = time(nullptr);
     {
-        peer::VoucherOffer missing_route, wrong_peer, saved, denied;
+        peer::VoucherOffer without_home_binding, saved, denied;
         peer::Ping ping{13};
         peer::Networker alice(*alice_actor, alice_key), bob(*bob_actor, bob_key);
         int sockets[2];
@@ -197,16 +217,12 @@ void test_peer_vouchers() {
         using peer::RequestResult;
         pump_until([&] { return peer::ready(alice, a) && peer::ready(bob, b); });
         const auto deadline = peer::Clock::now() + std::chrono::seconds(3);
-        assert(peer::offer_voucher(alice, a, offer, missing_route, deadline));
-        pump_until([&] { return missing_route.result == RequestResult::Complete; });
-        assert(missing_route.status == VOUCHER_OFFER_RETRY);
+        assert(peer::offer_voucher(alice, a, offer, without_home_binding, deadline));
+        pump_until([&] { return without_home_binding.result == RequestResult::Complete; });
+        assert(without_home_binding.status == VOUCHER_OFFER_SAVED);
 
-        peer::bind_account(bob, sender.pub, bob_key.pub);
-        assert(peer::offer_voucher(alice, a, offer, wrong_peer, deadline));
-        pump_until([&] { return wrong_peer.result == RequestResult::Complete; });
-        assert(wrong_peer.status == VOUCHER_OFFER_DENIED);
-
-        peer::bind_account(bob, sender.pub, alice_key.pub);
+        // Bob knows a different home peer for Alice. Her signed offer still arrives here.
+        peer::bind_account(bob, sender.pub, source_peer.pub);
         VoucherSubmission invalid = offer;
         invalid.voucher.signature.b[0] ^= 1;
         auto saved_id = peer::offer_voucher(alice, a, offer, saved, deadline);
@@ -219,15 +235,23 @@ void test_peer_vouchers() {
         });
         assert(saved.status == VOUCHER_OFFER_SAVED && denied.status == VOUCHER_OFFER_DENIED);
 
-        // This destination has no attached peer. Its offer stays durable.
+        peer::close_connection(alice, alice.connections_[a]);
+        pump_until([&] { return !peer::ready(bob, b); });
+        uint16_t port = 0;
+        assert(peer::listen_loopback(bob, port));
+        peer::trust_peer(bob, alice_key.pub);
+        assert(peer::set_peer_address(alice, bob_key.pub, "127.0.0.1", port));
+
+        // Use a fresh package hash so the TCP exchange must save a new record on Bob.
+        offer.voucher.package_hash.b[0] = 1;
+        HashT hash = hash_voucher(&offer.voucher);
+        assert(sign_hash(&sender.priv, &offer.voucher.signature, &hash) == 0);
         VoucherSubmission unrouted = offer;
         unrouted.voucher.recipient = sender.pub;
         queued = queue_offers(*alice_rpc, sender, {offer, invalid, unrouted});
         peer::bind_account(alice, recipient.pub, bob_key.pub);
         peer::enable_outbox(alice);
-        for (int pass = 0; pass < 120; ++pass) {
-            assert(peer::poll_once(alice, 3) && peer::poll_once(bob, 3));
-        }
+        pump_until([&] { return alice.outbox_.next_pull > peer::Clock::now(); });
     }
     stop(node);
     stop(alice_node);
@@ -238,6 +262,7 @@ void test_peer_vouchers() {
     delete worker;
     delete alice_worker;
     check_outbox(alice_dir, sender.pub, queued, started);
+    check_incoming_offer(dir, recipient.pub, queued[0], alice_key.pub, source_peer.pub);
     delete_sz(alice_node);
     delete_sz(node);
     std::filesystem::remove_all(dir);

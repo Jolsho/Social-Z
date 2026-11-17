@@ -5,10 +5,12 @@
  */
 
 #include "networker.h"
+#include "sockets.h"
 #include "storage.h"
 #include <algorithm>
 #include <sodium.h>
 #include <sys/epoll.h>
+#include <unistd.h>
 
 namespace peer {
 
@@ -24,6 +26,9 @@ Networker::Networker(Actor& actor, const KeyPair& identity)
 }
 
 Networker::~Networker() {
+    if (listener_ >= 0) {
+        close(listener_);
+    }
     for (Connection& conn : connections_) {
         if (conn.fd >= 0) {
             close_connection(*this, conn);
@@ -45,8 +50,8 @@ bool poll_once(Networker& net, int wait_ms) {
     if (!net.events_ || !net.incoming_ || !net.outgoing_) {
         return false;
     }
-    if (net.outbox_.offers_per_turn && (wait_ms < 0 || wait_ms > 1000)) {
-        wait_ms = 1000; // An idle socket cannot wake the periodic outbox scan.
+    if (wait_ms < 0 || wait_ms > 1000) {
+        wait_ms = 1000; // Service handshake deadlines and outbox scans on idle sockets.
     }
     poll_actor(&net.actor_, net.events_, net.incoming_, net.outgoing_, wait_ms);
     if (net.events_->size < 0) {
@@ -66,6 +71,10 @@ bool poll_once(Networker& net, int wait_ms) {
         if (conn.fd < 0) {
             continue;
         }
+        if (!conn.ready && conn.handshake_deadline <= now) {
+            close_connection(net, conn);
+            continue;
+        }
         for (RequestContext& request : conn.requests) {
             if (request.handler != HandlerID::None && !request.waiting_for_storage &&
                 request.deadline != Clock::time_point{} && request.deadline <= now) {
@@ -77,6 +86,10 @@ bool poll_once(Networker& net, int wait_ms) {
     // Level-triggered readiness lets each socket advance one frame per direction per pass.
     for (int i = 0; i < net.events_->size; ++i) {
         const auto& event = net.events_->events[i];
+        if (event.fd == net.listener_) {
+            accept_peer(net);
+            continue;
+        }
         if (!event.tag || event.tag >= net.connections_.size()) {
             continue;
         }

@@ -38,39 +38,29 @@ Error P2P::handle_voucher_packet(Connection& conn, PktCode code) {
         return {-1, conn.id_, E_MALFORMED, conn.keys_.remote_auth_, "Invalid voucher offer size"};
     }
 
-    VoucherOfferStatus status = VOUCHER_OFFER_DENIED;
-    VoucherSubmission offer;
-    if (parse_voucher_submission(&offer, packet.b, packet.len) > 0) {
-        auto forwarding = account_peers_.find(offer.voucher.sender);
-        if (forwarding == account_peers_.end()) {
-            status = VOUCHER_OFFER_RETRY;
-        } else if (forwarding->second == conn.keys_.remote_auth_) {
-            status = VOUCHER_OFFER_RETRY;
-            if (!conn.admitting_offer_ && msg_has_room(free_out_msgs_, PRIORITY_WORK)) {
-                Vec* body = grab_buff(buffers_, FS_VOUCHER_OFFER_SIZE);
-                if (body) {
-                    // Storage receives the authenticated forwarding peer alongside the signed offer.
-                    vec_write(body, conn.keys_.remote_auth_.b, KEY_SIZE);
-                    vec_write(body, packet.b, packet.len);
-                    *consume_msg(free_out_msgs_) = Msg{
-                        .too = ACTOR_FS, .from = ACTOR_P2P, .reliable = true,
-                        .id = conn.id_, .code = FS_VOUCHER_OFFER, .priority = PRIORITY_WORK,
-                        .data = body,
-                    };
-                    conn.admitting_offer_ = request_id;
-                    return ESUCCESS;
-                }
-            }
+    if (!conn.admitting_offer_ && msg_has_room(free_out_msgs_, PRIORITY_WORK)) {
+        Vec* body = grab_buff(buffers_, FS_VOUCHER_OFFER_SIZE);
+        if (body) {
+            // Storage receives the authenticated forwarding peer alongside the signed offer.
+            vec_write(body, conn.keys_.remote_auth_.b, KEY_SIZE);
+            vec_write(body, packet.b, packet.len);
+            *consume_msg(free_out_msgs_) = Msg{
+                .too = ACTOR_FS, .from = ACTOR_P2P, .reliable = true,
+                .id = conn.id_, .code = FS_VOUCHER_OFFER, .priority = PRIORITY_WORK,
+                .data = body,
+            };
+            conn.admitting_offer_ = request_id;
+            return ESUCCESS;
         }
     }
 
-    // Unavailable forwarding information or storage capacity can be retried.
+    // Busy admission and temporary storage capacity can be retried.
     Hasher hasher = new_hasher();
     hash_update(&hasher, packet.b, packet.len);
     HashT hash = hash_finalize(&hasher);
     Vec* reply = grab_buff(buffers_, VOUCHER_OFFER_REPLY_SIZE);
     if (reply) {
-        vec_grow_by(reply, marshal_voucher_offer_reply(reply->b, status, &hash));
+        vec_grow_by(reply, marshal_voucher_offer_reply(reply->b, VOUCHER_OFFER_RETRY, &hash));
         Msg msg{.too = ACTOR_P2P, .from = ACTOR_P2P,
                 .code = PEER_VOUCHER_OFFER_REPLY, .data = reply};
         if (queue_peer_packet(conn.id_, msg, request_id)) {
