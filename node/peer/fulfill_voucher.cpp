@@ -50,7 +50,7 @@ static FrameResult begin_voucher_fulfillment(
 
     // FS verifies the signed voucher before opening the sender's package.
     auto* transfer = new (std::nothrow) VoucherFulfillment{voucher.expires_at};
-    if (transfer && submit_storage(net, conn, request, FS_VOUCHER_REDEEM, nullptr, 0, body)) {
+    if (transfer && submit_storage(net, conn, request, FS_VOUCHER_REDEEM, nullptr, 0, &body)) {
         request.context = transfer;
         request.deadline = Clock::now() + TRANSFER_TIMEOUT;
         return FrameResult::Pending;
@@ -109,7 +109,7 @@ static void poll_voucher_fulfillment(Networker& net, Connection& conn, RequestCo
 
     // A late reply after disconnect still transfers its buffer back with the abort.
     int code = conn.fd >= 0 ? FS_BLOB_NEXT : FS_BLOB_ABORT;
-    if (return_storage_chunk(net, conn, request, code, transfer.chunk)) {
+    if (submit_storage_buffer(net, conn, request, code, transfer.chunk)) {
         transfer.queued = transfer.sent = false;
         if (code == FS_BLOB_ABORT || transfer.final_chunk) {
             request.deadline = {};

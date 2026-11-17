@@ -5,7 +5,9 @@
 
 #include "blob_store.h"
 #include "accounts.h"
+#include "vouchers.h"
 #include "sz_common/crypto.h"
+#include "sz_node/utils/db.h"
 #include <sodium/utils.h>
 #include <algorithm>
 #include <cerrno>
@@ -248,6 +250,40 @@ static int open_blob_reader(BlobStore& store, BlobSessionID id, const char* loca
     return 1;
 }
 
+static bool stage_blob_put(BlobStore& store, BufferStore* buffers, BlobSessionID id,
+                           const BlobRequest& blob, const std::array<char, 2 * HASH_SIZE + 1>& locator) {
+    uint64_t size = blob.ciphertext_size;
+    // The stored file includes its hash prefix. Keep the total representable by off_t.
+    if (size > store.max_put_bytes ||
+        size > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - HASH_SIZE ||
+        store.sessions.size() >= store.session_limit ||
+        store.stored_bytes > store.byte_limit ||
+        store.reserved_bytes > store.byte_limit - store.stored_bytes ||
+        HASH_SIZE + size > store.byte_limit - store.stored_bytes - store.reserved_bytes) {
+        return false;
+    }
+
+    std::string stage = store.root + "/.upload-XXXXXX";
+    BlobSession& session = store.sessions.try_emplace(id).first->second;
+    session.kind = REQUEST_BLOB_PUT;
+    session.size = size;
+    session.locator = locator;
+    session.hash = blob.ciphertext_hash;
+    session.hasher = new_hasher();
+    session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+    store.reserved_bytes += HASH_SIZE + size;
+
+    session.fd = mkostemp(stage.data(), O_CLOEXEC);
+    if (session.fd >= 0) {
+        session.staging_path = std::move(stage);
+        if (write_all(session.fd, session.hash.b, HASH_SIZE)) {
+            return true;
+        }
+    }
+    close_blob(store, buffers, id);
+    return false;
+}
+
 static std::optional<BlobReply> begin_blob(
     BlobStore& store, const LocalAccounts& locals,
     BufferStore* buffers, const Msg& msg, BlobSessionID id) {
@@ -298,35 +334,9 @@ static std::optional<BlobReply> begin_blob(
     }
 
     if (request.kind == REQUEST_BLOB_PUT) {
-        uint64_t size = blob.ciphertext_size;
-        // The stored file includes its hash prefix. Keep the total representable by off_t.
-        if (size > store.max_put_bytes ||
-            size > static_cast<uint64_t>(std::numeric_limits<off_t>::max()) - HASH_SIZE ||
-            store.sessions.size() >= store.session_limit ||
-            store.stored_bytes > store.byte_limit ||
-            store.reserved_bytes > store.byte_limit - store.stored_bytes ||
-            HASH_SIZE + size > store.byte_limit - store.stored_bytes - store.reserved_bytes) {
-            return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+        if (stage_blob_put(store, buffers, id, blob, locator)) {
+            return std::nullopt;
         }
-
-        std::string stage = store.root + "/.upload-XXXXXX";
-        BlobSession& session = store.sessions.try_emplace(id).first->second;
-        session.kind = REQUEST_BLOB_PUT;
-        session.size = size;
-        session.locator = locator;
-        session.hash = blob.ciphertext_hash;
-        session.hasher = new_hasher();
-        session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
-        store.reserved_bytes += HASH_SIZE + size;
-
-        session.fd = mkostemp(stage.data(), O_CLOEXEC);
-        if (session.fd >= 0) {
-            session.staging_path = std::move(stage);
-            if (write_all(session.fd, session.hash.b, HASH_SIZE)) {
-                return std::nullopt;
-            }
-        }
-        close_blob(store, buffers, id);
         return blob_put_reply(buffers, BLOB_PUT_REJECTED);
     }
 
@@ -424,16 +434,67 @@ static BlobReply begin_voucher_read(
     return start_blob_read(store, buffers, id, session);
 }
 
-static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
-                                 BlobSessionID id, BlobSession& session) {
+static bool voucher_expired(uint64_t expires_at) {
+    time_t now = time(nullptr);
+    return now < 0 || expires_at <= static_cast<uint64_t>(now);
+}
+
+static BlobReply begin_voucher_put(BlobStore& store, const LocalAccounts& locals, LMDB* db,
+                                   BufferStore* buffers, const Msg& msg, BlobSessionID id) {
+    if (!msg.id || !msg.data || !msg.data->b || msg.data->len != sizeof(FSVoucherID) ||
+        msg.data->len > msg.data->cap || store.sessions.contains(id)) {
+        return {FS_BLOB_FAILED};
+    }
+    FSVoucherID delivery;
+    memcpy(&delivery, msg.data->b, sizeof(delivery));
+    Voucher voucher;
+    int status = load_admitted_voucher(db, delivery, voucher);
+    if (status != 0) {
+        return {status == MDB_NOTFOUND ? FS_BLOB_DENIED : FS_BLOB_FAILED};
+    }
+    if (!locals.by_key.contains(delivery.recipient) || voucher_expired(voucher.expires_at)) {
+        return {FS_BLOB_DENIED};
+    }
+
+    HashT hash;
+    blob_locator(&hash, &voucher.package_hash, &delivery.recipient);
+    std::array<char, 2 * HASH_SIZE + 1> locator;
+    sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
+
+    BlobRequest blob{.ciphertext_hash = voucher.package_hash, .ciphertext_size = voucher.package_size};
+    Vec* reply = grab_buff(buffers, VOUCHER_SIZE);
+    if (!reply || !stage_blob_put(store, buffers, id, blob, locator)) {
+        put_buff(buffers, reply);
+        return {FS_BLOB_FAILED};
+    }
+    store.sessions.at(id).voucher_write = delivery;
+    vec_grow_by(reply, marshal_voucher(reply->b, &voucher));
+    return {FS_VOUCHER_STAGED, reply};
+}
+
+static bool append_blob_bytes(BlobSession& session, const Vec* data) {
+    if (!data || !data->b || !data->len || data->len > data->cap ||
+        data->len > session.size - session.transferred ||
+        !write_all(session.fd, data->b, data->len)) {
+        return false;
+    }
+    hash_update(&session.hasher, data->b, data->len);
+    session.transferred += data->len;
+    session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
+    return true;
+}
+
+static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers, BlobSessionID id,
+                                 BlobSession& session, uint64_t expires_at = 0) {
+    bool voucher = session.voucher_write.has_value();
     HashT hash = hash_finalize(&session.hasher);
     struct stat previous;
     int found = stat_blob(store.dir_fd, session.locator.data(), previous);
     if (session.transferred != session.size || !hash_is_equal(&hash, &session.hash) ||
-        found < 0 || fsync(session.fd) != 0 ||
+        found < 0 || fsync(session.fd) != 0 || (voucher && voucher_expired(expires_at)) ||
         renameat(AT_FDCWD, session.staging_path.c_str(), store.dir_fd, session.locator.data()) != 0) {
         close_blob(store, buffers, id);
-        return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+        return voucher ? BlobReply{FS_BLOB_FAILED} : blob_put_reply(buffers, BLOB_PUT_REJECTED);
     }
 
     session.staging_path.clear();
@@ -444,13 +505,13 @@ static BlobReply finish_blob_put(BlobStore& store, BufferStore* buffers,
     close_blob(store, buffers, id);
     // Rename already published the file. A failed directory sync cannot promise rejection.
     if (fsync(store.dir_fd) == 0) {
-        return blob_put_reply(buffers, BLOB_PUT_STORED);
+        return voucher ? BlobReply{FS_VOUCHER_STORED} : blob_put_reply(buffers, BLOB_PUT_STORED);
     }
     return {FS_BLOB_FAILED};
 }
 
 std::optional<BlobReply> handle_blob_message(
-    BlobStore& store, const LocalAccounts& locals,
+    BlobStore& store, const LocalAccounts& locals, LMDB* db,
     BufferStore* buffers, Msg& msg) {
     BlobSessionID id = (static_cast<BlobSessionID>(msg.from) << 16) | msg.id;
     if (msg.code == FS_BLOB_REQUEST) {
@@ -458,6 +519,9 @@ std::optional<BlobReply> handle_blob_message(
     }
     if (msg.code == FS_VOUCHER_REDEEM) {
         return begin_voucher_read(store, locals, buffers, msg, id);
+    }
+    if (msg.code == FS_VOUCHER_STAGE) {
+        return begin_voucher_put(store, locals, db, buffers, msg, id);
     }
     auto it = store.sessions.find(id);
     if (msg.code == FS_BLOB_ABORT) {
@@ -478,19 +542,24 @@ std::optional<BlobReply> handle_blob_message(
     }
     BlobSession& session = it->second;
     if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
+        if (session.voucher_write) {
+            // A permission may have been revoked while the package was in flight.
+            Voucher voucher;
+            int status = load_admitted_voucher(db, *session.voucher_write, voucher);
+            if (status != 0 || !append_blob_bytes(session, msg.data)) {
+                close_blob(store, buffers, id);
+                return BlobReply{status == MDB_NOTFOUND ? FS_BLOB_DENIED : FS_BLOB_FAILED};
+            }
+            return finish_blob_put(store, buffers, id, session, voucher.expires_at);
+        }
         return finish_blob_put(store, buffers, id, session);
     }
     if (msg.code == FS_BLOB_DATA && session.kind == REQUEST_BLOB_PUT) {
-        const Vec* data = msg.data;
-        if (!data || !data->b || !data->len || data->len > data->cap ||
-            data->len > session.size - session.transferred ||
-            !write_all(session.fd, data->b, data->len)) {
+        if (!append_blob_bytes(session, msg.data)) {
+            bool voucher = session.voucher_write.has_value();
             close_blob(store, buffers, id);
-            return blob_put_reply(buffers, BLOB_PUT_REJECTED);
+            return voucher ? BlobReply{FS_BLOB_FAILED} : blob_put_reply(buffers, BLOB_PUT_REJECTED);
         }
-        hash_update(&session.hasher, data->b, data->len);
-        session.transferred += data->len;
-        session.deadline = std::chrono::steady_clock::now() + BLOB_IDLE_TIMEOUT;
         return std::nullopt;
     }
 

@@ -24,6 +24,7 @@ struct Connection {
     bool initiator = false;
     bool ready = false;
     bool connecting = false;
+    bool read_paused = false;
     Clock::time_point handshake_deadline{};
     Key remote{};
     Key rx{}, tx{};
@@ -40,6 +41,7 @@ ConnID attach(Networker& net, int fd, const Key& remote, bool initiator);
 ConnID attach_incoming(Networker& net, int fd);
 bool ready(const Networker& net, ConnID id);
 void close_connection(Networker& net, Connection& conn);
+bool set_read_paused(Networker& net, Connection& conn, bool paused);
 
 bool queue_frame(Networker& net, Connection& conn, PktCode code, PeerRequestID request,
                  const void* body, size_t size);

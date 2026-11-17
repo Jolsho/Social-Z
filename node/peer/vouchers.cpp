@@ -75,7 +75,7 @@ static FrameResult receive_voucher(
     // FS checks the signed offer and the recipient's registered permissions.
     auto* pending = new (std::nothrow) HashT(hash);
     if (pending && submit_storage(net, conn, request, FS_VOUCHER_OFFER,
-                                  conn.remote.b, KEY_SIZE, body)) {
+                                  conn.remote.b, KEY_SIZE, &body)) {
         request.context = pending;
         return FrameResult::Pending;
     }

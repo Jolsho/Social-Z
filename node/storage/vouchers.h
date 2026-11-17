@@ -17,3 +17,4 @@ BlobReply update_outbox(LMDB* db, const Msg& msg);
 BlobReply admit_voucher_offer(
     LMDB* db, const LocalAccounts& accounts, uint64_t max_blob_size,
     BufferStore* buffers, const Msg& msg);
+int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher);

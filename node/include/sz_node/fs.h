@@ -74,6 +74,11 @@ typedef enum FSBlobMessage {
     FS_VOUCHER_REDEEM,
     FS_VOUCHER_REDEEM_BUSY,
     FS_VOUCHER_REDEEM_MISSING,
+    // STAGE carries FSVoucherID. STAGED returns the saved voucher. Write with DATA,
+    // then END with the final chunk. STORED confirms a verified, durable blob.
+    FS_VOUCHER_STAGE,
+    FS_VOUCHER_STAGED,
+    FS_VOUCHER_STORED,
 } FSBlobMessage;
 
 // Internal offer: authenticated source node key followed by one encoded submission.
@@ -84,6 +89,11 @@ typedef struct FSOutboxID {
     Key owner;
     HashT packet_hash;
 } FSOutboxID;
+
+typedef struct FSVoucherID {
+    Key recipient;
+    HashT packet_hash;
+} FSVoucherID;
 
 #define FS_OUTBOX_PAGE_CAP 8
 

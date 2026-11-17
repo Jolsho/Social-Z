@@ -5,6 +5,7 @@
  */
 
 #include "networker.h"
+#include "redeem_voucher.h"
 #include "sockets.h"
 #include "fulfill_voucher.h"
 #include "sz_common/crypto.h"
@@ -150,20 +151,28 @@ static void check_incoming_offer(const char* dir, const Key& recipient, const Ha
     close_lmdb(db);
 }
 
-static HashT store_package(const std::string& dir, const Key& owner, std::span<const uint8_t> bytes) {
-    Hasher hasher = new_hasher();
-    hash_update(&hasher, bytes.data(), bytes.size());
-    HashT package = hash_finalize(&hasher);
+static auto package_path(const std::string& dir, const Key& owner, const HashT& package) {
     HashT locator;
     blob_locator(&locator, &package, &owner);
     char name[2 * HASH_SIZE + 1];
     sodium_bin2hex(name, sizeof(name), locator.b, HASH_SIZE);
+    return std::filesystem::path(dir) / "fs/f_tree/blobs" / name;
+}
 
-    auto blobs = std::filesystem::path(dir) / "fs/f_tree/blobs";
-    std::filesystem::create_directories(blobs);
-    std::ofstream file(blobs / name, std::ios::binary);
+static HashT store_package(const std::string& dir, const Key& owner,
+                           std::span<const uint8_t> bytes, bool corrupt = false) {
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, bytes.data(), bytes.size());
+    HashT package = hash_finalize(&hasher);
+    auto path = package_path(dir, owner, package);
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream file(path, std::ios::binary);
     file.write(reinterpret_cast<const char*>(package.b), HASH_SIZE);
     file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (corrupt) {
+        file.seekp(-1, std::ios::end);
+        file.put(static_cast<char>(bytes.back() ^ 1));
+    }
     assert(file);
     return package;
 }
@@ -265,6 +274,67 @@ static void check_voucher_fulfillment(peer::Networker& alice, peer::Networker& b
     peer::close_connection(bob, destination);
 }
 
+static void check_voucher_redemption(peer::Networker& alice, peer::Networker& bob,
+                                    const char* dir, const FSVoucherID& valid,
+                                    const FSVoucherID& corrupt, const HashT& package,
+                                    const HashT& corrupt_package, std::span<const uint8_t> bytes) {
+    using peer::Clock;
+    using peer::VoucherRedemption;
+    auto pump_until = [&](auto done) {
+        for (int pass = 0; pass < 150 && !done(); ++pass) {
+            assert(peer::poll_once(alice, 5) && peer::poll_once(bob, 5));
+        }
+        assert(done());
+    };
+
+    ConnID a, b;
+    auto connect = [&] {
+        int sockets[2];
+        assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) == 0);
+        a = peer::attach(alice, sockets[0], bob.identity_.pub, true);
+        b = peer::attach(bob, sockets[1], alice.identity_.pub, false);
+        assert(a && b);
+        pump_until([&] { return peer::ready(alice, a) && peer::ready(bob, b); });
+    };
+    auto deadline = [] { return Clock::now() + std::chrono::seconds(5); };
+    auto path = package_path(dir, valid.recipient, package);
+
+    connect();
+    VoucherRedemption interrupted;
+    assert(peer::redeem_voucher(bob, b, valid, interrupted, deadline()));
+    pump_until([&] { return bob.connections_[b].read_paused; });
+    assert(!std::filesystem::exists(path));
+    peer::close_connection(bob, bob.connections_[b]);
+    pump_until([&] { return interrupted != VoucherRedemption::Pending && !peer::ready(alice, a); });
+    assert(interrupted == VoucherRedemption::Disconnected);
+    for (const auto& file : std::filesystem::directory_iterator(path.parent_path())) {
+        assert(!file.path().filename().string().starts_with(".upload-"));
+    }
+    assert(!std::filesystem::exists(path));
+
+    connect();
+    VoucherRedemption rejected;
+    assert(peer::redeem_voucher(bob, b, corrupt, rejected, deadline()));
+    pump_until([&] { return rejected != VoucherRedemption::Pending; });
+    assert(rejected == VoucherRedemption::Retry);
+    assert(!std::filesystem::exists(package_path(dir, corrupt.recipient, corrupt_package)));
+
+    VoucherRedemption stored;
+    assert(peer::redeem_voucher(bob, b, valid, stored, deadline()));
+    pump_until([&] { return stored != VoucherRedemption::Pending; });
+    assert(stored == VoucherRedemption::Stored);
+
+    std::ifstream file(path, std::ios::binary);
+    assert(file && std::filesystem::file_size(path) == HASH_SIZE + bytes.size());
+    HashT hash;
+    std::vector<uint8_t> stored_bytes(bytes.size());
+    file.read(reinterpret_cast<char*>(hash.b), HASH_SIZE);
+    file.read(reinterpret_cast<char*>(stored_bytes.data()), stored_bytes.size());
+    assert(file && hash == package && memcmp(stored_bytes.data(), bytes.data(), bytes.size()) == 0);
+    peer::close_connection(alice, alice.connections_[a]);
+    peer::close_connection(bob, bob.connections_[b]);
+}
+
 void test_peer_vouchers() {
     char dir[] = "/tmp/sz-peer-vouchers-XXXXXX";
     assert(mkdtemp(dir));
@@ -278,6 +348,7 @@ void test_peer_vouchers() {
     std::vector<uint8_t> ciphertext(BUFF_1M + 123);
     randombytes_buf(ciphertext.data(), ciphertext.size());
     const auto package = store_package(alice_dir, sender.pub, ciphertext);
+    const auto corrupt = store_package(alice_dir, sender.pub, std::span(ciphertext).first(4096), true);
 
     SZT* node = new_sz();
     SZT* alice_node = new_sz();
@@ -293,7 +364,7 @@ void test_peer_vouchers() {
     Actor* alice_rpc = new_actor(alice_node, &config);
     assert(alice_actor && bob_actor && fs && rpc && alice_fs && alice_rpc);
 
-    FSConfig storage{.concurrent_sessions = 4, .data_dir = dir};
+    FSConfig storage{.concurrent_sessions = 4, .allotted_space = 2 * BUFF_1M, .data_dir = dir};
     ActorThread* worker = start_fs(fs, &storage);
     FSConfig alice_storage{.concurrent_sessions = 4, .data_dir = alice_dir.c_str(),
                            .peer_key = alice_key.pub};
@@ -368,6 +439,25 @@ void test_peer_vouchers() {
         HashT redeem_hash = hash_voucher(&redeem);
         assert(sign_hash(&sender.priv, &redeem.signature, &redeem_hash) == 0);
         check_voucher_fulfillment(alice, bob, redeem, ciphertext);
+
+        auto admit_for_redemption = [&](Voucher voucher) {
+            HashT digest = hash_voucher(&voucher);
+            assert(sign_hash(&sender.priv, &voucher.signature, &digest) == 0);
+            VoucherSubmission submission = offer;
+            submission.voucher = voucher;
+            peer::VoucherOffer accepted;
+            assert(peer::offer_voucher(alice, a, submission, accepted,
+                                       peer::Clock::now() + std::chrono::seconds(3)));
+            pump_until([&] { return accepted.result == RequestResult::Complete; });
+            assert(accepted.status == VOUCHER_OFFER_SAVED);
+            return FSVoucherID{voucher.recipient, accepted.hash};
+        };
+        auto admitted = admit_for_redemption(redeem);
+        redeem.package_hash = corrupt;
+        redeem.package_size = 4096;
+        auto admitted_corrupt = admit_for_redemption(redeem);
+        check_voucher_redemption(alice, bob, dir, admitted, admitted_corrupt,
+                                 package, corrupt, ciphertext);
 
         peer::close_connection(alice, alice.connections_[a]);
         pump_until([&] { return !peer::ready(bob, b); });

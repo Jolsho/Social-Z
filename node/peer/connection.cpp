@@ -27,11 +27,17 @@ bool ready(const Networker& net, ConnID id) {
 
 static bool watch(Networker& net, Connection& conn, int op, bool writable) {
     EpollEvent event{
-        .events = static_cast<uint32_t>(writable ? EPOLLIN | EPOLLOUT : EPOLLIN),
+        .events = static_cast<uint32_t>((conn.read_paused ? 0 : EPOLLIN) |
+                                         (writable ? EPOLLOUT : 0)),
         .fd = conn.fd,
         .tag = static_cast<uint32_t>(&conn - net.connections_.data()),
     };
     return ctl_epoll(&net.actor_, &event, op) == 0;
+}
+
+bool set_read_paused(Networker& net, Connection& conn, bool paused) {
+    conn.read_paused = paused;
+    return watch(net, conn, EPOLL_CTL_MOD, !conn.writes.empty());
 }
 
 static ConnID attach_socket(Networker& net, int fd, const Key* remote, bool initiator) {
@@ -102,6 +108,7 @@ void close_connection(Networker& net, Connection& conn) {
     conn.fd = -1;
     conn.ready = false;
     conn.connecting = false;
+    conn.read_paused = false;
     conn.writes.clear();
     conn.reader = Packet{};
 }

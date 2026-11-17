@@ -45,21 +45,21 @@ static ConnID storage_id(const Networker& net, const Connection& conn, const Req
 }
 
 bool submit_storage(Networker& net, Connection& conn, RequestContext& request, int code,
-                    const void* prefix, size_t prefix_size, const Vec& body) {
-    if (!queue_storage(net, storage_id(net, conn, request), code, prefix, prefix_size, &body)) {
+                    const void* prefix, size_t prefix_size, const Vec* body) {
+    if (!queue_storage(net, storage_id(net, conn, request), code, prefix, prefix_size, body)) {
         return false;
     }
     request.waiting_for_storage = true;
     return true;
 }
 
-bool return_storage_chunk(Networker& net, Connection& conn, RequestContext& request,
-                          int code, Vec*& chunk) {
+bool submit_storage_buffer(Networker& net, Connection& conn, RequestContext& request,
+                           int code, Vec*& buffer) {
     if (!msg_has_room(net.outgoing_, PRIORITY_WORK)) {
         return false;
     }
-    send_storage(net, storage_id(net, conn, request), code, chunk);
-    chunk = nullptr;
+    send_storage(net, storage_id(net, conn, request), code, buffer);
+    buffer = nullptr;
     request.waiting_for_storage = true;
     return true;
 }
@@ -70,12 +70,12 @@ void receive_storage(Networker& net, Msg& msg) {
         return;
     }
 
-    // A final return or abort gets only an acknowledgement. Other reads deliver a reply.
-    bool settled_read = msg.is_wiped && msg.from == ACTOR_P2P &&
-        (msg.code == FS_BLOB_NEXT || msg.code == FS_BLOB_ABORT);
+    // Successful DATA, final read returns, and aborts have no separate reply.
+    bool storage_ack = msg.is_wiped && msg.from == ACTOR_P2P &&
+        (msg.code == FS_BLOB_DATA || msg.code == FS_BLOB_NEXT || msg.code == FS_BLOB_ABORT);
     if (!msg.is_wiped && (msg.code == FS_OUTBOX_REPLY || msg.code == FS_OUTBOX_FAILED)) {
         receive_outbox(net, msg);
-    } else if ((!msg.is_wiped || settled_read) && msg.id && msg.id < OUTBOX_PULL_ID) {
+    } else if ((!msg.is_wiped || storage_ack) && msg.id && msg.id < OUTBOX_PULL_ID) {
         size_t index = msg.id - 1;
         Connection& conn = net.connections_[1 + index / REQUEST_SLOTS];
         RequestContext& request = conn.requests[index % REQUEST_SLOTS];

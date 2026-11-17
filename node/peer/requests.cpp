@@ -7,6 +7,7 @@
 #include "requests.h"
 #include "networker.h"
 #include "fulfill_voucher.h"
+#include "redeem_voucher.h"
 #include "vouchers.h"
 #include "sz_common/paths.h"
 
@@ -28,7 +29,7 @@ static const Handler ping_handler{
 const Handler& request_handler(HandlerID id) {
     static const Handler* const handlers[] = {
         nullptr, &ping_handler, &send_voucher_handler, &receive_voucher_handler,
-        &fulfill_voucher_handler,
+        &fulfill_voucher_handler, &redeem_voucher_handler,
     };
     return *handlers[static_cast<size_t>(id)];
 }
@@ -50,14 +51,8 @@ PeerRequestID ping(Networker& net, ConnID id, Ping& context, Clock::time_point d
     return request;
 }
 
-PeerRequestID start_request(Networker& net, ConnID id, HandlerID handler, void* context,
-                            Clock::time_point deadline, PktCode code,
-                            const void* body, size_t size) {
-    if (!ready(net, id)) {
-        return 0;
-    }
-
-    Connection& conn = net.connections_[id];
+RequestContext* reserve_request(Connection& conn, HandlerID handler, void* context,
+                                Clock::time_point deadline) {
     // The connector uses odd slots and the acceptor uses even slots on the wire.
     for (size_t index = conn.initiator; index < REQUEST_SLOTS; index += 2) {
         RequestContext& request = conn.requests[index];
@@ -65,17 +60,32 @@ PeerRequestID start_request(Networker& net, ConnID id, HandlerID handler, void* 
             continue;
         }
 
-        PeerRequestID wire_id = conn.next_generation + index;
-        if (!conn.next_generation ||
-            !queue_frame(net, conn, code, wire_id, body, size)) {
-            return 0;
+        if (!conn.next_generation) {
+            return nullptr;
         }
-
+        request = {static_cast<PeerRequestID>(conn.next_generation + index), handler, context, deadline};
         conn.next_generation += REQUEST_SLOTS;
-        request = {wire_id, handler, context, deadline};
-        return wire_id;
+        return &request;
     }
-    return 0;
+    return nullptr;
+}
+
+PeerRequestID start_request(Networker& net, ConnID id, HandlerID handler, void* context,
+                            Clock::time_point deadline, PktCode code,
+                            const void* body, size_t size) {
+    if (!ready(net, id)) {
+        return 0;
+    }
+    auto& conn = net.connections_[id];
+    auto* request = reserve_request(conn, handler, context, deadline);
+    if (!request) {
+        return 0;
+    }
+    if (!queue_frame(net, conn, code, request->id, body, size)) {
+        *request = {};
+        return 0;
+    }
+    return request->id;
 }
 
 bool dispatch_frame(Networker& net, Connection& conn) {

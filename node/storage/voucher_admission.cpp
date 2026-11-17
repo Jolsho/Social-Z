@@ -10,6 +10,21 @@
 #include "sz_common/crypto.h"
 
 static constexpr size_t INCOMING_VOUCHER_LIMIT = 1024;
+static constexpr size_t INCOMING_PREFIX_SIZE = 1 + KEY_SIZE;
+
+static auto incoming_key(const FSVoucherID& id) {
+    std::array<uint8_t, INCOMING_PREFIX_SIZE + HASH_SIZE> key{'I'};
+    memcpy(key.data() + 1, id.recipient.b, KEY_SIZE);
+    memcpy(key.data() + INCOMING_PREFIX_SIZE, id.packet_hash.b, HASH_SIZE);
+    return key;
+}
+
+static int check_offer_permissions(LMDB* db, MDB_txn* txn, const VoucherSubmission& offer) {
+    auto contact = permission_registry_key(offer.voucher.recipient, offer.feed.contact_hash);
+    auto feed = permission_registry_key(offer.voucher.recipient, offer.voucher.permission_hash);
+    int result = exists(db, contact.data(), contact.size(), txn);
+    return result == 0 ? exists(db, feed.data(), feed.size(), txn) : result;
+}
 
 static VoucherOfferStatus save_voucher_offer(
     LMDB* db, const VoucherSubmission& offer, const HashT& packet_hash, const uint8_t* input
@@ -32,23 +47,15 @@ static VoucherOfferStatus save_voucher_offer(
     }
 
     // Check current permissions in the same transaction that saves the offer.
-    auto contact_key = permission_registry_key(voucher.recipient, contact);
-    auto feed_key = permission_registry_key(voucher.recipient, feed);
-    int result = exists(db, contact_key.data(), contact_key.size(), txn);
-    if (result == 0) {
-        result = exists(db, feed_key.data(), feed_key.size(), txn);
-    }
+    int result = check_offer_permissions(db, txn, offer);
     if (result != 0) {
         mdb_txn_abort(txn);
         return result == MDB_NOTFOUND ? VOUCHER_OFFER_DENIED : VOUCHER_OFFER_RETRY;
     }
 
     // Incoming keys are 'I' || recipient || packet hash. Values retain the peer key and packet.
-    constexpr size_t prefix_size = 1 + KEY_SIZE;
-    uint8_t key_bytes[prefix_size + HASH_SIZE] = {'I'};
-    memcpy(key_bytes + 1, voucher.recipient.b, KEY_SIZE);
-    memcpy(key_bytes + prefix_size, packet_hash.b, HASH_SIZE);
-    result = exists(db, key_bytes, sizeof(key_bytes), txn);
+    auto key_bytes = incoming_key({voucher.recipient, packet_hash});
+    result = exists(db, key_bytes.data(), key_bytes.size(), txn);
     if (result != MDB_NOTFOUND) {
         mdb_txn_abort(txn);
         return result == 0 ? VOUCHER_OFFER_SAVED : VOUCHER_OFFER_RETRY;
@@ -58,11 +65,11 @@ static VoucherOfferStatus save_voucher_offer(
     result = mdb_cursor_open(txn, db->dbi_, &cursor);
     size_t queued = 0;
     if (result == 0) {
-        MDB_val key{prefix_size, key_bytes};
+        MDB_val key{INCOMING_PREFIX_SIZE, key_bytes.data()};
         MDB_val value;
         result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
-        while (result == 0 && key.mv_size == sizeof(key_bytes) &&
-               memcmp(key.mv_data, key_bytes, prefix_size) == 0) {
+        while (result == 0 && key.mv_size == key_bytes.size() &&
+               memcmp(key.mv_data, key_bytes.data(), INCOMING_PREFIX_SIZE) == 0) {
             if (++queued == INCOMING_VOUCHER_LIMIT) {
                 break;
             }
@@ -71,7 +78,7 @@ static VoucherOfferStatus save_voucher_offer(
         mdb_cursor_close(cursor);
     }
     if (queued < INCOMING_VOUCHER_LIMIT && (result == 0 || result == MDB_NOTFOUND)) {
-        result = put(db, key_bytes, sizeof(key_bytes), input, FS_VOUCHER_OFFER_SIZE, txn);
+        result = put(db, key_bytes.data(), key_bytes.size(), input, FS_VOUCHER_OFFER_SIZE, txn);
         if (result == 0) {
             return mdb_txn_commit(txn) == 0 ? VOUCHER_OFFER_SAVED : VOUCHER_OFFER_RETRY;
         }
@@ -79,6 +86,33 @@ static VoucherOfferStatus save_voucher_offer(
 
     mdb_txn_abort(txn);
     return VOUCHER_OFFER_RETRY;
+}
+
+int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher) {
+    MDB_txn* txn;
+    int result = mdb_txn_begin(db->env_, nullptr, MDB_RDONLY, &txn);
+    if (result != 0) {
+        return result;
+    }
+
+    auto key_bytes = incoming_key(id);
+    MDB_val key{key_bytes.size(), key_bytes.data()}, value;
+    result = mdb_get(txn, db->dbi_, &key, &value);
+    if (result == 0) {
+        VoucherSubmission offer;
+        const auto* bytes = static_cast<const uint8_t*>(value.mv_data);
+        if (value.mv_size == FS_VOUCHER_OFFER_SIZE &&
+            parse_voucher_submission(&offer, bytes + KEY_SIZE, VOUCHER_SUBMISSION_SIZE) > 0) {
+            result = check_offer_permissions(db, txn, offer);
+            if (result == 0) {
+                voucher = offer.voucher;
+            }
+        } else {
+            result = MDB_CORRUPTED;
+        }
+    }
+    mdb_txn_abort(txn);
+    return result;
 }
 
 BlobReply admit_voucher_offer(

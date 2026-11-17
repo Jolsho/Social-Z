@@ -106,9 +106,9 @@ bool poll_once(Networker& net, int wait_ms) {
             continue;
         }
         uint32_t flags = event.events;
-        if ((flags & EPOLLERR) || ((flags & EPOLLIN) && !read_frame(net, conn)) ||
+        if ((flags & EPOLLERR) || ((flags & EPOLLIN) && !conn.read_paused && !read_frame(net, conn)) ||
             ((flags & EPOLLOUT) && !write_frame(net, conn)) ||
-            ((flags & EPOLLHUP) && !(flags & EPOLLIN))) {
+            ((flags & EPOLLHUP) && (!(flags & EPOLLIN) || conn.read_paused))) {
             close_connection(net, conn);
         }
     }

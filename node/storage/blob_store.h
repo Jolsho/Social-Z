@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 struct LocalAccounts;
+struct LMDB;
 
 using BlobSessionID = uint32_t; // Actor in the upper bits, actor-local ConnID below.
 
@@ -25,6 +26,7 @@ struct BlobSession {
     Vec* read_ahead = nullptr;
     bool read_failed = false;
     std::optional<HashT> voucher_hash;
+    std::optional<FSVoucherID> voucher_write;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
     HashT hash;
@@ -69,5 +71,5 @@ void expire_blobs(BlobStore& store, BufferStore* buffers);
 
 // The actor takes ownership of the reply buffer.
 std::optional<BlobReply> handle_blob_message(
-    BlobStore& store, const LocalAccounts& locals,
+    BlobStore& store, const LocalAccounts& locals, LMDB* db,
     BufferStore* buffers, Msg& msg);
