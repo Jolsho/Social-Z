@@ -439,6 +439,49 @@ static bool voucher_expired(uint64_t expires_at) {
     return now < 0 || expires_at <= static_cast<uint64_t>(now);
 }
 
+// Return 1 for a verified copy, 0 for a mismatch, and -1 for an I/O failure.
+static int verify_voucher_file(int fd, BufferStore* buffers, const Voucher& voucher) {
+    struct stat file;
+    if (fstat(fd, &file) != 0) {
+        return -1;
+    }
+    if (!S_ISREG(file.st_mode) || file.st_size <= HASH_SIZE ||
+        static_cast<uint64_t>(file.st_size - HASH_SIZE) != voucher.package_size) {
+        return 0;
+    }
+    HashT recorded;
+    if (!read_all(fd, recorded.b, HASH_SIZE)) {
+        return -1;
+    }
+    if (!hash_is_equal(&recorded, &voucher.package_hash)) {
+        return 0;
+    }
+
+    // The file may be left over from a completed PUT whose ready update never committed.
+    Vec* chunk = grab_buff(buffers, std::min<uint64_t>(voucher.package_size, BUFF_1M));
+    if (!chunk) {
+        return -1;
+    }
+    Hasher hasher = new_hasher();
+    uint64_t remaining = voucher.package_size;
+    while (remaining) {
+        size_t size = std::min<uint64_t>(remaining, chunk->cap);
+        if (!read_all(fd, chunk->b, size)) {
+            put_buff(buffers, chunk);
+            return -1;
+        }
+        hash_update(&hasher, chunk->b, size);
+        remaining -= size;
+    }
+    put_buff(buffers, chunk);
+
+    HashT hash = hash_finalize(&hasher);
+    if (!hash_is_equal(&hash, &voucher.package_hash)) {
+        return 0;
+    }
+    return fsync(fd) == 0 ? 1 : -1;
+}
+
 static BlobReply begin_voucher_put(BlobStore& store, const LocalAccounts& locals, LMDB* db,
                                    BufferStore* buffers, const Msg& msg, BlobSessionID id) {
     if (!msg.id || !msg.data || !msg.data->b || msg.data->len != sizeof(FSVoucherID) ||
@@ -460,6 +503,26 @@ static BlobReply begin_voucher_put(BlobStore& store, const LocalAccounts& locals
     blob_locator(&hash, &voucher.package_hash, &delivery.recipient);
     std::array<char, 2 * HASH_SIZE + 1> locator;
     sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
+
+    int fd = openat(store.dir_fd, locator.data(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0) {
+        int verified = verify_voucher_file(fd, buffers, voucher);
+        close(fd);
+        if (verified < 0) {
+            return {FS_BLOB_FAILED};
+        }
+        if (verified) {
+            if (fsync(store.dir_fd) != 0) {
+                return {FS_BLOB_FAILED};
+            }
+            if (voucher_expired(voucher.expires_at)) {
+                return {FS_BLOB_DENIED};
+            }
+            return {mark_voucher_ready(db, delivery, voucher) == 0 ? FS_VOUCHER_STORED : FS_BLOB_FAILED};
+        }
+    } else if (errno != ENOENT) {
+        return {FS_BLOB_FAILED};
+    }
 
     BlobRequest blob{.ciphertext_hash = voucher.package_hash, .ciphertext_size = voucher.package_size};
     Vec* reply = grab_buff(buffers, VOUCHER_SIZE);
@@ -544,13 +607,18 @@ std::optional<BlobReply> handle_blob_message(
     if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
         if (session.voucher_write) {
             // A permission may have been revoked while the package was in flight.
+            FSVoucherID delivery = *session.voucher_write;
             Voucher voucher;
-            int status = load_admitted_voucher(db, *session.voucher_write, voucher);
+            int status = load_admitted_voucher(db, delivery, voucher);
             if (status != 0 || !append_blob_bytes(session, msg.data)) {
                 close_blob(store, buffers, id);
                 return BlobReply{status == MDB_NOTFOUND ? FS_BLOB_DENIED : FS_BLOB_FAILED};
             }
-            return finish_blob_put(store, buffers, id, session, voucher.expires_at);
+            BlobReply reply = finish_blob_put(store, buffers, id, session, voucher.expires_at);
+            if (reply.code == FS_VOUCHER_STORED && mark_voucher_ready(db, delivery, voucher) != 0) {
+                return BlobReply{FS_BLOB_FAILED};
+            }
+            return reply;
         }
         return finish_blob_put(store, buffers, id, session);
     }

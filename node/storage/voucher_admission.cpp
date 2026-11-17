@@ -8,6 +8,8 @@
 #include "permissions.h"
 #include "sz_node/utils/db.h"
 #include "sz_common/crypto.h"
+#include <cerrno>
+#include <endian.h>
 
 static constexpr size_t INCOMING_VOUCHER_LIMIT = 1024;
 static constexpr size_t INCOMING_PREFIX_SIZE = 1 + KEY_SIZE;
@@ -16,6 +18,12 @@ static auto incoming_key(const FSVoucherID& id) {
     std::array<uint8_t, INCOMING_PREFIX_SIZE + HASH_SIZE> key{'I'};
     memcpy(key.data() + 1, id.recipient.b, KEY_SIZE);
     memcpy(key.data() + INCOMING_PREFIX_SIZE, id.packet_hash.b, HASH_SIZE);
+    return key;
+}
+
+static auto ready_key(const Key& recipient, const HashT& voucher_hash) {
+    auto key = incoming_key({recipient, voucher_hash});
+    key[0] = 'R';
     return key;
 }
 
@@ -56,6 +64,10 @@ static VoucherOfferStatus save_voucher_offer(
     // Incoming keys are 'I' || recipient || packet hash. Values retain the peer key and packet.
     auto key_bytes = incoming_key({voucher.recipient, packet_hash});
     result = exists(db, key_bytes.data(), key_bytes.size(), txn);
+    if (result == MDB_NOTFOUND) {
+        auto ready = ready_key(voucher.recipient, signed_voucher);
+        result = exists(db, ready.data(), ready.size(), txn);
+    }
     if (result != MDB_NOTFOUND) {
         mdb_txn_abort(txn);
         return result == 0 ? VOUCHER_OFFER_SAVED : VOUCHER_OFFER_RETRY;
@@ -65,17 +77,24 @@ static VoucherOfferStatus save_voucher_offer(
     result = mdb_cursor_open(txn, db->dbi_, &cursor);
     size_t queued = 0;
     if (result == 0) {
-        MDB_val key{INCOMING_PREFIX_SIZE, key_bytes.data()};
-        MDB_val value;
-        result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
-        while (result == 0 && key.mv_size == key_bytes.size() &&
-               memcmp(key.mv_data, key_bytes.data(), INCOMING_PREFIX_SIZE) == 0) {
-            if (++queued == INCOMING_VOUCHER_LIMIT) {
+        // Keep the existing per-recipient cap across pending and ready vouchers.
+        for (uint8_t prefix : {'I', 'R'}) {
+            key_bytes[0] = prefix;
+            MDB_val key{INCOMING_PREFIX_SIZE, key_bytes.data()}, value;
+            result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+            while (result == 0 && key.mv_size == key_bytes.size() &&
+                   memcmp(key.mv_data, key_bytes.data(), INCOMING_PREFIX_SIZE) == 0) {
+                if (++queued == INCOMING_VOUCHER_LIMIT) {
+                    break;
+                }
+                result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+            }
+            if (queued == INCOMING_VOUCHER_LIMIT || (result != 0 && result != MDB_NOTFOUND)) {
                 break;
             }
-            result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
         }
         mdb_cursor_close(cursor);
+        key_bytes[0] = 'I';
     }
     if (queued < INCOMING_VOUCHER_LIMIT && (result == 0 || result == MDB_NOTFOUND)) {
         result = put(db, key_bytes.data(), key_bytes.size(), input, FS_VOUCHER_OFFER_SIZE, txn);
@@ -110,6 +129,44 @@ int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher) {
         } else {
             result = MDB_CORRUPTED;
         }
+    }
+    mdb_txn_abort(txn);
+    return result;
+}
+
+int mark_voucher_ready(LMDB* db, const FSVoucherID& id, const Voucher& voucher) {
+    time_t now = time(nullptr);
+    if (now < 0) {
+        return EIO;
+    }
+    MDB_txn* txn;
+    int result = mdb_txn_begin(db->env_, nullptr, 0, &txn);
+    if (result != 0) {
+        return result;
+    }
+
+    auto pending = incoming_key(id);
+    auto ready = ready_key(id.recipient, hash_voucher(&voucher));
+    MDB_val pending_id{pending.size(), pending.data()}, offer;
+    result = mdb_get(txn, db->dbi_, &pending_id, &offer);
+    if (result == 0 && offer.mv_size == FS_VOUCHER_OFFER_SIZE) {
+        // Ready rows use the client ACK ID and retain the complete original submission.
+        uint64_t ready_at = htobe64(static_cast<uint64_t>(now));
+        uint8_t record[sizeof(ready_at) + VOUCHER_SUBMISSION_SIZE];
+        memcpy(record, &ready_at, sizeof(ready_at));
+        const auto* bytes = static_cast<const uint8_t*>(offer.mv_data);
+        memcpy(record + sizeof(ready_at), bytes + KEY_SIZE, VOUCHER_SUBMISSION_SIZE);
+
+        MDB_val ready_id{ready.size(), ready.data()}, value{sizeof(record), record};
+        result = mdb_put(txn, db->dbi_, &ready_id, &value, MDB_NOOVERWRITE);
+        if (result == 0 || result == MDB_KEYEXIST) {
+            result = mdb_del(txn, db->dbi_, &pending_id, nullptr);
+        }
+    } else if (result == 0) {
+        result = MDB_CORRUPTED;
+    }
+    if (result == 0) {
+        return mdb_txn_commit(txn);
     }
     mdb_txn_abort(txn);
     return result;
