@@ -15,6 +15,19 @@ extern "C" {
 #define INBOX_GET_REQUEST_SIZE (4 + KEY_SIZE + 8 + SIGNATURE_SIZE)
 #define INBOX_GET_RESPONSE_SIZE 15
 
+// A delivery carries exactly one encoded InboxRecord. Its reply carries one status byte.
+enum {
+    PEER_INBOX_DELIVERY = 26,
+    PEER_INBOX_DELIVERY_REPLY = 27,
+};
+
+typedef enum InboxDeliveryStatus {
+    INBOX_DELIVERY_STORED = 0,
+    INBOX_DELIVERY_DENIED = 1,
+    INBOX_DELIVERY_FULL = 2,
+    INBOX_DELIVERY_RETRY = 3,
+} InboxDeliveryStatus;
+
 // Voucher pulls return at most 64 complete packets in one block.
 #define VOUCHER_INBOX_PAGE_CAP 64
 #define VOUCHER_INBOX_PAGE_MAX_SIZE \

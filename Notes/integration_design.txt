@@ -440,7 +440,11 @@ AGREED: NODE INBOX
     FS stores packed blocks and the message index in LMDB with atomic appends.
     Signed HTTP inbox reads return a newest-first block snapshot and skip expired blocks.
     Block size and retention use the starting defaults. FS applies quotas and reclaims expired blocks.
-    Peer admission, sender outbox delivery, and client reply handling remain unwired.
+    Peer admission accepts one encoded record and responds only after checking and storing it.
+    STORED also covers exact authorized retries. FULL reports inbox quota and RETRY reports a temporary failure.
+    Verify the signed invitation, its direction and expiry, and the signed FEED permission on replies.
+    The recipient client checks the invitation binding inside the encrypted FEED body.
+    Sender outbox delivery and client reply handling remain unwired.
 
 
 PERMISSIONS AND VOUCHERS

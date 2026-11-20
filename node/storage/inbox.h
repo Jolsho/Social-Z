@@ -21,5 +21,7 @@ int append_inbox_record(const InboxStore& inbox, MDB_txn* txn, BufferStore* buff
                         const Key& owner, const InboxRecord& record, uint64_t now);
 // Reclaim a bounded number of expired blocks per call.
 int expire_inbox_blocks(const InboxStore& inbox, BufferStore* buffers, uint64_t now);
+BlobReply admit_inbox_delivery(const InboxStore& inbox, const LocalAccounts& accounts,
+                               BufferStore* buffers, const Msg& msg);
 BlobReply get_inbox_page(const InboxStore& inbox, const LocalAccounts& accounts, BufferStore* buffers,
                          const Msg& msg);

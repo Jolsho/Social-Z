@@ -5,6 +5,7 @@
  */
 
 #include "networker.h"
+#include "inbox_delivery.h"
 #include "redeem_voucher.h"
 #include "sockets.h"
 #include "fulfill_voucher.h"
@@ -26,7 +27,8 @@
 #include <thread>
 #include <vector>
 
-static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body) {
+static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body,
+                       RequestKind kind = REQUEST_NEW_PERMISSIONS) {
     EventBuffer* events = new_event_buffer(4);
     MsgBuffer* incoming = new_msg_buffer(4);
     MsgBuffer* outgoing = new_msg_buffer(4);
@@ -51,7 +53,7 @@ static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body) {
                 if (code == FS_PERMISSION_BATCH) {
                     HashBatchStatus status;
                     assert(parse_hash_batch_response(
-                        &status, REQUEST_NEW_PERMISSIONS, msg->data->b, msg->data->len
+                        &status, kind, msg->data->b, msg->data->len
                     ) == 0 && status == HASH_BATCH_APPLIED);
                 } else {
                     VoucherBatchStatus status;
@@ -70,15 +72,18 @@ static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body) {
     delete_msg_buffer(outgoing);
 }
 
-static void register_permissions(Actor& rpc, const KeyPair& owner, HashT (&hashes)[2]) {
+static void update_permissions(Actor& rpc, const KeyPair& owner, std::span<HashT> hashes,
+                               RequestKind kind = REQUEST_NEW_PERMISSIONS) {
     Request request{};
-    request.kind = REQUEST_NEW_PERMISSIONS;
-    request.data.hash_batch = {.owner = owner.pub, .hashes = hashes, .count = 2};
+    request.kind = kind;
+    request.data.hash_batch = {
+        .owner = owner.pub, .hashes = hashes.data(), .count = static_cast<uint32_t>(hashes.size()),
+    };
     assert(sign_hash_batch_request(&request, &owner.priv) == 0);
-    Vec* body = new_vec(HASH_BATCH_REQUEST_BASE_SIZE + 2 * HASH_SIZE);
+    Vec* body = new_vec(HASH_BATCH_REQUEST_BASE_SIZE + hashes.size_bytes());
     assert(body);
     vec_grow_by(body, marshal_hash_batch_request(body->b, &request));
-    submit_rpc(rpc, FS_PERMISSION_BATCH, body);
+    submit_rpc(rpc, FS_PERMISSION_BATCH, body, kind);
 }
 
 static std::array<HashT, 3> queue_offers(Actor& rpc, const KeyPair& sender,
@@ -383,6 +388,92 @@ static void check_ready_vouchers(const char* dir, std::span<const ExpectedVouche
     close_lmdb(db);
 }
 
+static void check_inbox_delivery(peer::Networker& alice, ConnID id, peer::Networker& bob,
+                                 Actor& rpc, const KeyPair& sender, const KeyPair& recipient) {
+    auto send = [&](const InboxRecord& record, InboxDeliveryStatus expected) {
+        peer::InboxDelivery delivery;
+        auto deadline = peer::Clock::now() + std::chrono::seconds(3);
+        assert(peer::send_inbox_delivery(alice, id, record, delivery, deadline));
+        while (delivery.result == peer::RequestResult::Pending && peer::Clock::now() < deadline) {
+            assert(peer::poll_once(alice, 5) && peer::poll_once(bob, 5));
+        }
+        assert(delivery.result == peer::RequestResult::Complete && delivery.status == expected);
+    };
+
+    InboxRecord invite{.kind = INBOX_FEED_INVITATION};
+    invite.contact_permission = {
+        .giver = recipient.pub, .recipient = sender.pub, .kind = PERMISSION_CONTACT, .nonce = {{1}},
+    };
+    invite.invitation = {
+        .sender = sender.pub, .recipient = recipient.pub, .expires_at = static_cast<uint64_t>(time(nullptr)) + 60,
+    };
+    HashT contact = hash_perm(&invite.contact_permission);
+    assert(sign_hash(&recipient.priv, &invite.contact_permission.signature, &contact) == 0);
+    HashT invitation = hash_feed_invitation(&invite.invitation);
+    assert(sign_hash(&sender.priv, &invite.invitation.signature, &invitation) == 0);
+    send(invite, INBOX_DELIVERY_DENIED); // Signed but unregistered.
+    update_permissions(rpc, recipient, {&contact, 1});
+
+    auto invalid = invite;
+    invalid.contact_permission.signature.b[0] ^= 1;
+    send(invalid, INBOX_DELIVERY_DENIED);
+    invalid = invite;
+    invalid.invitation.signature.b[0] ^= 1;
+    send(invalid, INBOX_DELIVERY_DENIED);
+    invalid.invitation.expires_at = 1;
+    invitation = hash_feed_invitation(&invalid.invitation);
+    assert(sign_hash(&sender.priv, &invalid.invitation.signature, &invitation) == 0);
+    send(invalid, INBOX_DELIVERY_DENIED);
+    send(invite, INBOX_DELIVERY_STORED);
+    send(invite, INBOX_DELIVERY_STORED);
+
+    InboxRecord reply = invite;
+    reply.kind = INBOX_FEED_REPLY;
+    reply.feed_permission = {
+        .giver = sender.pub, .recipient = recipient.pub, .kind = PERMISSION_FEED, .contact_hash = {{2}},
+    };
+    HashT feed = hash_perm(&reply.feed_permission);
+    assert(sign_hash(&sender.priv, &reply.feed_permission.signature, &feed) == 0);
+    send(reply, INBOX_DELIVERY_DENIED); // A reply must return an invitation going the other way.
+    reply.invitation.sender = recipient.pub;
+    reply.invitation.recipient = sender.pub;
+    invitation = hash_feed_invitation(&reply.invitation);
+    assert(sign_hash(&recipient.priv, &reply.invitation.signature, &invitation) == 0);
+    invalid = reply;
+    invalid.feed_permission.signature.b[0] ^= 1;
+    send(invalid, INBOX_DELIVERY_DENIED);
+    send(reply, INBOX_DELIVERY_STORED);
+
+    // Two distinct records exhaust the contact quota. An exact retry still succeeds.
+    invite.invitation.nonce.b[0]++;
+    invitation = hash_feed_invitation(&invite.invitation);
+    assert(sign_hash(&sender.priv, &invite.invitation.signature, &invitation) == 0);
+    send(invite, INBOX_DELIVERY_FULL);
+    send(reply, INBOX_DELIVERY_STORED);
+    update_permissions(rpc, recipient, {&contact, 1}, REQUEST_REVOKE_PERMISSIONS);
+    send(reply, INBOX_DELIVERY_DENIED);
+}
+
+static void check_stored_inbox(const char* dir, const Key& owner) {
+    LMDB* db = new_lmdb((std::string(dir) + "/fs/lmdb").c_str(), 0);
+    assert(db);
+    MDB_txn* txn = start_rd_txn(db);
+    uint8_t id[1 + KEY_SIZE + sizeof(uint64_t)]{'b'};
+    memcpy(id + 1, owner.b, KEY_SIZE);
+    id[sizeof(id) - 1] = 1;
+    MDB_val key{sizeof(id), id}, value;
+    assert(mdb_get(txn, db->dbi_, &key, &value) == 0);
+    assert(value.mv_size == INBOX_BLOCK_HEADER_SIZE + INBOX_INVITATION_SIZE + INBOX_REPLY_SIZE);
+    const auto* records = static_cast<const uint8_t*>(value.mv_data) + INBOX_BLOCK_HEADER_SIZE;
+    InboxRecord record;
+    assert(parse_inbox_record(&record, records, INBOX_INVITATION_SIZE) == INBOX_INVITATION_SIZE);
+    assert(record.kind == INBOX_FEED_INVITATION);
+    assert(parse_inbox_record(&record, records + INBOX_INVITATION_SIZE, INBOX_REPLY_SIZE) == INBOX_REPLY_SIZE);
+    assert(record.kind == INBOX_FEED_REPLY);
+    mdb_txn_abort(txn);
+    close_lmdb(db);
+}
+
 void test_peer_vouchers() {
     char dir[] = "/tmp/sz-peer-vouchers-XXXXXX";
     assert(mkdtemp(dir));
@@ -418,7 +509,8 @@ void test_peer_vouchers() {
     Actor* alice_rpc = new_actor(alice_node, &config);
     assert(alice_actor && bob_actor && fs && rpc && alice_fs && alice_rpc);
 
-    FSConfig storage{.concurrent_sessions = 4, .allotted_space = 2 * BUFF_1M, .data_dir = dir};
+    FSConfig storage{.concurrent_sessions = 4, .allotted_space = 2 * BUFF_1M, .data_dir = dir,
+                     .inbox_limits = {.contact_messages = 2}};
     ActorThread* worker = start_fs(fs, &storage);
     FSConfig alice_storage{.concurrent_sessions = 4, .data_dir = alice_dir.c_str(),
                            .peer_key = alice_key.pub};
@@ -436,7 +528,7 @@ void test_peer_vouchers() {
     HashT hashes[] = {offer.feed.contact_hash, hash_perm(&offer.feed)};
     assert(sign_hash(&recipient.priv, &offer.contact.signature, &hashes[0]) == 0);
     assert(sign_hash(&recipient.priv, &offer.feed.signature, &hashes[1]) == 0);
-    register_permissions(*rpc, recipient, hashes);
+    update_permissions(*rpc, recipient, hashes);
 
     offer.voucher.sender = sender.pub;
     offer.voucher.recipient = recipient.pub;
@@ -468,6 +560,7 @@ void test_peer_vouchers() {
         };
         using peer::RequestResult;
         pump_until([&] { return peer::ready(alice, a) && peer::ready(bob, b); });
+        check_inbox_delivery(alice, a, bob, *rpc, sender, recipient);
         const auto deadline = peer::Clock::now() + std::chrono::seconds(3);
         assert(peer::offer_voucher(alice, a, offer, without_home_binding, deadline));
         pump_until([&] { return without_home_binding.result == RequestResult::Complete; });
@@ -578,6 +671,7 @@ void test_peer_vouchers() {
     delete worker;
     delete alice_worker;
     check_outbox(alice_dir, sender.pub, queued, started);
+    check_stored_inbox(dir, recipient.pub);
     check_incoming_offer(dir, recipient.pub, queued[0], alice_key.pub, source_peer.pub);
     check_ready_vouchers(dir, redeemed);
     delete_sz(alice_node);

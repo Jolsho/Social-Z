@@ -68,6 +68,10 @@ void StorageActor::handle_internal_msgs() {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
                     reply = admit_voucher_offer(db_, locals_, blobs_.max_put_bytes, buffers_, *msg);
                 }
+            } else if (msg->code == FS_INBOX_DELIVERY) {
+                if (msg->from == ACTOR_P2P && msg->reliable) {
+                    reply = admit_inbox_delivery(inbox_, locals_, buffers_, *msg);
+                }
             } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
                 handle_fs_path(msg);
             }

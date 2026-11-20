@@ -95,6 +95,8 @@ typedef enum FSBlobMessage {
     FS_REDEMPTION_UPDATE,
     FS_REDEMPTION_UPDATED,
     FS_REDEMPTION_FAILED,
+    FS_INBOX_DELIVERY,
+    FS_INBOX_DELIVERY_REPLY,
 } FSBlobMessage;
 
 // Internal offer: authenticated source node key followed by one encoded submission.
