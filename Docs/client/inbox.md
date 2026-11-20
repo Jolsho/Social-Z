@@ -50,6 +50,13 @@ Cancel through client_cancel_request using the returned ContextID.
 The attempt's staging is released before its callback; the host's outgoing buffer may still be outstanding.
 The callback may start another fetch, but borrowed page/message views can move when later pages are installed or removed.
 
+## Submit invitations and replies
+
+Pass a prepared invitation to `inbox_submit`. Include the prepared FEED permission when sending a reply.
+Wait for `feed_permission_register` to complete successfully before submitting a reply.
+The client copies the message, attaches the current contact permission, and signs the submission.
+`CLIENT_PARSE_DONE` means the sender node queued the message durably. Peer delivery happens independently.
+
 ## Voucher pages
 
 Client.voucher_inbox owns a separate VoucherInbox vector of loaded VoucherPage values.

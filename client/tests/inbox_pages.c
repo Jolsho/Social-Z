@@ -27,7 +27,9 @@ void* inbox_test_realloc(void* memory, size_t size) {
 static struct {
     Buffer* pending[MAX_CONNS];
     uint8_t response[16 * 1024];
+    uint8_t submission[INBOX_RECORD_MAX_SIZE];
     size_t size, begins, writes, callbacks;
+    size_t submission_size;
     uint64_t before, installed;
     int result, reject_stage;
     bool synchronous, return_in_write, return_on_abort;
@@ -56,11 +58,17 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     if (host.reject_stage == 2) {
         return CLIENT_ERR;
     }
-    Request request = {0};
-    assert(parse_request(&request, buffer->b, buffer->size) == 0);
-    assert(request.kind == REQUEST_INBOX_GET && verify_inbox_request_signature(&request));
-    assert(request.data.inbox.before_block_id == host.before);
-    assert(memcmp(request.data.inbox.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
+    if (host.submission_size) {
+        assert(buffer->size == INBOX_SUBMISSION_HEADER_SIZE + host.submission_size + SIGNATURE_SIZE);
+        assert(verify_inbox_submission_signature(&cli->keys.pub, buffer->b, buffer->size));
+        assert(memcmp(buffer->b + INBOX_SUBMISSION_HEADER_SIZE, host.submission, host.submission_size) == 0);
+    } else {
+        Request request = {0};
+        assert(parse_request(&request, buffer->b, buffer->size) == 0);
+        assert(request.kind == REQUEST_INBOX_GET && verify_inbox_request_signature(&request));
+        assert(request.data.inbox.before_block_id == host.before);
+        assert(memcmp(request.data.inbox.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
+    }
     host.pending[id] = buffer;
     if (host.return_in_write) {
         return_pending(cli, id);
@@ -349,10 +357,71 @@ static void allocation_and_start_failures(void) {
     teardown(cli);
 }
 
+static void submission_completed(struct Client* cli, ContextID id, int result, void* context) {
+    assert(context == &host && cli->net.states[id].state == CON_CLOSING);
+    host.callbacks++;
+    host.result = result;
+}
+
+static void signed_invitations_and_replies(void) {
+    const int results[] = {CLIENT_PARSE_DONE, CLIENT_DENIED, CLIENT_OUTBOX_FULL, CLIENT_ERR};
+    for (int outcome = INBOX_SUBMISSION_QUEUED; outcome <= INBOX_SUBMISSION_RETRY; ++outcome) {
+        struct Client* cli = setup();
+        cli->contacts.contacts = calloc(1, sizeof(*cli->contacts.contacts));
+        assert(cli->contacts.contacts);
+        cli->contacts.size = 1;
+        Contact* contact = cli->contacts.contacts;
+        contact->public_key.b[0] = 11;
+        contact->received_permission = (Perm){
+            .giver = contact->public_key, .recipient = cli->keys.pub, .kind = PERMISSION_CONTACT,
+        };
+        contact->issued_contact_permission_hash.b[0] = 12;
+
+        InboxRecord record = {
+            .kind = INBOX_FEED_INVITATION,
+            .contact_permission = contact->received_permission,
+            .invitation = {.sender = cli->keys.pub, .recipient = contact->public_key, .expires_at = 20},
+        };
+        Perm* reply = NULL;
+        ContextID id;
+        if (outcome % 2) {
+            record.kind = INBOX_FEED_REPLY;
+            record.invitation.sender = contact->public_key;
+            record.invitation.recipient = cli->keys.pub;
+            record.feed_permission = (Perm){
+                .giver = cli->keys.pub, .recipient = contact->public_key, .kind = PERMISSION_FEED,
+                .contact_hash = contact->issued_contact_permission_hash,
+            };
+            reply = &record.feed_permission;
+            assert(inbox_submit(cli, &record.invitation, reply, 10, submission_completed, &host, &id) ==
+                   CLIENT_DENIED);
+            contact->issued_feed_permission_hashes = malloc(sizeof(HashT));
+            assert(contact->issued_feed_permission_hashes);
+            contact->issued_feed_permission_hashes[0] = hash_perm(reply);
+            contact->issued_feed_permission_count = 1;
+        }
+        assert(inbox_submit(cli, &record.invitation, reply, 20, submission_completed, &host, &id) ==
+               CLIENT_DENIED);
+        assert(!host.callbacks && !host.begins);
+        host.submission_size = marshal_inbox_record(host.submission, &record);
+        assert(host.submission_size == (reply ? INBOX_REPLY_SIZE : INBOX_INVITATION_SIZE));
+        assert(inbox_submit(cli, &record.invitation, reply, 10, submission_completed, &host, &id) ==
+               CLIENT_OK);
+        memset(&record, 0, sizeof(record));
+        marshal_inbox_submission_reply(host.response, (InboxSubmissionStatus)outcome);
+        host.size = INBOX_SUBMISSION_REPLY_SIZE;
+        client_poll(cli);
+        deliver(cli, id, 1);
+        assert(host.callbacks == 1 && host.result == results[outcome]);
+        teardown(cli);
+    }
+}
+
 int main(void) {
     newest_first_pages_and_refresh();
     missing_denied_and_empty_blocks();
     malformed_and_interrupted_responses();
     allocation_and_start_failures();
+    signed_invitations_and_replies();
     return 0;
 }

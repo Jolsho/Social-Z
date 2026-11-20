@@ -447,7 +447,8 @@ AGREED: NODE INBOX
     The sender node accepts signed QUEUE_INBOX submissions for invitations and replies.
     Inbox deliveries and vouchers share the bounded peer outbox and its per-account entry limit.
     Remove inbox entries after STORED, DENIED, or expiry. Retry FULL, RETRY, and connection failures.
-    Client submission and automatic reply handling remain unwired.
+    Client inbox_submit signs and queues prepared invitations and replies with the current contact permission.
+    A reply is submitted after the node acknowledges FEED registration. Automatic reply handling remains unwired.
 
 
 PERMISSIONS AND VOUCHERS

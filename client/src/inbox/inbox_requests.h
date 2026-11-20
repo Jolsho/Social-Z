@@ -24,8 +24,25 @@ int inbox_get_page(
     InboxPageCallback ready, void* context, ContextID* id
 );
 
+typedef void (*InboxSubmitCallback)(struct Client* cli, ContextID id, int result, void* context);
+
+// Submit a prepared invitation, or pass a prepared FEED permission to submit its reply.
+// Offer a reply after feed_permission_register acknowledges registration. Use fresh UTC seconds.
+// The submission copies both inputs and attaches the current contact's received permission.
+// CLIENT_OK starts the local request; the callback reports CLIENT_PARSE_DONE once the node queues it.
+// Denial, a full outbox, and failure/cancellation report CLIENT_DENIED, CLIENT_OUTBOX_FULL, or CLIENT_ERR.
+// Immediate errors queue no callback. Retrying uses the same invitation and optional FEED permission.
+int inbox_submit(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* reply, uint64_t now,
+    InboxSubmitCallback ready, void* context, ContextID* id
+);
+
 int inbox_send_request(struct Client* cli, ContextID id);
 int inbox_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
 );
 CleanupResult inbox_page_cleanup(struct Client* cli, ContextID id);
+int inbox_submit_handle_response(
+    struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
+);
+CleanupResult inbox_submit_cleanup(struct Client* cli, ContextID id);

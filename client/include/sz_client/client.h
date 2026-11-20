@@ -24,7 +24,7 @@ extern "C" {
 #define CLIENT_INVALID_ID   -4
 #define CLIENT_NOT_FOUND    -5 // Explicit terminal GET miss, distinct from request failure.
 #define CLIENT_DENIED       -6 // Explicit node denial, expired invitation, or invalid contact relationship.
-#define CLIENT_OUTBOX_FULL  -7 // Our node could not admit a complete outgoing voucher batch.
+#define CLIENT_OUTBOX_FULL  -7 // Our node could not admit this outgoing submission.
 #define CLIENT_PENDING      -8 // Terminal lookup: the node is still fetching this owner-scoped blob.
 
 
