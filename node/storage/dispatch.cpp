@@ -5,6 +5,7 @@
  */
 
 #include "storage_actor.h"
+#include "outbox.h"
 #include "permissions.h"
 #include "vouchers.h"
 #include "sz_common/paths.h"
@@ -30,7 +31,8 @@ void StorageActor::handle_internal_msgs() {
             bool blob_request = msg->code >= FS_BLOB_REQUEST && msg->code <= FS_BLOB_ABORT;
             bool redemption = msg->code == FS_VOUCHER_REDEEM || msg->code == FS_VOUCHER_STAGE ||
                 (blob_request && msg->code != FS_BLOB_REQUEST);
-            bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH;
+            bool batch_request = msg->code == FS_PERMISSION_BATCH || msg->code == FS_VOUCHER_BATCH ||
+                msg->code == FS_QUEUE_INBOX;
             std::optional<BlobReply> reply;
             if (msg->from == ACTOR_P2P && redemption) {
                 if (msg->reliable) {
@@ -44,6 +46,8 @@ void StorageActor::handle_internal_msgs() {
                         reply = handle_permission_batch(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
                         reply = handle_voucher_batch(db_, locals_, buffers_, *msg);
+                    } else if (msg->code == FS_QUEUE_INBOX) {
+                        reply = queue_inbox_message(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_INBOX_GET) {
                         reply = get_ready_vouchers(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_INBOX_ACK) {

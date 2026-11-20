@@ -71,6 +71,7 @@ typedef enum FSBlobMessage {
     FS_VOUCHER_INBOX_GET,
     FS_VOUCHER_INBOX_ACK,
     FS_INBOX_GET,
+    FS_QUEUE_INBOX,
 
     // Internal P2P requests and replies use codes outside the peer packet's int16_t range.
     FS_OUTBOX_PULL = 65536,
@@ -146,6 +147,7 @@ typedef struct FSOutboxPull {
     FSOutboxID after;
     uint8_t limit;
     bool next_owner;
+    bool include_inbox;
 } FSOutboxPull;
 
 // A page covers one owner. An empty page can still have a nonzero cursor and more rows.
@@ -157,6 +159,7 @@ typedef struct FSOutboxPage {
 
 typedef struct FSOutboxEntry {
     FSOutboxID id;
+    uint16_t packet_size; // Encoded record bytes without the local submission signature.
     uint8_t packet[VOUCHER_SUBMISSION_SIZE];
 } FSOutboxEntry;
 

@@ -14,7 +14,12 @@ PeerRequestID send_inbox_delivery(Networker& net, ConnID id, const InboxRecord& 
                                   InboxDelivery& delivery, Clock::time_point deadline) {
     uint8_t bytes[INBOX_RECORD_MAX_SIZE];
     size_t size = marshal_inbox_record(bytes, &record);
-    if (!size) {
+    return start_inbox_delivery(net, id, bytes, size, delivery, deadline);
+}
+
+PeerRequestID start_inbox_delivery(Networker& net, ConnID id, const uint8_t* bytes, size_t size,
+                                   InboxDelivery& delivery, Clock::time_point deadline) {
+    if (size != INBOX_INVITATION_SIZE && size != INBOX_REPLY_SIZE) {
         return 0;
     }
 

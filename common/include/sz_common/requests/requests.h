@@ -48,6 +48,7 @@ typedef enum RequestKind {
     REQUEST_INBOX_GET = 9,
     REQUEST_VOUCHER_INBOX_GET = 11,
     REQUEST_VOUCHER_INBOX_ACK = 12,
+    REQUEST_QUEUE_INBOX = 13,
 } RequestKind;
 
 typedef struct Request {
@@ -78,6 +79,7 @@ typedef struct Request {
  * VOUCHER_INBOX_GET uses the same fields for the separate voucher inbox.
  * VOUCHER_INBOX_ACK: owner:32, count:u32, voucher hashes:32 each, signature:64.
  * ACK removes only ready vouchers in that owner's queue; it neither redeems nor deletes packages.
+ * QUEUE_INBOX: record_size:u16, one InboxRecord, then the sending account's signature.
  */
 typedef struct AccountResponseMetadata {
     Key account;
@@ -139,10 +141,8 @@ int parse_hash_batch_response(
 // Either inbox GET adds page_size:u64 and has_older:u8 (0/1), then one consistent newest-first block.
 // Message blocks contain InboxRecord entries; voucher blocks contain fixed VoucherSubmission packets.
 // The cursor is signed; ID zero selects newest. Expired gaps are skipped by the node.
-// Empty page: OK, zero size, has_older=0. DENIED has the same empty fields; SET_READ has neither.
+// An empty page or DENIED reply has zero size and has_older=0.
 // Readers enforce byte budgets and exact payload length; host write boundaries add no fields.
-// GET changes no flags. SET_READ OK follows durable application; absent/expired messages are successful no-ops.
-// Repeating a flag update succeeds without deleting messages or refreshing block expiry.
 // Marshal needs the selected response size; returns bytes written or zero for invalid fields/kind.
 // Parse takes only the fixed header, checks the expected kind, and returns 0 or -1.
 // Both preserve output on failure and allocate nothing; input/output must not overlap.
@@ -171,6 +171,7 @@ size_t marshal_hash_batch_request(uint8_t* out, const Request* request);
 // For PUT, pass only the fixed header; transfer the following ciphertext separately.
 // For QUEUE_VOUCHERS, pass only its fixed header.
 // Receive count submissions and the batch signature separately.
+// QUEUE_INBOX uses inbox_submission_size() and verify_inbox_submission_signature().
 // Usernames are NUL-terminated. Failures leave output unchanged.
 // Input must not overlap output or its hash storage; no input pointers are retained.
 // Parsing checks structure only; verify signatures separately, including for inbox GET.

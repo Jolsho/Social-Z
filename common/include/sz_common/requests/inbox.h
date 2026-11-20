@@ -14,6 +14,9 @@ extern "C" {
 
 #define INBOX_GET_REQUEST_SIZE (4 + KEY_SIZE + 8 + SIGNATURE_SIZE)
 #define INBOX_GET_RESPONSE_SIZE 15
+#define INBOX_SUBMISSION_HEADER_SIZE 6
+#define INBOX_SUBMISSION_MAX_SIZE (INBOX_SUBMISSION_HEADER_SIZE + INBOX_RECORD_MAX_SIZE + SIGNATURE_SIZE)
+#define INBOX_SUBMISSION_REPLY_SIZE 6
 
 // A delivery carries exactly one encoded InboxRecord. Its reply carries one status byte.
 enum {
@@ -27,6 +30,22 @@ typedef enum InboxDeliveryStatus {
     INBOX_DELIVERY_FULL = 2,
     INBOX_DELIVERY_RETRY = 3,
 } InboxDeliveryStatus;
+
+typedef enum InboxSubmissionStatus {
+    INBOX_SUBMISSION_QUEUED = 0,
+    INBOX_SUBMISSION_DENIED = 1,
+    INBOX_SUBMISSION_FULL = 2,
+    INBOX_SUBMISSION_RETRY = 3,
+} InboxSubmissionStatus;
+
+// The sender signs the header and exact record bytes. The record names the sending account.
+// Output must have room for the complete submission and must not overlap the encoded record.
+size_t sign_inbox_submission(uint8_t* out, const uint8_t* record, size_t size, const SigningKey* key);
+// Accepts the header alone and returns the declared complete request size, or zero on error.
+size_t inbox_submission_size(const uint8_t* bytes, size_t size);
+bool verify_inbox_submission_signature(const Key* sender, const uint8_t* bytes, size_t size);
+void marshal_inbox_submission_reply(uint8_t out[INBOX_SUBMISSION_REPLY_SIZE], InboxSubmissionStatus status);
+int parse_inbox_submission_reply(InboxSubmissionStatus* status, const uint8_t* bytes, size_t size);
 
 // Voucher pulls return at most 64 complete packets in one block.
 #define VOUCHER_INBOX_PAGE_CAP 64

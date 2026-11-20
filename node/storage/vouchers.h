@@ -25,10 +25,6 @@ inline VoucherQueueKey voucher_queue_key(uint8_t kind, const Key& recipient, con
     return key;
 }
 
-BlobReply handle_voucher_batch(
-    LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
-BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg);
-BlobReply update_outbox(LMDB* db, const Msg& msg);
 BlobReply admit_voucher_offer(
     LMDB* db, const LocalAccounts& accounts, uint64_t max_blob_size,
     BufferStore* buffers, const Msg& msg);

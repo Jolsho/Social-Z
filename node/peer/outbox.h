@@ -6,6 +6,7 @@
 
 #pragma once
 #include "connection.h"
+#include "inbox_delivery.h"
 #include "vouchers.h"
 #include "sz_node/fs.h"
 
@@ -19,6 +20,8 @@ struct OutboxOffer {
     FSOutboxEntry entry;
     Key peer;
     VoucherOffer reply;
+    InboxDelivery inbox_reply;
+    uint64_t inbox_expires_at = 0;
     OutboxPhase phase;
     ConnID connection = 0;
 };

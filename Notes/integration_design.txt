@@ -444,7 +444,10 @@ AGREED: NODE INBOX
     STORED also covers exact authorized retries. FULL reports inbox quota and RETRY reports a temporary failure.
     Verify the signed invitation, its direction and expiry, and the signed FEED permission on replies.
     The recipient client checks the invitation binding inside the encrypted FEED body.
-    Sender outbox delivery and client reply handling remain unwired.
+    The sender node accepts signed QUEUE_INBOX submissions for invitations and replies.
+    Inbox deliveries and vouchers share the bounded peer outbox and its per-account entry limit.
+    Remove inbox entries after STORED, DENIED, or expiry. Retry FULL, RETRY, and connection failures.
+    Client submission and automatic reply handling remain unwired.
 
 
 PERMISSIONS AND VOUCHERS

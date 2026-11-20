@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "outbox.h"
 #include "vouchers.h"
 #include "accounts.h"
 #include "sz_common/crypto.h"
@@ -14,8 +15,40 @@ static constexpr size_t OUTBOX_SCAN_LIMIT = 64;
 static constexpr size_t OUTBOX_KEY_SIZE = 1 + KEY_SIZE + HASH_SIZE;
 static_assert(sizeof(FSOutboxID) == OUTBOX_KEY_SIZE - 1);
 
-// A deferred entry appends an 8-byte big-endian retry time to the original packet.
-static constexpr size_t OUTBOX_DEFERRED_SIZE = VOUCHER_SUBMISSION_SIZE + sizeof(uint64_t);
+// Fixed packet sizes distinguish vouchers, invitations, and replies in the queue.
+// A deferred entry appends an 8-byte big-endian retry time to its original packet.
+static_assert(INBOX_INVITATION_SIZE + sizeof(uint64_t) < INBOX_REPLY_SIZE &&
+              INBOX_REPLY_SIZE + sizeof(uint64_t) < VOUCHER_SUBMISSION_SIZE);
+static size_t outbox_packet_size(size_t stored_size) {
+    for (size_t size : {INBOX_INVITATION_SIZE, INBOX_REPLY_SIZE, VOUCHER_SUBMISSION_SIZE}) {
+        if (stored_size == size || stored_size == size + sizeof(uint64_t)) {
+            return size;
+        }
+    }
+    return 0;
+}
+
+static int count_outbox(LMDB* db, MDB_txn* txn, uint8_t* owner_key, size_t& queued) {
+    MDB_cursor* cursor;
+    int result = mdb_cursor_open(txn, db->dbi_, &cursor);
+    if (result != 0) {
+        return result;
+    }
+
+    constexpr size_t owner_size = 1 + KEY_SIZE;
+    // Ignore legacy bare hash keys that share the first byte.
+    MDB_val key{owner_size, owner_key}, value;
+    result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+    while (result == 0 && key.mv_size >= owner_size &&
+           memcmp(key.mv_data, owner_key, owner_size) == 0) {
+        if (key.mv_size == OUTBOX_KEY_SIZE && ++queued == OUTBOX_LIMIT) {
+            break;
+        }
+        result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+    }
+    mdb_cursor_close(cursor);
+    return result == MDB_NOTFOUND ? 0 : result;
+}
 
 static VoucherBatchStatus store_vouchers(
     LMDB* db, const VoucherBatch& batch, const uint8_t* packet
@@ -31,22 +64,7 @@ static VoucherBatchStatus store_vouchers(
     }
 
     size_t queued = 0;
-    MDB_cursor* cursor;
-    int result = mdb_cursor_open(txn, db->dbi_, &cursor);
-    if (result == 0) {
-        MDB_val key{owner_size, key_bytes};
-        MDB_val value;
-        result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
-        while (result == 0 && key.mv_size == sizeof(key_bytes) &&
-               memcmp(key.mv_data, key_bytes, owner_size) == 0) {
-            ++queued;
-            result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
-        }
-        mdb_cursor_close(cursor);
-    }
-    if (result == MDB_NOTFOUND) {
-        result = 0;
-    }
+    int result = count_outbox(db, txn, key_bytes, queued);
 
     for (uint32_t i = 0; i < batch.count && result == 0; ++i, packet += VOUCHER_SUBMISSION_SIZE) {
         Hasher hasher = new_hasher();
@@ -100,6 +118,67 @@ BlobReply handle_voucher_batch(
     }
 
     vec_grow_by(reply, marshal_voucher_batch_response(reply->b, status));
+    return {FS_BLOB_REPLY, reply};
+}
+
+static InboxSubmissionStatus store_inbox_message(LMDB* db, const InboxRecord& record,
+                                                const uint8_t* bytes, size_t size) {
+    HashT hash = hash_inbox_record(&record);
+    auto key = voucher_queue_key('O', record.contact_permission.recipient, hash);
+    MDB_txn* txn;
+    if (mdb_txn_begin(db->env_, nullptr, 0, &txn) != 0) {
+        return INBOX_SUBMISSION_RETRY;
+    }
+
+    int result = exists(db, key.data(), key.size(), txn);
+    if (result == MDB_NOTFOUND) {
+        size_t queued = 0;
+        result = count_outbox(db, txn, key.data(), queued);
+        if (result == 0) {
+            result = queued >= OUTBOX_LIMIT ? MDB_MAP_FULL
+                                          : put(db, key.data(), key.size(), bytes, size, txn);
+        }
+    }
+    if (result == 0) {
+        result = mdb_txn_commit(txn);
+    } else {
+        mdb_txn_abort(txn);
+    }
+    if (result == 0) {
+        return INBOX_SUBMISSION_QUEUED;
+    }
+    return result == MDB_MAP_FULL ? INBOX_SUBMISSION_FULL : INBOX_SUBMISSION_RETRY;
+}
+
+BlobReply queue_inbox_message(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg) {
+    const Vec* input = msg.data;
+    if (!input || !input->b || input->len > input->cap) {
+        return {FS_BLOB_FAILED};
+    }
+    Vec* reply = grab_buff(buffers, INBOX_SUBMISSION_REPLY_SIZE);
+    if (!reply) {
+        return {FS_BLOB_FAILED};
+    }
+
+    InboxSubmissionStatus status = INBOX_SUBMISSION_DENIED;
+    size_t total = inbox_submission_size(input->b, input->len);
+    if (total && total == input->len) {
+        size_t size = total - INBOX_SUBMISSION_HEADER_SIZE - SIGNATURE_SIZE;
+        const auto* bytes = input->b + INBOX_SUBMISSION_HEADER_SIZE;
+        InboxRecord record;
+        if (parse_inbox_record(&record, bytes, size) == static_cast<int>(size)) {
+            const Key& sender = record.contact_permission.recipient;
+            time_t now = time(nullptr);
+            if (now < 0) {
+                status = INBOX_SUBMISSION_RETRY;
+            } else if (accounts.by_key.contains(sender) && record.invitation.expires_at > static_cast<uint64_t>(now) &&
+                       verify_inbox_submission_signature(&sender, input->b, input->len)) {
+                status = store_inbox_message(db, record, bytes, size);
+            }
+        }
+    }
+    marshal_inbox_submission_reply(reply->b, status);
+    vec_grow_by(reply, INBOX_SUBMISSION_REPLY_SIZE);
     return {FS_BLOB_REPLY, reply};
 }
 
@@ -160,6 +239,10 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
         memcmp(key.mv_data, key_bytes, sizeof(key_bytes)) == 0) {
         result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
     }
+    while (result == 0 && static_cast<const uint8_t*>(key.mv_data)[0] == 'O' &&
+           key.mv_size != sizeof(key_bytes)) {
+        result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+    }
 
     time_t now = time(nullptr);
     if (now < 0) {
@@ -179,23 +262,26 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
             page.more = 1;
             break;
         }
-        if (value.mv_size != VOUCHER_SUBMISSION_SIZE && value.mv_size != OUTBOX_DEFERRED_SIZE) {
+        size_t packet_size = outbox_packet_size(value.mv_size);
+        if (!packet_size) {
             result = MDB_CORRUPTED;
             break;
         }
 
-        FSOutboxEntry entry;
+        FSOutboxEntry entry{};
         memcpy(&entry.id, static_cast<const uint8_t*>(key.mv_data) + 1, sizeof(entry.id));
         page.next = entry.id;
         ++scanned;
 
         const auto* stored = static_cast<const uint8_t*>(value.mv_data);
         uint64_t retry_at = 0;
-        if (value.mv_size == OUTBOX_DEFERRED_SIZE) {
-            memcpy(&retry_at, stored + VOUCHER_SUBMISSION_SIZE, sizeof(retry_at));
+        if (value.mv_size > packet_size) {
+            memcpy(&retry_at, stored + packet_size, sizeof(retry_at));
         }
-        if (be64toh(retry_at) <= static_cast<uint64_t>(now)) {
-            memcpy(entry.packet, stored, sizeof(entry.packet));
+        if ((pull.include_inbox || packet_size == VOUCHER_SUBMISSION_SIZE) &&
+            be64toh(retry_at) <= static_cast<uint64_t>(now)) {
+            entry.packet_size = packet_size;
+            memcpy(entry.packet, stored, packet_size);
             vec_write(reply, &entry, sizeof(entry));
             ++page.count;
         }
@@ -234,16 +320,18 @@ BlobReply update_outbox(LMDB* db, const Msg& msg) {
     int result = mdb_get(txn, db->dbi_, &key, &value);
     if (result == 0 && update.retry_at == 0) {
         result = mdb_del(txn, db->dbi_, &key, nullptr);
-    } else if (result == 0 &&
-               (value.mv_size == VOUCHER_SUBMISSION_SIZE || value.mv_size == OUTBOX_DEFERRED_SIZE)) {
-        uint8_t stored[OUTBOX_DEFERRED_SIZE];
-        uint64_t retry_at = htobe64(update.retry_at);
-        memcpy(stored, value.mv_data, VOUCHER_SUBMISSION_SIZE);
-        memcpy(stored + VOUCHER_SUBMISSION_SIZE, &retry_at, sizeof(retry_at));
-        value = {sizeof(stored), stored};
-        result = mdb_put(txn, db->dbi_, &key, &value, 0);
     } else if (result == 0) {
-        result = MDB_CORRUPTED;
+        size_t size = outbox_packet_size(value.mv_size);
+        if (size) {
+            uint8_t stored[VOUCHER_SUBMISSION_SIZE + sizeof(uint64_t)];
+            uint64_t retry_at = htobe64(update.retry_at);
+            memcpy(stored, value.mv_data, size);
+            memcpy(stored + size, &retry_at, sizeof(retry_at));
+            value = {size + sizeof(retry_at), stored};
+            result = mdb_put(txn, db->dbi_, &key, &value, 0);
+        } else {
+            result = MDB_CORRUPTED;
+        }
     }
 
     if (result == 0) {

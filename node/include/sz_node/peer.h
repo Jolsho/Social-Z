@@ -29,7 +29,7 @@ typedef struct PeerConfig {
     size_t peer_count;
     const PeerAccountRoute* account_routes;
     size_t account_route_count;
-    bool deliver_vouchers; // Run the voucher queues against a compatible storage actor.
+    bool deliver_vouchers; // Run outbox delivery and voucher redemption against a compatible storage actor.
     uint16_t offers_per_turn; // Zero defaults to eight.
     uint16_t redemptions_per_batch; // Zero defaults to four. Supported range is one to eight.
 } PeerConfig;

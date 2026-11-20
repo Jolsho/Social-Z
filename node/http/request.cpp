@@ -131,6 +131,9 @@ static int read_body(llhttp_t* parser, const char* bytes, size_t size) {
             case REQUEST_VOUCHER_INBOX_GET:
                 blob.header_limit = INBOX_GET_REQUEST_SIZE;
                 break;
+            case REQUEST_QUEUE_INBOX:
+                blob.header_limit = INBOX_SUBMISSION_HEADER_SIZE;
+                break;
             default:
                 connection.response = http_response::BAD_REQUEST;
                 return -1;
@@ -150,20 +153,27 @@ static int read_body(llhttp_t* parser, const char* bytes, size_t size) {
             continue;
         }
 
-        if (is_http_batch_request(blob.kind)) {
-            // The count is big-endian and determines the complete signed body size.
-            uint32_t count = 0;
-            for (size_t i = HASH_BATCH_HEADER_SIZE - sizeof(count); i < HASH_BATCH_HEADER_SIZE; ++i) {
-                count = (count << 8) | blob.header[i];
+        if (blob.kind == REQUEST_QUEUE_INBOX || is_http_batch_request(blob.kind)) {
+            size_t total = 0;
+            if (blob.kind == REQUEST_QUEUE_INBOX) {
+                total = inbox_submission_size(blob.header.data(), blob.header_size);
+            } else {
+                // The count is big-endian and determines the complete signed body size.
+                uint32_t count = 0;
+                for (size_t i = HASH_BATCH_HEADER_SIZE - sizeof(count); i < HASH_BATCH_HEADER_SIZE; ++i) {
+                    count = (count << 8) | blob.header[i];
+                }
+                bool vouchers = blob.kind == REQUEST_QUEUE_VOUCHERS;
+                uint32_t max_count = vouchers ? VOUCHER_BATCH_MAX_COUNT : PERMISSION_BATCH_MAX_COUNT;
+                if (count && count <= max_count) {
+                    size_t entry_size = vouchers ? VOUCHER_SUBMISSION_SIZE : HASH_SIZE;
+                    total = blob.header_limit + count * entry_size + SIGNATURE_SIZE;
+                }
             }
-            bool vouchers = blob.kind == REQUEST_QUEUE_VOUCHERS;
-            uint32_t max_count = vouchers ? VOUCHER_BATCH_MAX_COUNT : PERMISSION_BATCH_MAX_COUNT;
-            if (!count || count > max_count) {
+            if (!total) {
                 connection.response = http_response::BAD_REQUEST;
                 return -1;
             }
-            size_t entry_size = vouchers ? VOUCHER_SUBMISSION_SIZE : HASH_SIZE;
-            size_t total = blob.header_limit + count * entry_size + SIGNATURE_SIZE;
             blob.upload_buffer = grab_buff(connection.buffers, total);
             if (!blob.upload_buffer) {
                 connection.response = http_response::FAILED;

@@ -46,11 +46,12 @@ void submit_blob_step(BufferStore* buffers, MsgBuffer* outgoing, ConnID id,
             (blob.kind != REQUEST_BLOB_PUT && !connection.request_done)) {
             return;
         }
-        if (is_http_batch_request(blob.kind)) {
+        if (blob.kind == REQUEST_QUEUE_INBOX || is_http_batch_request(blob.kind)) {
             data = blob.upload_buffer;
             blob.upload_buffer = nullptr;
             switch (blob.kind) {
                 case REQUEST_QUEUE_VOUCHERS: code = FS_VOUCHER_BATCH; break;
+                case REQUEST_QUEUE_INBOX: code = FS_QUEUE_INBOX; break;
                 case REQUEST_VOUCHER_INBOX_ACK: code = FS_VOUCHER_INBOX_ACK; break;
                 default: code = FS_PERMISSION_BATCH; break;
             }
@@ -110,6 +111,8 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         metadata_size = ACCOUNT_RESPONSE_SIZE;
     } else if (connection.blob.kind == REQUEST_QUEUE_VOUCHERS) {
         metadata_size = VOUCHER_BATCH_RESPONSE_SIZE;
+    } else if (connection.blob.kind == REQUEST_QUEUE_INBOX) {
+        metadata_size = INBOX_SUBMISSION_REPLY_SIZE;
     } else if (is_http_batch_request(connection.blob.kind)) {
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }

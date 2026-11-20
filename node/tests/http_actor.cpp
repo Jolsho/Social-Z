@@ -600,6 +600,96 @@ static void stop_node_process(pid_t child) {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+static void check_queued_invitation(uint16_t source, uint16_t destination,
+                                    const KeyPair& author, const KeyPair& reader, const Perm& contact,
+                                    const std::filesystem::path& source_dir) {
+    InboxRecord record{.kind = INBOX_FEED_INVITATION, .contact_permission = contact};
+    record.invitation = {
+        .sender = author.pub, .recipient = reader.pub, .expires_at = static_cast<uint64_t>(time(nullptr)) + 60,
+    };
+    HashT hash = hash_feed_invitation(&record.invitation);
+    assert(sign_hash(&author.priv, &record.invitation.signature, &hash) == 0);
+    uint8_t encoded[INBOX_INVITATION_SIZE];
+    assert(marshal_inbox_record(encoded, &record) == sizeof(encoded));
+    auto queue = [&](const SigningKey& key) {
+        uint8_t bytes[INBOX_SUBMISSION_MAX_SIZE];
+        size_t size = sign_inbox_submission(bytes, encoded, sizeof(encoded), &key);
+        assert(size == INBOX_SUBMISSION_HEADER_SIZE + sizeof(encoded) + SIGNATURE_SIZE);
+        auto reply = post_social_bytes(source, {reinterpret_cast<const char*>(bytes), size});
+        InboxSubmissionStatus status;
+        assert(parse_inbox_submission_reply(&status, reinterpret_cast<const uint8_t*>(reply.data()),
+                                            reply.size()) == 0);
+        return status;
+    };
+    assert(queue(reader.priv) == INBOX_SUBMISSION_DENIED);
+    assert(queue(author.priv) == INBOX_SUBMISSION_QUEUED);
+    assert(queue(author.priv) == INBOX_SUBMISSION_QUEUED);
+
+    Request request{.kind = REQUEST_INBOX_GET, .data = {.inbox = {.owner = reader.pub}}};
+    assert(sign_inbox_request(&request, &reader.priv) == 0);
+    uint8_t pull[INBOX_GET_REQUEST_SIZE];
+    assert(marshal_inbox_request(pull, &request) == sizeof(pull));
+    bool arrived = false;
+    for (int attempt = 0; attempt < 150 && !arrived; ++attempt) {
+        auto reply = post_social_bytes(destination, {reinterpret_cast<const char*>(pull), sizeof(pull)});
+        const auto* bytes = reinterpret_cast<const uint8_t*>(reply.data());
+        InboxResponse page;
+        assert(reply.size() >= INBOX_GET_RESPONSE_SIZE && parse_inbox_response(
+            &page, request.kind, bytes, INBOX_GET_RESPONSE_SIZE) == 0 && page.status == INBOX_RESPONSE_OK);
+        assert(reply.size() == INBOX_GET_RESPONSE_SIZE + page.page_size);
+        if (page.page_size) {
+            assert(page.page_size == INBOX_BLOCK_HEADER_SIZE + sizeof(encoded));
+            bytes += INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE;
+            assert(memcmp(bytes, encoded, sizeof(encoded)) == 0);
+            arrived = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    assert(arrived);
+
+    // The recipient's quota is now full. The sender must keep the next invitation for retry.
+    HashT delivered = hash_inbox_record(&record);
+    record.invitation.nonce.b[0]++;
+    hash = hash_feed_invitation(&record.invitation);
+    assert(sign_hash(&author.priv, &record.invitation.signature, &hash) == 0);
+    assert(marshal_inbox_record(encoded, &record) == sizeof(encoded));
+    assert(queue(author.priv) == INBOX_SUBMISSION_QUEUED);
+    HashT deferred = hash_inbox_record(&record);
+
+    MDB_env* env;
+    auto path = source_dir / "fs/lmdb";
+    assert(mdb_env_create(&env) == 0 && mdb_env_open(env, path.c_str(), MDB_RDONLY, 0) == 0);
+    bool settled = false;
+    for (int attempt = 0; attempt < 150 && !settled; ++attempt) {
+        MDB_txn* txn;
+        MDB_dbi db;
+        assert(mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn) == 0);
+        assert(mdb_dbi_open(txn, nullptr, 0, &db) == 0);
+        uint8_t key[1 + KEY_SIZE + HASH_SIZE]{'O'};
+        memcpy(key + 1, author.pub.b, KEY_SIZE);
+        memcpy(key + 1 + KEY_SIZE, delivered.b, HASH_SIZE);
+        MDB_val id{sizeof(key), key}, value;
+        int first = mdb_get(txn, db, &id, &value);
+        memcpy(key + 1 + KEY_SIZE, deferred.b, HASH_SIZE);
+        int second = mdb_get(txn, db, &id, &value);
+        if (first == MDB_NOTFOUND && second == 0 && value.mv_size == sizeof(encoded) + sizeof(uint64_t)) {
+            uint64_t retry_at;
+            const auto* stored = static_cast<const uint8_t*>(value.mv_data);
+            memcpy(&retry_at, stored + sizeof(encoded), sizeof(retry_at));
+            assert(memcmp(stored, encoded, sizeof(encoded)) == 0);
+            assert(be64toh(retry_at) > static_cast<uint64_t>(time(nullptr)));
+            settled = true;
+        }
+        mdb_txn_abort(txn);
+        if (!settled) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    mdb_env_close(env);
+    assert(settled);
+}
+
 static void check_peer_executables(const char* executable, const char* root, const KeyPair& author) {
     auto source_dir = std::filesystem::path(root) / "source";
     auto recipient_dir = std::filesystem::path(root) / "recipient";
@@ -619,7 +709,7 @@ static void check_peer_executables(const char* executable, const char* root, con
     auto bob_config = recipient_dir / "socialz.conf";
     std::ofstream bob(bob_config);
     bob << "data_dir = " << recipient_dir.string() << "\nhttp_port = 0\npeer_port = 0\n"
-        << "peer = " << source_key << "\nredemptions_per_batch = 2\n";
+        << "peer = " << source_key << "\nredemptions_per_batch = 2\ninbox_contact_messages = 1\n";
     bob.close();
     assert(bob);
     uint16_t bob_http, bob_peer;
@@ -659,6 +749,7 @@ static void check_peer_executables(const char* executable, const char* root, con
     assert(sign_hash(&reader.priv, &offer.contact.signature, &permissions[0]) == 0);
     assert(sign_hash(&reader.priv, &offer.feed.signature, &permissions[1]) == 0);
     assert(post_hash_batch(bob_http, reader, REQUEST_NEW_PERMISSIONS, permissions) == HASH_BATCH_APPLIED);
+    check_queued_invitation(alice_http, bob_http, author, reader, offer.contact, source_dir);
 
     offer.voucher.sender = author.pub;
     offer.voucher.recipient = reader.pub;
