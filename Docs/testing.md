@@ -24,11 +24,10 @@ CTest runs the executables that have already been built.
 ```sh
 ctest --preset tests -L '^common$'
 ctest --preset tests -L '^client$'
-ctest --preset tests -L '^node$'
 ```
 
-Tests are currently registered for common and client.
-Node has no registered tests yet.
+The tests-only presets register the common and client tests.
+Use a [normal Linux build](../Development/linux/README.md) with `BUILD_TESTING=ON` and `HTTP=ON` for node tests.
 Use `ctest --preset tests -N` to list the registered tests after configuring.
 An empty selection reports an error rather than a successful test run.
 The existing ledger tests are not included in this setup.
@@ -52,7 +51,7 @@ It also covers pool exhaustion, synchronous replies, and password re-encryption 
 It checks that login recovers page metadata and keys together.
 Authenticated records with invalid page ranges are rejected without installing account state.
 Wrong passwords and identity mismatches preserve pre-existing output values.
-Node username registration and real proxy/P2P transport remain unverified.
+The native node executable test covers enrollment and account lookup, plus inbox and voucher delivery between two Linux node processes.
 
 The owner-update test checks exact wire bytes and independent signature and locator preimages.
 It rejects truncated or trailing data, unknown identifiers, and revision overflow.
@@ -63,7 +62,7 @@ The account-header test checks exact wire bytes, page ranges, and copied input o
 It rejects malformed lengths, unsupported versions, wrong record kinds, and reversed ranges.
 It checks that failed calls preserve their outputs and that full u64 indices round-trip.
 Encrypted account-header retrieval is covered by the login test through the host hook.
-The actual node resolver and transport remain unverified.
+The executable test exercises the node's username lookup and HTTP response.
 
 The feed-page test checks fixed package metadata, exact bytes, and rebuilt entry indices.
 It rejects malformed records and preserves the old page on allocation failure.

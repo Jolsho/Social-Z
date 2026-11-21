@@ -27,18 +27,13 @@ Holds social data, network state, input, and the visual world.
 The backend which stores data and communicates with peers.
 Its components exchange messages through actors.
 
-### [proxy](proxy/README.md)
-
-A Go HTTP server and bridge into the node.
-Meant to serve a web interface and forward requests.
-
 ### [Development](Development/README.md)
 
 Tools and experiments around running the system.
 Includes a daemon and a separate C++ proxy implementation.
 
 The root CMake project builds common, node, and client.
-The Go programs have their own modules.
+The development daemon has its own Go module.
 
 ## Reading the documentation
 
@@ -54,7 +49,7 @@ Those files can describe possibilities beyond the current implementation.
 The client turns stored social data into something a person can use.
 The node provides the services behind that data.
 P2P lets nodes exchange messages without a central HTTP server.
-The proxy is intended to expose node services to a web interface.
+The node's HTTP actor accepts client requests.
 Development tools deal with the environment around these programs.
 
 The split lets the visual interface and backend develop separately.
@@ -72,11 +67,10 @@ Links open the corresponding source file.
 - [CMakeLists.txt:13](../CMakeLists.txt#L13) starts the main C and C++ build structure.
 - [client/src/client.h:30](../client/src/client.h#L30) brings the client components together.
 - [node/main.cpp:14](../node/main.cpp#L14) shows the standalone node startup.
-- [proxy/main.go:14](../proxy/main.go#L14) connects the Go server and node bridge.
 
 ## TODO
 
-- Connect the client, proxy, and node into a complete request flow.
+- Connect the client and node into a complete request flow.
 
 - Finish the service wiring and the platform integrations.
 

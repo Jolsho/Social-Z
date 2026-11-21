@@ -7,6 +7,7 @@
 #include "vouchers.h"
 #include "sz_node/utils/path.hpp"
 #include "sz_node/utils/shutdown.h"
+#include <ctime>
 #include <filesystem>
 #include <memory>
 
@@ -36,29 +37,18 @@ ActorThread* start_fs(Actor* actor, FSConfig* conf) {
     }
 }
 
-StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
-    allotted_space(conf->allotted_space),
-    fs_root_(cpy_apnd(conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir,
-                     "/fs/f_tree")),
-    chans_(chans)
-{
+StorageActor::StorageActor(Actor* chans, FSConfig* conf) : chans_(chans) {
     const auto data_dir = conf->data_dir ? std::filesystem::path(conf->data_dir) : PATHS.data_dir;
-    std::string database = cpy_apnd(data_dir, "/fs/lmdb");
+    const auto database = data_dir / "fs/lmdb";
+    const auto blob_root = data_dir / "fs/f_tree/blobs";
     std::error_code error;
-    std::filesystem::create_directories(fs_root_ + "/tmp", error);
-    if (error) {
-        return;
-    }
     std::filesystem::create_directories(database, error);
     if (error) {
         return;
     }
 
-    path_.reserve(fs_root_.size() + HASH_SIZE * 2);
-    open_files_.reserve(conf->concurrent_sessions);
-    sessions_.reserve(conf->concurrent_sessions);
     if (!load_accounts(locals_, data_dir) ||
-        !open_blob_store(blobs_, fs_root_ + "/blobs",
+        !open_blob_store(blobs_, blob_root.string(),
                          conf->concurrent_sessions, conf->allotted_space, conf->max_put_bytes)) {
         return;
     }
@@ -78,9 +68,6 @@ StorageActor::StorageActor(Actor* chans, FSConfig* conf) :
 }
 
 StorageActor::~StorageActor() {
-    for (const auto& [hash, file] : open_files_) {
-        close(file.fd);
-    }
     delete_event_buffer(events_);
     delete_msg_buffer(in_msgs_);
     delete_msg_buffer(free_out_msgs_);
@@ -108,24 +95,6 @@ void StorageActor::poll_loop() {
             expire_inbox_blocks(inbox_, buffers_, now);
             last_inbox_sweep = now;
         }
-        while (!pending_perms_.empty() && pending_perms_.front().expires <= now) {
-            pending_perms_.pop_front();
-        }
-        while (!session_expires_.empty() && std::get<0>(session_expires_.top()) < now) {
-            auto [expiration, id] = session_expires_.top();
-            auto it = sessions_.find(id);
-            if (it != sessions_.end()) {
-                Session& s = it->second;
-                close(s.file->fd);
-                std::string path = derive_path(s.file->hash);
-                open_files_.erase(s.file->hash);
-                remove(path.c_str());
-                sessions_.erase(it);
-            }
-            session_expires_.pop();
-        }
-
-        handle_outbound();
         update_actor(chans_, &in_msgs_->cursor_, &free_out_msgs_->cursor_);
         // The network actor can send the current chunk while FS fills the spare.
         prefetch_blob_reads(blobs_, buffers_);

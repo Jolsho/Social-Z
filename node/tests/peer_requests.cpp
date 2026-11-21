@@ -55,12 +55,30 @@ int main() {
                incoming.result == RequestResult::Complete;
     });
 
-    // The completed request ignores its reply only after the full frame authenticates.
+    // Force a partial write of a maximum-size frame on the live connection.
+    int send_buffer = 16384;
+    assert(setsockopt(sockets[0], SOL_SOCKET, SO_SNDBUF, &send_buffer, sizeof(send_buffer)) == 0);
     std::vector<uint8_t> frame(BUFF_1M + 1, 0x5a);
     auto& sender = alice.connections_[alice_id];
     auto& receiver = bob.connections_[bob_id];
     assert(!peer::queue_frame(alice, sender, P2P_PONG, b, frame.data(), frame.size()));
     assert(peer::queue_frame(alice, sender, P2P_PONG, b, frame.data(), BUFF_1M));
+
+    Packet& packet = sender.writes.front().packet;
+    assert(write(sockets[0], packet.get_prefix_cursor(), 5) == 5);
+    packet.prefix_cursor_ = 5;
+    assert(peer::read_frame(bob, receiver));
+    assert(receiver.reader.prefix_cursor_ == 5 && !receiver.reader.buff_);
+
+    assert(peer::write_frame(alice, sender) && !sender.writes.empty());
+    assert(packet.prefix_cursor_ == Packet::PREFIX_LEN);
+    uint64_t partial = packet.body_cursor_;
+    assert(partial > 0 && partial < BUFF_1M);
+    assert(peer::write_frame(alice, sender) && packet.body_cursor_ == partial);
+    assert(peer::read_frame(bob, receiver) && receiver.reader.body_cursor_ == partial);
+    assert(peer::read_frame(bob, receiver) && receiver.reader.body_cursor_ == partial);
+
+    // The completed request ignores its reply after the full frame authenticates.
     pump_until([&] { return sender.writes.empty() && !receiver.reader.prefix_cursor_; });
     assert(peer::ready(alice, alice_id) && peer::ready(bob, bob_id));
 

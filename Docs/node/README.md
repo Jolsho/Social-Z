@@ -27,11 +27,7 @@ The storage actor dispatches messages to operations in the same directory.
 
 ### http
 
-Loopback HTTP entry point for account and blob operations, permission updates, and voucher submissions.
-
-### [database](database.md)
-
-Structured records and database request handling.
+Loopback HTTP entry point for accounts, blobs, permissions, inbox messages, and vouchers.
 
 ### ledger
 
@@ -82,8 +78,8 @@ bounded batches.
 
 P2P deals with the remote connection and packet handling.
 FS deals with content transfers and permission checks.
-DB deals with structured records and queries.
-LOG receives diagnostic messages from those services.
+Storage keeps account indexes, permissions, inboxes, and queues in LMDB.
+The optional log actor handles diagnostic messages.
 The ledger is intended to manage shared economic state.
 
 A service sends a message when it needs another service to do work.
@@ -100,10 +96,4 @@ Replies can use the connection ID to identify the original exchange.
 
 ## TODO
 
-- Complete actor registration and startup for the chosen runtime.
-  [node/main.cpp:51](../../node/main.cpp#L51)
-
 - Connect the ledger actor to its processing loop.
-  [node/main.cpp:26](../../node/main.cpp#L26)
-
-- Align request formats across the services and proxy.

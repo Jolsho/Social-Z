@@ -5,7 +5,6 @@
 
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
-#include "sz_node/utils/error.h"
 #include <cassert>
 #include <cstdlib>
 #include <filesystem>
@@ -16,13 +15,13 @@
 static Vec* send_invalid(MsgBuffer* incoming, ConnID id, Priority priority,
                          bool reliable = false) {
     Vec* data = new_vec(2);
-    const uint8_t invalid_path[] = {0xff, 0};
-    assert(data && vec_write(data, invalid_path, sizeof(invalid_path)));
+    const uint8_t truncated_request[] = {0, 0};
+    assert(data && vec_write(data, truncated_request, sizeof(truncated_request)));
     Msg* msg = consume_msg(incoming);
     assert(msg);
     *msg = Msg{
         .too = ACTOR_FS, .from = ACTOR_RPC, .reliable = reliable,
-        .id = id, .priority = priority, .data = data,
+        .id = id, .code = FS_BLOB_REQUEST, .priority = priority, .data = data,
     };
     return data;
 }
@@ -43,9 +42,9 @@ static void round_trip(Actor* actor, MsgBuffer* incoming, MsgBuffer* outgoing, C
             assert(poll(&event, 1, 2000) == 1);
         }
         Msg* reply = consume_msg(outgoing);
-        assert(reply && reply->too == ACTOR_RPC && reply->data);
+        assert(reply && reply->too == ACTOR_RPC);
         if (reply->is_wiped) {
-            assert(reply->from == ACTOR_RPC && reply->data->len == 0);
+            assert(reply->from == ACTOR_RPC && reply->data && reply->data->len == 0);
             assert(reply->data->c == reply->data->b);
             if (reply->data == work) {
                 assert(!work_returned);
@@ -55,7 +54,7 @@ static void round_trip(Actor* actor, MsgBuffer* incoming, MsgBuffer* outgoing, C
                 critical_returned = true;
             }
         } else {
-            assert(reply->from == ACTOR_FS && reply->code == E_MALFORMED);
+            assert(reply->from == ACTOR_FS && reply->code == FS_BLOB_FAILED && !reply->data);
             if (reply->id == id) {
                 assert(!work_reply);
                 work_reply = true;
@@ -63,11 +62,6 @@ static void round_trip(Actor* actor, MsgBuffer* incoming, MsgBuffer* outgoing, C
                 assert(reply->id == id + 2 && !critical_reply);
                 critical_reply = true;
             }
-            const char* expected = "FS_internal_local() :: invalid path";
-            Error error{.msg = expected};
-            assert(reply->data->len == error_size(&error));
-            assert(memcmp(reply->data->b + KEY_SIZE + sizeof(int) + sizeof(size_t),
-                          expected, strlen(expected)) == 0);
         }
         free_vec(reply->data);
         reply->data = nullptr;
@@ -102,13 +96,14 @@ static void routed_round_trip(SZT* node) {
         poll_actor(rpc, events, incoming, outgoing, 1000);
         assert(events->size >= 0);
         while (Msg* msg = consume_msg(incoming)) {
-            assert(msg->too == ACTOR_RPC && msg->data);
+            assert(msg->too == ACTOR_RPC);
             if (msg->is_wiped) {
                 assert(returned < 2 && msg->from == ACTOR_RPC && msg->data == inputs[returned]);
+                assert(msg->id == 77 + returned && msg->code == FS_BLOB_FAILED);
                 returned++;
             } else {
                 assert(received < 2 && msg->from == ACTOR_FS && msg->id == 77 + received);
-                assert(msg->code == E_MALFORMED);
+                assert(msg->code == FS_BLOB_FAILED && !msg->data);
                 received++;
             }
             free_vec(msg->data);
@@ -129,8 +124,8 @@ int main() {
     char data_dir[] = "/tmp/sz-fs-actor-XXXXXX";
     assert(mkdtemp(data_dir));
     std::filesystem::path root(data_dir);
-    std::filesystem::create_directories(root / "fs/f_tree/tmp");
-    auto existing_file = root / "fs/f_tree/tmp/existing";
+    std::filesystem::create_directories(root / "fs/f_tree/blobs");
+    auto existing_file = root / "fs/f_tree/blobs/existing";
     std::ofstream(existing_file) << "preserve";
 
     ActorConfig config = default_actor_config(ACTOR_FS, 8);

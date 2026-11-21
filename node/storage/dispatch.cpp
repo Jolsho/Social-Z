@@ -8,8 +8,6 @@
 #include "outbox.h"
 #include "permissions.h"
 #include "vouchers.h"
-#include "sz_common/paths.h"
-#include <algorithm>
 
 void StorageActor::handle_internal_msgs() {
     while (Msg* msg = consume_msg(in_msgs_)) {
@@ -76,8 +74,6 @@ void StorageActor::handle_internal_msgs() {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
                     reply = admit_inbox_delivery(inbox_, locals_, buffers_, *msg);
                 }
-            } else if (msg->data && msg->data->len > sizeof(FS_PATH)) {
-                handle_fs_path(msg);
             }
 
             if (reply) {
@@ -108,154 +104,5 @@ void StorageActor::handle_internal_msgs() {
             put_buff(buffers_, msg->data);
         }
         msg->data = nullptr;
-    }
-}
-
-void StorageActor::handle_fs_path(Msg* msg) {
-    Error error{.id = msg->id};
-    FS_PATH path;
-    msg->data->c = msg->data->b;
-    vec_read(msg->data, &path, sizeof(path));
-
-    if (msg->from == ACTOR_P2P) {
-        switch (path) {
-            case FS_VOUCHER:
-                voucher(msg, error);
-                break;
-            case FS_REDEEM:
-                redeem_remote(msg, error);
-                break;
-            case FS_REWARD:
-                reward(msg, error);
-                break;
-            case FS_GIVE:
-                give_remote(msg, error);
-                break;
-            case FS_SETTLE:
-                settle_remote(msg, error);
-                break;
-            case FS_ASK:
-                ask_remote(msg, error);
-                break;
-            case FS_REVOKE:
-                revoke_remote(msg, error);
-                break;
-            default:
-                error.msg = "FS_internal_remote() :: invalid path";
-                error.code = E_MALFORMED;
-                break;
-        }
-    } else {
-        switch (path) {
-            case FS_REDEEM:
-                redeem_local(msg, error);
-                break;
-            case FS_GIVE:
-                give_local(msg, error);
-                break;
-            case FS_SETTLE:
-                settle_local(msg, error);
-                break;
-            case FS_ASK:
-                ask_local(msg, error);
-                break;
-            case FS_REVOKE:
-                revoke_local(msg, error);
-                break;
-            default:
-                error.msg = "FS_internal_local() :: invalid path";
-                error.code = E_MALFORMED;
-                break;
-        }
-    }
-
-    if (is_err(&error)) {
-        handle_err(error, static_cast<Actors>(msg->from));
-    }
-}
-
-void StorageActor::handle_outbound() {
-    const int MAX_OUTS_PER_ROUND = 8;
-    constexpr uint64_t LEGACY_TRANSFER_CHUNK_SIZE = 65386;
-    for (int i = 0; i < MAX_OUTS_PER_ROUND && !outbound_.empty(); i++) {
-        Session& s = outbound_.front();
-
-        Msg* m = consume_msg(free_out_msgs_);
-        if (!m) break;
-
-        m->priority = PRIORITY_WORK;
-        uint64_t si = std::min(LEGACY_TRANSFER_CHUNK_SIZE,
-                               s.file->size - s.byte_count + SID_SZ + sizeof(uint64_t));
-        m->data = grab_buff(buffers_, si);
-        m->too = s.actor;
-
-        FS_PATH p = FS_REWARD;
-        vec_write(m->data, &p, sizeof(FS_PATH));
-        vec_write(m->data, s.id.data(), s.id.size());
-
-        if (lseek(s.file->fd, s.byte_count,  SEEK_SET) < 0) {
-            handle_err({
-                .code = E_INTERNAL,
-                .key = s.voucher.recipient,
-                .msg = "Failed to seek in file to outbound session."
-            }, (Actors)s.actor);
-
-            if (s.file->ref_count == 1) {
-                close(s.file->fd);
-                open_files_.erase(s.file->hash);
-            }
-            outbound_.pop_front();
-            unconsume_msg(free_out_msgs_);
-
-            continue;
-        }
-
-
-        size_t remaining = vec_remaining(m->data) - sizeof(uint64_t);
-
-        uint8_t* len_c = m->data->c;
-        uint64_t len = 0;
-
-        int n = 0;
-        while (n > 0 && 0 < remaining) {
-            n = read(s.file->fd ,m->data->c, remaining);
-
-            if (n > 0) {
-                m->data->c += n;
-                m->data->len += n;
-                len += n;
-                remaining -= n;
-            } else if (n == 0) {
-                break;
-            }
-        }
-
-        s.byte_count += len;
-        if (n < 0 || s.byte_count > s.file->size) {
-            handle_err({
-                .r = n,
-                .code = E_INTERNAL,
-                .key = s.voucher.recipient,
-                .msg = "Failed to read chunk from file to outbound session."
-            }, (Actors)s.actor);
-
-            if (s.file->ref_count == 1) {
-                close(s.file->fd);
-                open_files_.erase(s.file->hash);
-            }
-            outbound_.pop_front();
-            unconsume_msg(free_out_msgs_);
-            continue;
-        }
-
-        memcpy(len_c, &len, sizeof(uint64_t));
-
-        if (s.byte_count == s.file->size) {
-            if (s.file->ref_count == 1) {
-                close(s.file->fd);
-                open_files_.erase(s.file->hash);
-            }
-            outbound_.pop_front();
-        }
     }
 }

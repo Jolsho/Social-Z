@@ -46,7 +46,6 @@ The documentation uses short explanations and links to the relevant source files
 - [Client](Docs/client/README.md)
 - [Node](Docs/node/README.md)
 - [Shared utilities](Docs/common/README.md)
-- [Proxy](Docs/proxy/README.md)
 - [Development tools](Docs/Development/README.md)
 
 Each documentation directory follows the corresponding source directory.

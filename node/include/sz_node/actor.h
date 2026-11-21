@@ -54,7 +54,6 @@ typedef uint8_t Actors;
 #define ACTOR_P2P   ((Actors)0)
 #define ACTOR_FS    ((Actors)1)
 #define ACTOR_SZ    ((Actors)2)
-#define ACTOR_DB    ((Actors)3)
 #define ACTOR_LOG   ((Actors)4)
 #define ACTOR_LEDG  ((Actors)5)
 #define ACTOR_RPC   ((Actors)6)

@@ -17,12 +17,6 @@ struct AppPaths {
 
 };
 
-inline std::string cpy_apnd(const std::filesystem::path& root_const, std::string&& ext) {
-    std::string root = root_const;
-    root.append(ext);
-    return root;
-}
-
 inline AppPaths resolve_paths() {
 #ifdef __linux__
     return {

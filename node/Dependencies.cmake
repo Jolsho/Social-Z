@@ -41,42 +41,6 @@ install(FILES
 )
 
 ##################################
-## SQLITE
-##################################
-set(SQLITE_DIR ${DEPS_SRC_DIR}/sqlite)
-set(FETCHCONTENT_BASE_DIR "${SQLITE_DIR}")
-
-
-FetchContent_Declare(
-    sqlite
-    URL https://www.sqlite.org/2026/sqlite-amalgamation-3510300.zip
-    SOURCE_DIR "${SQLITE_DIR}/src"
-    BINARY_DIR "${SQLITE_DIR}/build"
-)
-FetchContent_MakeAvailable(sqlite)
-
-add_library(sqlite STATIC)
-set_target_properties(sqlite PROPERTIES
-    ARCHIVE_OUTPUT_DIRECTORY "${sqlite_BINARY_DIR}"
-)
-target_sources(sqlite PRIVATE "${sqlite_SOURCE_DIR}/sqlite3.c")
-target_include_directories(sqlite 
-    PUBLIC 
-        $<BUILD_INTERFACE:${sqlite_SOURCE_DIR}>
-        $<INSTALL_INTERFACE:include>
-)
-install(
-    TARGETS sqlite
-    ARCHIVE DESTINATION lib
-)
-install(FILES 
-    ${sqlite_SOURCE_DIR}/sqlite3.h 
-    ${sqlite_SOURCE_DIR}/sqlite3ext.h 
-    DESTINATION include/
-)
-
-
-##################################
 ## BLST
 ##################################
 ExternalProject_Add(blst_ep

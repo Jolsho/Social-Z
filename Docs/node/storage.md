@@ -20,7 +20,7 @@ FS derives the filename from the request label and the owner's public key.
 PUT and DELETE require an owner signature.
 PUT stages opaque bytes on disk and checks the complete ciphertext hash and size before replacing the stored file.
 The loopback HTTP actor accepts GET, PUT, and DELETE request bodies at `POST /social`.
-For GET, FS opens the blob and HTTP streams from the file descriptor.
+For GET, FS sends pooled chunks to HTTP and can fill a spare buffer while HTTP sends the current chunk.
 A successful HTTP GET body starts with the GET reply prefix and status zero, followed by the ciphertext hash and a big-endian 64-bit ciphertext size.
 The ciphertext follows as a continuous stream.
 The FS actor’s chunked GET uses the same header in its first reply and sends raw ciphertext in later replies.
@@ -37,68 +37,25 @@ In a Linux Debug loopback benchmark, 16 simultaneous PUTs filled all 16 FS sessi
 At eight PUTs, GET lookup p95 was at most 2 ms, with occasional waits of up to 76 ms.
 The HTTP health check stayed below 0.4 ms at p95 across all runs.
 
-## Transfers
+## Peer transfers and vouchers
 
-A session tracks a file transfer.
-It records the file, direction, byte count, and related voucher.
-Open file handles can be shared by multiple sessions.
-Outbound work is queued and sent through actor messages.
+A voucher identifies the package hash, byte size, parties, source peer, and expiry.
+The receiving node checks the voucher and its permissions before adding it to the pending queue.
+The source storage actor reads chunks for the peer connection.
+The receiving storage actor stages the stream and verifies its size and hash before making the voucher ready.
+The client pulls ready vouchers and acknowledges them after saving the corresponding feed updates.
 
-## Vouchers
+## Permissions and inboxes
 
-A voucher refers to a file hash and size.
-It identifies a sender and recipient and has an expiration time.
-It also carries a signature.
-The redemption paths use vouchers when arranging file transfers.
-Incoming data is hashed as part of checking the transfer.
-
-## Permissions
-
-Permission records identify a giver and recipient.
-They carry a public signed CONTACT or FEED kind.
-CONTACT has no encrypted body; FEED carries 139 opaque encrypted bytes.
-FS advances by the decoded permission length before reading trailing fields, rather than using sizeof(Perm).
-Voucher admission checks both registered CONTACT and FEED permissions.
-The admission handler is available through the internal P2P actor interface.
-Forwarding over live peer connections remains pending.
-Older local and remote permission exchange handlers live in legacy_permissions.cpp.
-
-FS works with P2P to reach remote peers.
-It sends notifications and errors back through actor messages.
-
-## How sharing fits together
-
-A permission records a grant between a giver and recipient.
-A voucher identifies a particular file offered within that relationship.
-The voucher handler checks that the permission and voucher agree.
-It also checks their signatures and looks up the permission record.
-
-Redeeming a voucher starts the work of obtaining the file.
-The session gives later chunks an identity and tracks their progress.
-Outbound transfers send chunks through messages rather than one giant buffer.
-Incoming transfers accumulate bytes and hashing state until completion.
-
-Local and remote handlers cover opposite sides of the exchange.
-The node can act for its local users while communicating with a remote peer.
-Shared open file handles avoid opening a separate descriptor for every session.
+Signed permission batches register or revoke hashes within the account's namespace.
+Nodes check the registered CONTACT permission before admitting an inbox message.
+Voucher admission also checks the FEED permission and its binding to the CONTACT permission.
+Ordinary inbox messages are stored in bounded blocks that the client fetches newest first.
 
 ## References
 
-- [dispatch.cpp:13](../../node/storage/dispatch.cpp#L13) dispatches requests and returns input buffers.
-- [blobs.cpp:319](../../node/storage/blobs.cpp#L319) commits staged blob writes.
+- [dispatch.cpp:12](../../node/storage/dispatch.cpp#L12) dispatches requests and returns input buffers.
 - [permissions.cpp:23](../../node/storage/permissions.cpp#L23) applies signed registry updates.
-- [voucher_outbox.cpp:78](../../node/storage/voucher_outbox.cpp#L78) handles outgoing batches.
-- [voucher_admission.cpp:84](../../node/storage/voucher_admission.cpp#L84) checks and saves incoming offers.
-- [legacy_vouchers.cpp:215](../../node/storage/legacy_vouchers.cpp#L215) handles remote redemption on the older path.
-
-## TODO
-
-- Align FS requests with the database operations that store their records.
-  [node/storage/legacy_vouchers.cpp:111](../../node/storage/legacy_vouchers.cpp#L111)
-  [node/db/src/server.cpp:58](../../node/db/src/server.cpp#L58)
-
-- Finish transfer handling so queued sessions advance through all chunks.
-  [node/storage/dispatch.cpp:152](../../node/storage/dispatch.cpp#L152)
-
-- The existing FS source notes discuss sequence numbers for permissions.
-  [node/storage/note.txt:2](../../node/storage/note.txt#L2)
+- [outbox.cpp:97](../../node/storage/outbox.cpp#L97) handles outgoing voucher batches.
+- [voucher_admission.cpp:122](../../node/storage/voucher_admission.cpp#L122) checks and saves incoming offers.
+- [voucher_ready.cpp:142](../../node/storage/voucher_ready.cpp#L142) returns ready vouchers to the client.

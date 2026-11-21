@@ -1,68 +1,36 @@
-# Peer to peer networking
+# Peer networking
 
-P2P is meant to let community members communicate directly with one another.
-It should hide socket and packet handling from the other node services.
-Those services should be able to request remote work through actor messages.
+The peer actor exchanges inbox messages and packages with other nodes.
+It owns the TCP sockets, encrypted frames, and per-connection request state.
+Storage handles durable queues, permissions, and files.
 
-P2P handles communication between nodes.
-It owns the TCP listener and the active peer connections.
-Socket events are processed through the actor event loop.
+## Connections and requests
 
-## Connections
+A node trusts configured peer keys and can dial peers with a configured address.
+Account routes identify the peer that receives messages for an account.
+The handshake derives session keys and verifies that the remote node has the expected identity.
+Each connection can carry requests in both directions.
 
-Connections are indexed by socket, connection ID, and peer key.
-Each connection tracks its protocol state and pending packets.
-Timeouts limit negotiation and idle connection lifetimes.
+A frame includes a request ID, operation code, and body length.
+Once a request starts, its slot holds the handler and state for later frames.
+The peer actor uses epoll to read and write frames in pieces while the socket is ready.
+Package frames carry up to 1 MiB of body data.
 
-## Handshake
+## Delivery
 
-The handshake checks the remote key against the citizen records.
-It also checks whether that citizen is considered trustworthy.
-Keys are exchanged to establish receive and transmit session keys.
-Peer identities use Ed25519 signing keys.
-Initial exchange converts those keys to X25519; temporary session keys are separate X25519 pairs.
-The incoming peer uses the server role and the outgoing peer uses the client role.
-Packet bodies are encrypted and decrypted using those keys.
+The peer actor pulls queued invitations, replies, and voucher offers from storage.
+It can send to several peers per turn and keeps one queued delivery active per peer.
+Storage removes an item after a final acknowledgement and defers retryable failures.
 
-Node startup saves the 64-byte signing secret in the configured keys file.
-Existing 32-byte exchange-key files are rejected without replacement.
-There is no automatic key migration.
-
-## Messages
-
-Incoming packets are interpreted and routed into the node.
-Internal messages can request connections, disconnections, or broadcasts.
-The messenger keeps state for sending work to multiple peers.
-
-The P2P directory handles transport and peer protocol state.
-Storage operations are passed to the actors responsible for them.
-
-## Transport and routing
-
-Each connection has separate read and write packet state.
-Packet cursors allow socket processing to track progress across events.
-The packet format carries length, version, key, nonce, and authentication data.
-Actor and operation information identifies the work represented by a packet.
-
-Peer identity and session keys have different roles.
-The citizen record is used when deciding whether to accept a peer.
-Session keys are used to protect the exchanged packet bodies.
-A live connection can carry work requested by other actors.
+When a voucher is admitted, the recipient node can fetch the package from the source peer named in the voucher.
+The source's storage actor reads package chunks and the peer actor encrypts them for the connection.
+The receiving node verifies and stores the complete package before making the voucher ready for the client.
 
 ## References
 
-- [node/p2p/manager.cpp:37](../../node/p2p/manager.cpp#L37) sets up the TCP server.
-- [node/p2p/conn_types.h:14](../../node/p2p/conn_types.h#L14) defines handshake and connection states.
-- [node/p2p/manager.h:34](../../node/p2p/manager.h#L34) groups connection and peer lookup state.
-- [node/p2p/handshake.cpp:36](../../node/p2p/handshake.cpp#L36) begins the incoming authorization path.
-- [node/p2p/pkt.h:25](../../node/p2p/pkt.h#L25) defines the packet prefix layout.
-- [node/p2p/handlers.cpp:163](../../node/p2p/handlers.cpp#L163) contains peer error handling notes.
-
-## TODO
-
-- Complete broadcast retry handling.
-  [node/p2p/handlers.cpp:33](../../node/p2p/handlers.cpp#L33)
-
-- Record failed or rejected peer activity where the handlers call for it.
-  [node/p2p/handlers.cpp:142](../../node/p2p/handlers.cpp#L142)
-  [node/p2p/handlers.cpp:163](../../node/p2p/handlers.cpp#L163)
+- [actor.cpp:25](../../node/peer/actor.cpp#L25) starts the peer actor.
+- [connection.cpp:198](../../node/peer/connection.cpp#L198) reads and authenticates a frame.
+- [pkt.h:24](../../node/peer/pkt.h#L24) defines the frame layout.
+- [requests.cpp:93](../../node/peer/requests.cpp#L93) dispatches frames to request handlers.
+- [outbox.cpp:27](../../node/peer/outbox.cpp#L27) schedules outgoing deliveries.
+- [redemptions.cpp:26](../../node/peer/redemptions.cpp#L26) schedules package fetches.
