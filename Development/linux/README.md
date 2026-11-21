@@ -32,12 +32,15 @@ Use a separate volume for a different architecture or toolchain.
 A successful compilation does not establish that node runtime behavior is correct.
 
 With `-DHTTP=ON`, run `/build/node/node/socialz /build/socialz.conf` inside Linux.
+The image includes OpenSSL development headers for the HTTP actor.
 The file configures HTTP and FS on loopback.
 
 ```ini
 http_port = 8080
 data_dir = /build/http-data
 ```
+
+See [Serving a website](../../Docs/node/README.md#serving-a-website) for HTTPS and a static site directory.
 
 Enroll a local account before starting the node.
 `/build/node/node/socialz enroll /build/socialz.conf USERNAME ACCOUNT_PUBLIC_KEY_HEX` stores the account in FS.

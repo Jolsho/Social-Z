@@ -27,7 +27,8 @@ The storage actor dispatches messages to operations in the same directory.
 
 ### http
 
-Loopback HTTP entry point for accounts, blobs, permissions, inbox messages, and vouchers.
+HTTP and HTTPS entry point for accounts, blobs, permissions, inbox messages, and vouchers.
+It can also serve a website from a directory.
 
 ### ledger
 
@@ -58,6 +59,30 @@ Repeat `peer` and `account_peer` for each static route. A `peer` entry with only
 key trusts incoming connections from that peer. Peer bind defaults to loopback, and
 port zero lets the OS choose an available port. The redemption batch size is 1–8
 and defaults to four.
+
+## Serving a website
+
+Build with `-DHTTP=ON` and OpenSSL 3 development headers.
+Add these settings to the node config alongside `data_dir`.
+
+```ini
+http_bind = 127.0.0.1
+http_port = 8443
+http_max_connections = 32
+http_static_dir = /srv/socialz/site
+http_tls_cert = /etc/socialz/fullchain.pem
+http_tls_key = /etc/socialz/privkey.pem
+```
+
+Put `index.html` in the site directory and link to assets there with URLs such as `/assets/app.js`.
+The server serves `index.html` at `/` and streams other files under the same directory.
+Static files use `sendfile` on plain HTTP and encrypted file sending when kernel TLS is available.
+Other HTTPS connections stream static files through OpenSSL with an 8 KiB buffer.
+The browser can call `POST /social` on the same origin.
+Keep node data and TLS keys outside the site directory.
+The TLS key must be in PEM format and readable by the node without a passphrase.
+Use a certificate trusted by your browser for the hostname you visit.
+The listener defaults to loopback. A non-loopback bind address requires both TLS paths.
 
 Ordinary inbox quotas can be set in the node config or in `FSConfig.inbox_limits`
 when embedding the node.

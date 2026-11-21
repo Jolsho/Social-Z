@@ -5,7 +5,7 @@ option(FS           "Add storage actor" OFF)
 option(LOG          "Add LOG Actor"     OFF)
 option(P2P          "Add P2P Actor"     OFF)
 option(LEDGER       "Add Ledger Actor"  OFF)
-option(HTTP         "Add loopback HTTP actor" OFF)
+option(HTTP         "Add HTTP and HTTPS actor" OFF)
 
 
 if(EXECUTABLE)
@@ -51,10 +51,12 @@ target_link_libraries(node PRIVATE common liblmdb blst)
 
 if(HTTP)
     find_package(Threads REQUIRED)
+    find_package(OpenSSL 3.0 REQUIRED)
     target_sources(node PRIVATE
         http/server.cpp http/request.cpp http/response.cpp http/storage.cpp
+        http/static_files.cpp http/transport.cpp
     )
-    target_link_libraries(node PRIVATE llhttp_static Threads::Threads)
+    target_link_libraries(node PRIVATE llhttp_static OpenSSL::SSL Threads::Threads)
 endif()
 
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/sz_node/ DESTINATION include/sz_node)
@@ -109,7 +111,7 @@ if(BUILD_TESTING AND HTTP AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_http_actor_test tests/http_actor.cpp)
     target_compile_options(sz_http_actor_test PRIVATE -UNDEBUG)
     target_include_directories(sz_http_actor_test PRIVATE utils/include)
-    target_link_libraries(sz_http_actor_test PRIVATE node common liblmdb)
+    target_link_libraries(sz_http_actor_test PRIVATE node common liblmdb OpenSSL::SSL)
     add_test(NAME node.http_actor COMMAND sz_http_actor_test)
     set_tests_properties(node.http_actor PROPERTIES LABELS node TIMEOUT 15)
     if(EXECUTABLE)

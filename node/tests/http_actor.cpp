@@ -26,6 +26,9 @@
 #include <iterator>
 #include <lmdb.h>
 #include <netinet/in.h>
+#include <openssl/pem.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #include <poll.h>
 #include <signal.h>
 #include <sodium.h>
@@ -558,7 +561,7 @@ static bool permission_registered(const char* data_dir, const Key& owner, const 
 }
 
 static pid_t launch_node(const char* executable, const std::filesystem::path& config_path,
-                         uint16_t& bound_port, uint16_t* peer_port = nullptr) {
+                         uint16_t& bound_port, uint16_t* peer_port = nullptr, bool tls = false) {
     int output[2];
     assert(pipe2(output, O_CLOEXEC) == 0);
     pid_t parent = getpid();
@@ -581,7 +584,8 @@ static pid_t launch_node(const char* executable, const std::filesystem::path& co
     char line[128];
     unsigned port = 0;
     assert(stream && fgets(line, sizeof(line), stream));
-    assert(std::sscanf(line, "HTTP listening on 127.0.0.1:%u", &port) == 1);
+    assert(std::sscanf(line, tls ? "HTTPS listening on 127.0.0.1:%u" :
+                                  "HTTP listening on 127.0.0.1:%u", &port) == 1);
     assert(port && port <= UINT16_MAX);
     bound_port = static_cast<uint16_t>(port);
     assert(fgets(line, sizeof(line), stream));
@@ -598,6 +602,130 @@ static void stop_node_process(pid_t child) {
     assert(kill(child, SIGTERM) == 0);
     int status = 0;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static void make_test_certificate(const std::filesystem::path& cert_path,
+                                  const std::filesystem::path& key_path) {
+    EVP_PKEY* key = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1");
+    X509* cert = X509_new();
+    assert(key && cert && X509_set_version(cert, 2) == 1);
+    assert(ASN1_INTEGER_set(X509_get_serialNumber(cert), 1) == 1);
+    assert(X509_gmtime_adj(X509_getm_notBefore(cert), -60));
+    assert(X509_gmtime_adj(X509_getm_notAfter(cert), 3600));
+    X509_NAME* name = X509_get_subject_name(cert);
+    assert(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+        reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0) == 1);
+    assert(X509_set_issuer_name(cert, name) == 1 && X509_set_pubkey(cert, key) == 1);
+    X509_EXTENSION* san = X509V3_EXT_conf_nid(nullptr, nullptr, NID_subject_alt_name, "DNS:localhost");
+    assert(san && X509_add_ext(cert, san, -1) == 1 && X509_sign(cert, key, EVP_sha256()) > 0);
+    X509_EXTENSION_free(san);
+
+    FILE* file = fopen(cert_path.c_str(), "w");
+    assert(file && PEM_write_X509(file, cert) == 1 && fclose(file) == 0);
+    file = fopen(key_path.c_str(), "w");
+    assert(file && PEM_write_PrivateKey(file, key, nullptr, nullptr, 0, nullptr, nullptr) == 1 &&
+           fclose(file) == 0);
+    X509_free(cert);
+    EVP_PKEY_free(key);
+}
+
+static std::string exchange_https(SSL_CTX* context, uint16_t port, std::string_view request,
+                                  std::string_view body = {}) {
+    int fd = connect_http(port);
+    SSL* tls = SSL_new(context);
+    assert(tls && SSL_set_fd(tls, fd) == 1 && SSL_set1_host(tls, "localhost") == 1);
+    assert(SSL_connect(tls) == 1 && SSL_get_verify_result(tls) == X509_V_OK);
+    size_t written;
+    assert(SSL_write_ex(tls, request.data(), request.size(), &written) == 1 && written == request.size());
+    if (!body.empty()) {
+        assert(SSL_write_ex(tls, body.data(), body.size(), &written) == 1 && written == body.size());
+    }
+
+    std::string response;
+    char bytes[4096];
+    while (int n = SSL_read(tls, bytes, sizeof(bytes))) {
+        assert(n > 0);
+        response.append(bytes, n);
+    }
+    assert(SSL_get_shutdown(tls) & SSL_RECEIVED_SHUTDOWN);
+    SSL_free(tls);
+    close(fd);
+    return response;
+}
+
+static void check_https(const char* executable, const char* dir, const KeyPair& owner) {
+    auto root = std::filesystem::path(dir) / "https";
+    auto site = root / "site";
+    auto cert = root / "cert.pem";
+    auto key = root / "key.pem";
+    std::filesystem::create_directories(site / "assets");
+    constexpr std::string_view index = "<script src='/assets/app.js'></script>\n";
+    std::string script(64 * 1024, 'x');
+    script.append(64 * 1024 + 13, 'y');
+    std::ofstream(site / "index.html") << index;
+    std::ofstream(site / "assets/app.js") << script;
+    std::ofstream(root / "private.txt") << "private";
+    std::filesystem::create_symlink(root / "private.txt", site / "escape.txt");
+    std::filesystem::create_directory_symlink(root, site / "linked");
+    make_test_certificate(cert, key);
+    assert(fs_enroll_account(root.c_str(), "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
+
+    auto config_path = root / "socialz.conf";
+    std::ofstream config(config_path);
+    config << "data_dir = " << root.string() << "\nhttp_port = 0\npeer_port = 0\n"
+           << "http_bind = 127.0.0.1\nhttp_max_connections = 4\n"
+           << "http_static_dir = " << site.string() << "\nhttp_tls_cert = " << cert.string()
+           << "\nhttp_tls_key = " << key.string() << '\n';
+    config.close();
+    assert(config);
+
+    uint16_t port;
+    pid_t child = launch_node(executable, config_path, port, nullptr, true);
+    SSL_CTX* context = SSL_CTX_new(TLS_client_method());
+    assert(context && SSL_CTX_load_verify_locations(context, cert.c_str(), nullptr) == 1);
+    SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nullptr);
+
+    int stalled = connect_http(port); // One unfinished handshake must not stall the actor.
+    auto request = [&](std::string_view method, std::string_view path) {
+        std::string bytes(method);
+        bytes += " ";
+        bytes += path;
+        bytes += " HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        return exchange_https(context, port, bytes);
+    };
+    auto home = request("GET", "/");
+    assert(home.starts_with("HTTP/1.1 200 ") && home.find("Content-Type: text/html") != std::string::npos);
+    assert(home.ends_with(index));
+    close(stalled);
+    auto asset = request("GET", "/assets/app.js?v=1");
+    assert(asset.find("Content-Type: text/javascript") != std::string::npos && asset.ends_with(script));
+    auto head = request("HEAD", "/assets/app.js");
+    assert(head == asset.substr(0, asset.find("\r\n\r\n") + 4));
+    for (auto path : {"/missing", "/%2e%2e/private.txt", "/escape.txt", "/linked/private.txt"}) {
+        assert(request("GET", path).starts_with("HTTP/1.1 404 "));
+    }
+
+    // Exercise the upload/read handoff with more than one storage buffer over TLS.
+    HashT label{{7}};
+    std::string ciphertext(BUFF_1M + 197, 'q');
+    auto uploaded = exchange_https(context, port, put_header(owner, label, ciphertext), ciphertext);
+    BlobPutStatus status;
+    assert(uploaded.starts_with("HTTP/1.1 200 ") &&
+        parse_blob_put_response(&status, reinterpret_cast<const uint8_t*>(uploaded.data() +
+            uploaded.size() - BLOB_PUT_RESPONSE_SIZE), BLOB_PUT_RESPONSE_SIZE) == 0 &&
+        status == BLOB_PUT_STORED);
+
+    Request get{.kind = REQUEST_BLOB_GET, .data = {.blob = {.owner = owner.pub, .label = label}}};
+    uint8_t wire[BLOB_GET_REQUEST_SIZE];
+    assert(marshal_blob_request(wire, &get) == sizeof(wire));
+    std::string http = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
+    http += std::to_string(sizeof(wire)) + "\r\n\r\n";
+    http.append(reinterpret_cast<const char*>(wire), sizeof(wire));
+    auto downloaded = exchange_https(context, port, http);
+    assert(downloaded.starts_with("HTTP/1.1 200 ") && downloaded.ends_with(ciphertext));
+
+    SSL_CTX_free(context);
+    stop_node_process(child);
 }
 
 static void check_queued_invitation(uint16_t source, uint16_t destination,
@@ -928,6 +1056,7 @@ int main(int argc, char** argv) {
     if (argc == 2) {
         check_executable(argv[1], data_dir, owner);
         check_peer_executables(argv[1], data_dir, owner);
+        check_https(argv[1], data_dir, owner);
         std::filesystem::remove_all(data_dir);
         return 0;
     }
@@ -949,6 +1078,8 @@ int main(int argc, char** argv) {
     Actor* rpc = new_actor(node, &config);
     assert(rpc);
     check_socket_event_tag(rpc);
+    HttpConfig public_plaintext{.max_connections = 2, .bind_ip = "0.0.0.0"};
+    assert(!start_http(rpc, &public_plaintext, nullptr));
 
     config.id = ACTOR_FS;
     config.out_q_sizes.control = 1;
@@ -961,11 +1092,21 @@ int main(int argc, char** argv) {
     };
     ActorThread* fs_thread = start_fs(fs, &storage);
     assert(fs_thread);
-    HttpConfig http{.max_connections = 2};
+    auto site = std::filesystem::path(data_dir) / "site";
+    std::filesystem::create_directories(site);
+    std::string asset(64 * 1024, 'x');
+    asset.append(64 * 1024 + 31, 'y');
+    std::ofstream(site / "index.html") << asset;
+    HttpConfig http{.max_connections = 2, .static_dir = site.c_str()};
     uint16_t port = 0;
     ActorThread* thread = start_http(rpc, &http, &port);
     assert(thread && port);
     std::thread router([node] { assert(run(node) == 0); });
+
+    int page = connect_http(port);
+    send_request(page, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    auto served = read_response(page);
+    assert(served.starts_with("HTTP/1.1 200 ") && served.ends_with(asset));
 
     constexpr std::string_view probe = "POST /health HTTP/1.1\r\nHost: localhost\r\n\r\n";
     int slow = connect_http(port);

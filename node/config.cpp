@@ -110,6 +110,21 @@ bool load_node_config(const char* path, NodeConfig& config) {
             if (key == "http_port" && !has_http_port && read_number(value, config.http_port)) {
                 has_http_port = true;
                 continue;
+            } else if (key == "http_bind" && config.http_bind.empty() && !value.empty()) {
+                config.http_bind = value;
+                continue;
+            } else if (key == "http_max_connections" && !config.http_max_connections &&
+                       read_number(value, config.http_max_connections) && config.http_max_connections) {
+                continue;
+            } else if (key == "http_static_dir" && config.http_static_dir.empty() && !value.empty()) {
+                config.http_static_dir = value;
+                continue;
+            } else if (key == "http_tls_cert" && config.http_tls_cert.empty() && !value.empty()) {
+                config.http_tls_cert = value;
+                continue;
+            } else if (key == "http_tls_key" && config.http_tls_key.empty() && !value.empty()) {
+                config.http_tls_key = value;
+                continue;
             } else if (key == "peer_port" && !has_peer_port && read_number(value, config.peer_port)) {
                 has_peer_port = true;
                 continue;
@@ -159,6 +174,12 @@ bool load_node_config(const char* path, NodeConfig& config) {
     }
     if (file.bad() || config.data_dir.empty()) {
         std::fprintf(stderr, "%s: expected data_dir\n", path);
+        return false;
+    }
+    if (config.http_tls_cert.empty() != config.http_tls_key.empty() ||
+        (!has_http_port && (!config.http_bind.empty() || config.http_max_connections ||
+         !config.http_static_dir.empty() || !config.http_tls_cert.empty()))) {
+        std::fprintf(stderr, "%s: HTTP settings require http_port and TLS requires both PEM paths\n", path);
         return false;
     }
 

@@ -12,6 +12,11 @@
 struct NodeConfig {
     bool http_enabled = false;
     uint16_t http_port = 0;
+    uint16_t http_max_connections = 0;
+    std::string http_bind;
+    std::string http_static_dir;
+    std::string http_tls_cert;
+    std::string http_tls_key;
     uint16_t peer_port = 0;
     std::string peer_bind;
     uint16_t offers_per_turn = 0;

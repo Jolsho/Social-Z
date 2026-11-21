@@ -6,17 +6,16 @@
 #include "request.h"
 #include "connection.h"
 #include "response.h"
+#include "static_files.h"
+#include "transport.h"
 #include <algorithm>
-#include <cerrno>
 #include <cstring>
-#include <sys/socket.h>
 
 static constexpr size_t MAX_REQUEST_BYTES = 16 * 1024;
 static_assert(PERMISSION_BATCH_MAX_SIZE <= BUFF_1M);
 static_assert(VOUCHER_BATCH_MAX_SIZE <= BUFF_1M);
 static_assert(HASH_BATCH_HEADER_SIZE == VOUCHER_BATCH_HEADER_SIZE);
 static_assert(INBOX_GET_REQUEST_SIZE <= BLOB_PUT_REQUEST_SIZE);
-static constexpr uint16_t READ_SIZE = 4096;
 
 bool is_http_batch_request(RequestKind kind) {
     return kind == REQUEST_NEW_PERMISSIONS || kind == REQUEST_REVOKE_PERMISSIONS ||
@@ -24,11 +23,11 @@ bool is_http_batch_request(RequestKind kind) {
 }
 
 bool read_http_request(HttpConnection& connection) {
-    char bytes[READ_SIZE];
+    auto& bytes = connection.read_bytes;
     RequestKind kind = connection.blob.kind;
     bool capped = !connection.headers_done ||
         (kind != REQUEST_BLOB_PUT && !is_http_batch_request(kind));
-    size_t available = capped ? MAX_REQUEST_BYTES - connection.received : sizeof(bytes);
+    size_t available = capped ? MAX_REQUEST_BYTES - connection.received : bytes.size();
     if (const Vec* upload = connection.blob.upload_buffer; upload && kind == REQUEST_BLOB_PUT) {
         // Decoded body bytes cannot exceed the number of socket bytes read here.
         available = std::min(available, upload->cap - upload->len);
@@ -37,14 +36,14 @@ bool read_http_request(HttpConnection& connection) {
         return true;
     }
 
-    ssize_t n = recv(connection.fd, bytes, std::min(available, sizeof(bytes)), 0);
+    ssize_t n = read_http_socket(connection, std::min(available, bytes.size()));
     if (n <= 0) {
-        return n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK);
+        return n < 0;
     }
 
     connection.received += n;
     connection.deadline = Clock::now() + CONNECTION_TIMEOUT;
-    llhttp_errno_t result = llhttp_execute(&connection.parser, bytes, n);
+    llhttp_errno_t result = llhttp_execute(&connection.parser, bytes.data(), n);
     kind = connection.blob.kind;
     if (result == HPE_OK && kind != REQUEST_BLOB_PUT && !is_http_batch_request(kind) &&
         connection.received == MAX_REQUEST_BYTES) {
@@ -71,11 +70,15 @@ static int finish_headers(llhttp_t* parser) {
     auto& connection = *static_cast<HttpConnection*>(parser->data);
     std::string_view target(connection.target.data(),
                             std::min(connection.target_size, connection.target.size()));
-    bool post = llhttp_get_method(parser) == HTTP_POST;
+    auto method = llhttp_get_method(parser);
+    bool post = method == HTTP_POST;
     bool exact = connection.target_size == target.size();
     connection.is_blob = post && exact && target == "/social";
     if (parser->upgrade) {
         connection.response = http_response::BAD_REQUEST;
+    } else if (exact && connection.site_root >= 0 && (method == HTTP_GET || method == HTTP_HEAD)) {
+        serve_static_file(connection, target, method == HTTP_HEAD);
+        connection.request_done = true;
     } else if (!connection.is_blob && !(post && exact && target == "/health")) {
         connection.response = http_response::NOT_FOUND;
     } else if (!connection.is_blob && parser->content_length >= MAX_REQUEST_BYTES) {

@@ -80,7 +80,15 @@ int main(int argc, char** argv) {
 #ifdef SZ_NODE_HTTP
     if (config.http_enabled && fs) {
         conf.id = ACTOR_RPC;
-        HttpConfig http_conf{.port = config.http_port, .max_connections = 32};
+        size_t max_connections = config.http_max_connections ? config.http_max_connections : 32;
+        HttpConfig http_conf{
+            .port = config.http_port,
+            .max_connections = max_connections,
+            .bind_ip = config.http_bind.empty() ? nullptr : config.http_bind.c_str(),
+            .static_dir = config.http_static_dir.empty() ? nullptr : config.http_static_dir.c_str(),
+            .tls_cert = config.http_tls_cert.empty() ? nullptr : config.http_tls_cert.c_str(),
+            .tls_key = config.http_tls_key.empty() ? nullptr : config.http_tls_key.c_str(),
+        };
         http = start_http(new_actor(szt, &conf), &http_conf, &http_port);
     }
 #endif
@@ -88,7 +96,9 @@ int main(int argc, char** argv) {
     int result = -1;
     if (fs && peer && (!config.http_enabled || http)) {
         if (http) {
-            std::printf("HTTP listening on 127.0.0.1:%u\n", static_cast<unsigned>(http_port));
+            const char* ip = config.http_bind.empty() ? "127.0.0.1" : config.http_bind.c_str();
+            std::printf("%s listening on %s:%u\n", config.http_tls_cert.empty() ? "HTTP" : "HTTPS",
+                        ip, static_cast<unsigned>(http_port));
         }
         std::printf("Peer listening on %s:%u\n", peer_ip, static_cast<unsigned>(peer_port));
         std::fflush(stdout);
