@@ -13,11 +13,11 @@
 #include <sodium.h>
 #include <stdlib.h>
 
-int feed_invitation_accept(
-    struct Client* cli, const FeedInvitation* invitation, const Perm* permission, uint64_t now,
-    BlobPutCallback ready, void* context, ContextID* id
+int feed_invitation_reply_source(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* permission,
+    uint64_t now, HashT* source
 ) {
-    if (!cli || !cli->logged_in || !invitation || !permission || !id) {
+    if (!cli || !cli->logged_in || !invitation || !permission || !source) {
         return CLIENT_ERR;
     }
     const Contact* contact = contact_list_find_by_key(&cli->contacts, &permission->giver);
@@ -49,9 +49,8 @@ int feed_invitation_accept(
         result = CLIENT_DENIED;
         goto done;
     }
-    result = recipient_permission_save(
-        cli, &body.source_feed_id, permission, ready, context, id
-    );
+    *source = body.source_feed_id;
+    result = CLIENT_OK;
 
 done:
     sodium_memzero(&rx, sizeof(rx));
@@ -59,6 +58,21 @@ done:
     sodium_memzero(&body, sizeof(body));
     sodium_memzero(&destination, sizeof(destination));
     return result;
+}
+
+int feed_invitation_accept(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* permission, uint64_t now,
+    BlobPutCallback ready, void* context, ContextID* id
+) {
+    if (!id) {
+        return CLIENT_ERR;
+    }
+    HashT source;
+    int result = feed_invitation_reply_source(cli, invitation, permission, now, &source);
+    if (result != CLIENT_OK) {
+        return result;
+    }
+    return recipient_permission_save(cli, &source, permission, ready, context, id);
 }
 
 typedef struct RecipientPermissionSave {

@@ -8,6 +8,7 @@
 #include "feed/recipient_save.h"
 #include "feed/recipient_page_requests.h"
 #include "feed/invitation.h"
+#include "inbox/inbox_requests.h"
 #include "permissions/permission.h"
 #include "crypto/encrypted_blob_reader.h"
 #include "sz_common/crypto.h"
@@ -23,18 +24,20 @@ static struct {
     Buffer ciphertext;
     bool ended, reject_begin;
     uint64_t page_number;
+    uint64_t now;
+    ContextID id;
     size_t requests, callbacks;
     int result;
 } host;
 
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
-    (void)id;
     assert(!host.pending);
     free(host.ciphertext.b);
     host.ciphertext = (Buffer){0};
     host.request = (Request){0};
     host.ended = false;
+    host.id = id;
     host.requests++;
     return host.reject_begin ? CLIENT_ERR : CLIENT_OK;
 }
@@ -43,6 +46,12 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     assert(!host.pending && buffer == &cli->net.send_buffers[id]);
     if (!host.request.kind) {
         assert(parse_request(&host.request, buffer->b, buffer->size) == 0);
+        if (host.request.kind == REQUEST_INBOX_GET) {
+            assert(verify_inbox_request_signature(&host.request));
+            assert(memcmp(host.request.data.inbox.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
+            host.pending = buffer;
+            return CLIENT_OK;
+        }
         assert(memcmp(host.request.data.blob.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
         HashT label;
         recipient_page_label(&label, &feed_id, host.page_number);
@@ -67,7 +76,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 int request_end(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
-    if (host.request.kind == REQUEST_BLOB_GET) {
+    if (host.request.kind != REQUEST_BLOB_PUT) {
         host.ended = true;
         return CLIENT_OK;
     }
@@ -501,6 +510,98 @@ static void load_then_accept(void) {
     }
 }
 
+static uint64_t inbox_test_clock(void* context) {
+    assert(context == &host);
+    return host.now;
+}
+
+static void inbox_replies_ready(struct Client* cli, const InboxPage* page, int result, void* context) {
+    assert(context == &host && !cli->inbox.reply_pass);
+    assert(page && page->size == 3);
+    host.callbacks++;
+    host.result = result;
+}
+
+static ContextID next_request(struct Client* cli, RequestKind kind) {
+    host.ended = false;
+    for (int i = 0; i < 20 && !host.ended; ++i) {
+        client_poll(cli);
+        return_pending(cli);
+    }
+    assert(host.ended && host.request.kind == kind);
+    return host.id;
+}
+
+static void fetched_replies(void) {
+    for (int expired = 0; expired < 2; ++expired) {
+        struct Client* cli = setup();
+        uint8_t inbox[INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + 3 * INBOX_REPLY_SIZE];
+        InboxResponse response = {.page_size = sizeof(inbox) - INBOX_GET_RESPONSE_SIZE};
+        InboxBlockHeader block = {.id = 1, .expires_at = 2000, .payload_size = 3 * INBOX_REPLY_SIZE};
+        size_t size = marshal_inbox_response(inbox, REQUEST_INBOX_GET, &response);
+        size += marshal_inbox_block_header(inbox + size, &block);
+        for (const KeyPair* peer = &bob; peer; peer = peer == &bob ? &carol : NULL) {
+            InboxRecord record = {.kind = INBOX_FEED_REPLY};
+            assert(create_contact_permission(&record.contact_permission, &cli->keys, &peer->pub) == 0);
+            Contact* contact = contact_list_find_by_key(&cli->contacts, &peer->pub);
+            contact->issued_contact_permission_hash = hash_perm(&record.contact_permission);
+            record.invitation = invitation_for(cli, peer);
+            record.feed_permission = validated_reply(cli, peer, &record.invitation, 7);
+            if (peer == &bob) {
+                // An invalid item at the front must not stop later replies.
+                record.feed_permission.signature.b[0] ^= 1;
+                size += marshal_inbox_record(inbox + size, &record);
+                record.feed_permission.signature.b[0] ^= 1;
+            }
+            size += marshal_inbox_record(inbox + size, &record);
+        }
+        assert(size == sizeof(inbox));
+
+        host.now = 999;
+        assert(inbox_get_page_with_replies(cli, 0, 4096, inbox_test_clock, inbox_replies_ready, &host) == CLIENT_OK);
+        ContextID id = next_request(cli, REQUEST_INBOX_GET);
+        assert(test_parse_response(cli, id, inbox, sizeof(inbox)) == CLIENT_PARSE_DONE);
+        assert(inbox_get_page_with_replies(cli, 0, 4096, inbox_test_clock, inbox_replies_ready, &host) == CLIENT_CONN_BUSY);
+        id = next_request(cli, REQUEST_BLOB_GET);
+        host.now += expired;
+        uint8_t missing[BLOB_GET_RESPONSE_SIZE];
+        marshal_blob_get_response(missing, BLOB_GET_NOT_FOUND);
+        assert(test_parse_response(cli, id, missing, sizeof(missing)) == CLIENT_PARSE_DONE);
+        RecipientList* list = &cli->feeds.items[0].recipients;
+        if (expired) {
+            assert(host.callbacks == 1 && host.result == CLIENT_PARSE_DONE && host.requests == 2 && !list->size);
+            destroy(cli);
+            continue;
+        }
+
+        id = next_request(cli, REQUEST_BLOB_PUT);
+        assert(!list->size && !host.callbacks);
+        uint8_t stored[BLOB_PUT_RESPONSE_SIZE];
+        marshal_blob_put_response(stored, BLOB_PUT_STORED);
+        assert(test_parse_response(cli, id, stored, sizeof(stored)) == CLIENT_PARSE_DONE);
+        assert(list->pages[0].size == 1);
+        id = next_request(cli, REQUEST_BLOB_PUT);
+        assert(list->pages[0].size == 1);
+        assert(test_parse_response(cli, id, stored, sizeof(stored)) == CLIENT_PARSE_DONE);
+        assert(list->pages[0].size == 2 && host.callbacks == 1 && host.result == CLIENT_PARSE_DONE);
+
+        size_t persisted_size = BLOB_GET_HEADER_SIZE + host.ciphertext.size;
+        uint8_t* persisted = malloc(persisted_size);
+        assert(persisted);
+        marshal_blob_get_header(persisted, &host.request.data.blob.ciphertext_hash, host.ciphertext.size);
+        memcpy(persisted + BLOB_GET_HEADER_SIZE, host.ciphertext.b, host.ciphertext.size);
+        assert(inbox_get_page_with_replies(cli, 0, 4096, inbox_test_clock, inbox_replies_ready, &host) == CLIENT_OK);
+        id = next_request(cli, REQUEST_INBOX_GET);
+        assert(test_parse_response(cli, id, inbox, sizeof(inbox)) == CLIENT_PARSE_DONE);
+        id = next_request(cli, REQUEST_BLOB_GET);
+        assert(test_parse_response(cli, id, persisted, persisted_size) == CLIENT_PARSE_DONE);
+        assert(host.callbacks == 2 && host.result == CLIENT_PARSE_DONE && host.requests == 6);
+        assert(list->pages[0].size == 2 && !client_poll(cli));
+        free(persisted);
+        destroy(cli);
+    }
+}
+
 int main(void) {
     assert(new_keypair(&bob) == 0 && new_keypair(&carol) == 0);
     saved_permissions();
@@ -511,6 +612,7 @@ int main(void) {
     accepted_replies();
     denied_replies();
     load_then_accept();
+    fetched_replies();
     sodium_memzero(&bob, sizeof(bob));
     sodium_memzero(&carol, sizeof(carol));
     return 0;

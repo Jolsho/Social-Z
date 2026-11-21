@@ -50,6 +50,15 @@ Cancel through client_cancel_request using the returned ContextID.
 The attempt's staging is released before its callback; the host's outgoing buffer may still be outstanding.
 The callback may start another fetch, but borrowed page/message views can move when later pages are installed or removed.
 
+## Apply invitation replies
+
+Use `inbox_get_page_with_replies` to fetch one page and apply its replies to the source feeds.
+Supply a clock that returns current UTC seconds.
+The client validates each reply before loading its recipient list and again when the list arrives.
+It saves one permission at a time and waits for storage before proceeding.
+Fetching the same page again can retry failed writes. The recipient list deduplicates permissions already saved.
+Incoming invitations remain in the page for the user to accept.
+
 ## Submit invitations and replies
 
 Pass a prepared invitation to `inbox_submit`. Include the prepared FEED permission when sending a reply.

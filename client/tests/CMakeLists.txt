@@ -37,7 +37,7 @@ target_link_libraries(sz_blobs_test PRIVATE blake3)
 set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_exchange.c
     ../src/inbox/voucher_pages.c ../src/inbox/voucher_page_requests.c ../src/inbox/voucher_ack.c
     ../src/inbox/voucher_page_pass.c
-    ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_submit.c
+    ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_submit.c ../src/inbox/inbox_reply_pass.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
     ../src/feed/feed_post_save.c

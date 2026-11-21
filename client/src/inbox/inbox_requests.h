@@ -24,6 +24,22 @@ int inbox_get_page(
     InboxPageCallback ready, void* context, ContextID* id
 );
 
+typedef uint64_t (*InboxClock)(void* context);
+typedef void (*InboxReplyPassCallback)(struct Client* cli, const InboxPage* page, int result, void* context);
+
+// Fetch one block and apply its valid replies in order. The clock supplies fresh UTC seconds.
+// Serialize other edits to the feed directory, recipient lists, and contacts until completion.
+// The callback borrows the fetched page, including when a reply load or save fails.
+// Use another pass to retry. Previously saved permissions are deduplicated by the recipient list.
+// Invalid replies are skipped. Invitations remain available for user acceptance.
+// A queued pass calls ready once, including after inbox_cancel_reply_pass().
+// Keep context alive through ready. Immediate errors queue no callback.
+int inbox_get_page_with_replies(
+    struct Client* cli, uint64_t before_block_id, uint32_t byte_limit,
+    InboxClock clock, InboxReplyPassCallback ready, void* context
+);
+int inbox_cancel_reply_pass(struct Client* cli);
+
 typedef void (*InboxSubmitCallback)(struct Client* cli, ContextID id, int result, void* context);
 
 // Submit a prepared invitation, or pass a prepared FEED permission to submit its reply.

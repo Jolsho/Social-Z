@@ -52,7 +52,7 @@ void inbox_page_destroy(InboxPage* page) {
 }
 
 void inbox_remove_page(Inbox* inbox, uint64_t block_id) {
-    assert(!inbox->request);
+    assert(!inbox->request && !inbox->reply_pass);
     InboxPage* page = inbox_find_page(inbox, block_id);
     if (!page) {
         return;
@@ -64,7 +64,7 @@ void inbox_remove_page(Inbox* inbox, uint64_t block_id) {
 }
 
 void inbox_destroy(Inbox* inbox) {
-    assert(!inbox->request);
+    assert(!inbox->request && !inbox->reply_pass);
     for (size_t i = 0; i < inbox->size; i++) {
         inbox_page_destroy(&inbox->pages[i]);
     }

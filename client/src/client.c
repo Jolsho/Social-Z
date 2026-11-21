@@ -9,6 +9,7 @@
 #include "sz_client/limits.h"
 #include "networking/dispatch.h"
 #include "inbox/voucher_page_pass.h"
+#include "inbox/inbox_requests.h"
 #include <stdlib.h>
 
 
@@ -82,6 +83,9 @@ int client_request_failed(struct Client* cli, ContextID id) {
 void destroy_client(struct Client* cli) {
     if (!cli) {
         return;
+    }
+    if (cli->inbox.reply_pass) {
+        inbox_cancel_reply_pass(cli);
     }
     if (cli->voucher_pass) {
         cli->voucher_pass->closing = true;

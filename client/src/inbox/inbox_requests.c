@@ -55,7 +55,7 @@ int inbox_get_page(
     if (!cli || !cli->logged_in || !ready || !id || byte_limit < INBOX_BLOCK_HEADER_SIZE) {
         return CLIENT_ERR;
     }
-    if (cli->inbox.request) {
+    if (cli->inbox.request || cli->inbox.reply_pass) {
         return CLIENT_CONN_BUSY;
     }
     ContextID request_id = networker_new_context(&cli->net);

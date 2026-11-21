@@ -448,7 +448,10 @@ AGREED: NODE INBOX
     Inbox deliveries and vouchers share the bounded peer outbox and its per-account entry limit.
     Remove inbox entries after STORED, DENIED, or expiry. Retry FULL, RETRY, and connection failures.
     Client inbox_submit signs and queues prepared invitations and replies with the current contact permission.
-    A reply is submitted after the node acknowledges FEED registration. Automatic reply handling remains unwired.
+    A reply is submitted after the node acknowledges FEED registration.
+    Client inbox_get_page_with_replies applies valid replies after a fetch, one save at a time.
+    It checks expiry and contact bindings again after loading the source feed's recipient list.
+    Invalid replies are skipped. Failed loads or writes can retry from the same inbox block.
 
 
 PERMISSIONS AND VOUCHERS

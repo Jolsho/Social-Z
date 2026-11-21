@@ -8,6 +8,13 @@
 #include "blob/blob_put.h"
 #include "feed/invitation.h"
 
+// Validate a reply against its signed invitation and the current contact relationship.
+// On success, copy the source feed ID from the invitation.
+int feed_invitation_reply_source(
+    struct Client* cli, const FeedInvitation* invitation, const Perm* permission,
+    uint64_t now, HashT* source
+);
+
 // Accept Alice's returned invitation and Bob's FEED permission after loading the recipient range.
 // Use fresh caller-supplied UTC seconds after the load; validation and queuing are synchronous.
 // Verify both signatures, private routing, expiry, and the current source/contact relationship.
