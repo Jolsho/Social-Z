@@ -1,64 +1,53 @@
-CLIENT AND FS INTEGRATION DESIGN
-Updated 2026-11-15.
+CLIENT AND NODE INTEGRATION DESIGN
+Updated 2026-11-20.
 
-This is the current shared plan, not a work log.
+This is the shared integration plan.
+CURRENT describes what runs today.
 AGREED describes settled behavior.
-PROPOSED describes an approach we can still change.
-OPEN describes a decision needed before its dependent implementation.
-Detailed implemented formats belong in source headers and Docs.
-Record only meaningful decisions, unresolved issues, and deviations; omit routine work logs.
+OPEN and DEFERRED record work that still needs a decision or implementation.
+See the source and Docs for exact wire formats and setup.
 
 
 GOAL AND SCOPE
     The client owns encryption and the meaning of social data.
-    FS stores opaque blobs and manages access, quotas, and transfers.
-    HTTP carries local client requests. P2P carries peer delivery and transfer.
-    Both use FS for storage and reuse shared codecs where the operations match.
-    Remove the DB actor after replacing its remaining responsibilities.
-    FS may retain its own local index; ledger internals remain outside this upgrade.
-    Each user has one home node for incoming delivery. A node may host many users.
-    A sender may store package copies on multiple nodes.
-    Support users on the same node and on different nodes.
-    Home-node migration and historical-post delivery to new recipients are deferred.
-    No deployed compatibility or data migration is required.
-    Do not erase existing development data without a separate request.
+    Storage owns opaque blobs, account indexes, permissions, quotas, and durable queues.
+    HTTP carries client requests.
+    P2P carries peer delivery and transfer.
+    Both use the same storage actor and shared request codecs where appropriate.
+    The first version uses direct delivery and one home node per account.
+    A node may serve several accounts.
+    A sender may name a different source node for each package copy.
+    Support delivery between accounts on the same node and across nodes.
+    Home-node migration, historical delivery to new recipients, and ledger internals are deferred.
+    There is no deployed protocol or data format to migrate.
+    Keep existing development data unless a separate change calls for removing it.
 
 
 CURRENT IMPLEMENTATION
-    Core client initialization, cleanup, pooled buffers, and blob assembly are implemented.
-    Signing uses Ed25519; pairwise encryption uses supported Ed25519-to-X25519 conversion.
-    Login unlocks the account header locally, then loads the encrypted feed directory and contact-page range on the same context.
-    Account state, feeds, and contacts are installed together only after all referenced pages validate.
-    An explicit directory NOT_FOUND stages no feeds and does not queue a write; contact loading still follows.
-    First-feed creation saves the directory; transport/decryption failures never imply an empty directory.
-    Account request and response metadata codecs are shared in common.
-    parse_request handles account retrieval and blob get/put/delete request headers.
-    Shared blob locators and mutation signature helpers are implemented.
-    Shared PUT size framing and stored/rejected reply codecs are implemented.
-    Client blob_put queues signed ciphertext uploads and waits for a stored/rejected reply.
-    FS stages signed PUTs and commits them after verifying the ciphertext hash and size.
-    Legacy post requests and the disabled post-feed response slot are removed.
-    Feed-page codecs, file-backed package metadata parsing, and incremental package marshaling are implemented.
-    feed_page_put snapshots a page, encrypts it with data_key, and queues a signed PUT under its derived page label.
-    Feed navigation is declared but awaits loading and scheduling decisions.
-    Package and page retrieval decrypt continuous GET bodies into staging and verify the whole ciphertext hash.
-    The node serves account lookup and blob GET, PUT, and DELETE over loopback HTTP.
-    Login reads the account body and its follow-up GETs as continuous streams.
-    Standalone blob GET and FS chunked GET use the same response header as node HTTP.
-    The old common owner-update codec still uses identifier/index locators and needs reconciliation.
-    The client owns a FeedCollection with directory metadata and loaded-page containers for each feed.
-    Focused tests do not establish a complete application build or working end-to-end integration.
+    Login unlocks the account header locally and loads the feed directory and contacts before installing account state.
+    The client can read and save encrypted pages and prepare, publish, and retrieve file-backed packages.
+    The client can queue signed invitations and replies through its node.
+    Acceptance remains a user action for each incoming invitation.
+    The recipient chooses their destination feed.
+    The sender's client can fetch an inbox page and apply valid replies to its recipient lists.
+    The node routes ordinary inbox messages and voucher offers between configured peers.
+    The receiving node redeems admitted vouchers in bounded batches, stores verified packages, and serves a ready list.
+    The client can apply one ready page and acknowledge entries after saving the affected feeds.
+    Native HTTP and the new peer actor share storage.
+    The Go proxy, old peer actor, and DB actor were removed.
+    Native HTTPS serves the site and /social from one origin.
+    See NODE RUNTIME AND HTTP.
+    Browser and native host adapters, periodic polling, and the full application flow still need integration.
 
 
 AGREED: REQUESTS AND BLOB AUTHORITY
     Every client-requested insertion, update, or deletion requires a signature verified under the claimed account key.
     A supplied public key, successful parsing, or login alone is not authorization to mutate storage.
     Derive the owner namespace from that verified identity; never mutate another account's records through a caller-selected key.
-    The node also checks local account eligibility and applicable limits before applying the mutation.
-    Shared signature helpers exist; node enforcement of these request contracts remains to be integrated.
+    Storage checks local enrollment, account scope, signatures, and applicable limits before accepting mutations.
     Account retrieval by username is the pre-login special case.
-    All other content uses blob retrieval, insertion, and deletion.
-    Feeds, packages, voucher lists, and permission lists need no separate content request types.
+    Private feeds, packages, and permission lists use ordinary blob requests.
+    Node-owned registries, inboxes, and queues have their own signed operations.
     Every request starts with version:u16 and RequestKind:u16, both big-endian.
     Dispatch through one parser, not paths.
     Blob locator = H(request_hash || namespace_public_key).
@@ -69,7 +58,6 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     Verify that signature under the namespace public key before mutation.
     Before committing an insertion, verify the uploaded ciphertext matches its signed hash.
     Whole-ciphertext hashing remains separate from locator derivation.
-    This replaces the older identifier/index locator and complete-frame blob-signature proposals.
     Request kinds are account=1, blob get=2, blob put=3, and blob delete=4.
     Blob requests contain owner key and label; mutations add a signature, and put adds ciphertext hash.
     PUT adds nonzero ciphertext_size:u64 before the signature, followed by exactly that many raw bytes.
@@ -78,8 +66,10 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     Reply is version:u16, kind:u16, status:u16; status is STORED=0 or REJECTED=1.
     STORED confirms storage, while request_end only completes the outgoing body.
     An absent GET returns version:u16=1, kind:u16=BLOB_GET, status:u16=NOT_FOUND(1).
-    An accepted fetch still in progress returns the same frame with PENDING(2); neither status follows blob data.
-    Both end this lookup. A successful GET uses the same prefix with status=0.
+    The shared protocol and client also support PENDING(2) for an in-progress fetch.
+    The node currently returns NOT_FOUND on a miss.
+    Both statuses end the lookup.
+    A successful GET uses the same prefix with status=0.
     That prefix is followed by the ciphertext hash and big-endian ciphertext_size:u64.
 
 
@@ -102,8 +92,9 @@ AGREED: HOST BOUNDARY AND OWNERSHIP
     Incoming buffers are borrowed only during parsing; copy anything retained.
     Validate untrusted bytes at the boundary instead of repeating checks inside every helper.
     Allocation and capacity management belong to the buffer owner.
-    Current response handlers expect complete protocol messages/chunks.
-    Arbitrary fragmented or coalesced transport input still needs outer framing.
+    Host read boundaries can split GET headers and ciphertext.
+    The relevant response handlers carry partial fields between calls.
+    The host still routes bytes to the correct request context and reports transport completion or failure.
     The native inline socket sender still needs a host-owned queue and partial-write handling.
 
 
@@ -124,7 +115,8 @@ AGREED: ACCOUNT AND KEYS
     Account updates use signed blob PUT under BLAKE3("sz/account-header") within the owner's namespace.
     Username lookup resolves the owner and reads that fixed slot.
     account_header_put snapshots updated fields; its caller installs them only after acknowledgement.
-    Local credential storage, registration, recovery, and password-change publication remain unfinished.
+    Nodes can enroll a username and account key through the command line.
+    User-facing registration, local credentials, recovery, and password-change publication remain open.
 
 
 PROPOSED: MULTI-NODE ACCOUNTS (DEFERRED)
@@ -134,7 +126,8 @@ PROPOSED: MULTI-NODE ACCOUNTS (DEFERRED)
     A post entry could carry the storage peer key for later package reads.
     Explore logging into multiple enrolled nodes with the same account key.
     The client could pull ready vouchers and notifications from each connected node.
-    Each node enforces its own enrollment. The current delivery design uses the Ledger home node.
+    Each node enforces its own enrollment.
+    Static routes currently identify the home node; Ledger lookup is future work.
     Account synchronization, replica selection, and merging notifications across nodes remain open.
 
 
@@ -253,7 +246,8 @@ ENCRYPTION AND TRANSFER CHUNKS
     The client framing codec encrypts/decrypts complete chunks in caller-owned buffers.
     The caller derives final from the declared whole-blob size; the codec verifies the final tag.
     The incremental encrypted reader assembles split fields/chunks in caller-owned scratch storage.
-    Package and feed-page operations use the incremental reader; node upload handling remains unwired.
+    Package and feed-page operations use the incremental reader.
+    The node stages opaque uploads and verifies their declared size and ciphertext hash.
 
 
 AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
@@ -352,7 +346,7 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     Revoke the issued contact hash first, then batch-revoke the issued feed hashes stored with that contact.
     Retain pending revocation hashes until the node acknowledges removal.
     feed_invitation_accept validates a returned reply against the current feed/contact, then queues recipient_permission_save.
-    Load the complete recipient range first, then pass fresh UTC seconds to acceptance; no outer acceptance state machine is needed.
+    The inbox reply pass loads the complete recipient range and checks the reply again before saving.
     Expiry governs acceptance at save queuing, not completion of an already accepted upload.
     feed_invitation_prepare selects Alice's existing source feed/contact and binds her invitation to the current issued CONTACT hash.
     It derives the transmit key and requires a future caller-chosen expiry without saving pending-invitation state.
@@ -361,264 +355,140 @@ AGREED: CONTACTS, INVITATIONS, AND FEED RECIPIENTS
     feed_permission_register saves our issued FEED hash in the peer contact before registering it with the node.
     Retry with the same permission skips an already acknowledged contact save; failures retain saved hashes for revocation.
     The caller retains the full reply and rechecks expiry before offering it after registration acknowledgement.
-    Invitation transport, full reply persistence, page rollover, and lookup indexes remain unfinished.
+    Invitation transport and sender-side reply persistence are wired.
+    The host still needs to connect the user action to reply preparation, registration, and submission.
+    Recipient-page rollover and lookup indexes remain open.
 
 
-AGREED: NODE INBOX
-    These blocks contain user-facing invitations and replies.
-    Automated vouchers use a separate queue, fetch operation, and quota.
-    L1 uses the configured account-to-peer routes. Ledger lookup can come later.
-    A send is queued once the sender's node has saved it to its outbox.
-    The sender's node retries until the destination confirms durable inbox storage or the message expires.
-    Bob chooses a destination feed and accepts once. Alice's client validates and saves his reply automatically.
-    Each account owns an inbox made of append-only blocks.
-    Scope fetches by the recipient account.
-    Messages are self-contained, with the full CONTACT permission and any required FEED permission.
-    This is the direct account-authorized format. Later modes can reuse the same block storage.
-    Repeat authorization bytes in each message; no shared permission records or reference counters.
-    The recipient node validates the CONTACT giver, holder, signature, and owner-scoped registry membership.
-    An invitation reply's returned FEED permission is content; its parent may belong to the other account's node.
-    Permission registry entries remain hash-only; inbox copies do not establish active authorization.
-    Revocation invalidates use of the associated permissions and transfers.
-    Re-adding a contact uses a fresh CONTACT identity; old children cannot regain authority.
+AGREED: ORDINARY INBOX AND INVITATION REPLIES
+    The ordinary inbox holds invitations and replies.
+    Ready vouchers use a separate queue.
+    The sender signs a QUEUE_INBOX submission with the current CONTACT permission.
+    QUEUED means the sender's node stored the message in its outbox.
+    The peer actor sends it through the configured account route.
+    Delivery continues after the sender disconnects.
+    The recipient node verifies the CONTACT relationship and registry membership before admitting the record.
+    It also verifies invitation identities, public expiry, and signatures.
+    On a reply, it checks the returned FEED signature.
+    The client checks the private invitation and feed binding.
+    STORED confirms a durable inbox write, including an exact authorized retry.
+    STORED and DENIED settle the outbox item.
+    FULL, RETRY, and connection failures defer it.
+    The signed invitation deadline limits delivery and acceptance.
 
-    Keep one writable block per account and close it to appends when the next complete message will not fit.
-    Start another block without evicting unexpired data; blocks never split an encoded record.
-    Block size and retention time are node configuration; starting suggestions are 64 KiB and 24 hours.
-    On each distinct admitted message, set the writable block's expiry to now plus retention time.
-    Expire at now >= expires_at; never revive an expired block by appending to it.
-    Closed blocks retain their last deadline because no further messages are appended.
-    Exact duplicates do not extend expiry.
-    Retention does not extend any signed message deadline or transfer authorization.
-    Drop the entire expired block and its index entries.
-    Completion or dismissal does not delete individual messages.
-    Block expiry does not delete feed entries/packages or revoke permissions; transfers retain their own rules.
+    Each account's inbox is a series of packed blocks with one writable block at a time.
+    Current blocks are limited to 64 KiB.
+    A new record starts a new block if it cannot fit.
+    A distinct record moves the writable block's expiry to 24 hours after that append.
+    Closed blocks retain their deadline.
+    Exact duplicates do not extend it.
+    Store each message with its own permission bytes and index its hash across retained blocks.
+    Commit the block, index, expiry, and quota together.
+    Expiry removes the whole block.
+    Block expiry governs message removal.
+    Files and permissions have separate lifetimes.
+    Default quotas are 1 MiB per contact, 16 MiB per account, 64 MiB per node, and 4,096 messages per contact.
+    FS reclaims up to four expired blocks per second and declines new records when quotas are full.
 
-    The index maps message hashes to block IDs and covers all unexpired blocks.
-    Exact queued duplicates add no bytes or quota usage.
-    Once a block expires, a message may be admitted again only if its authorization and signed expiry still allow it.
-    Blocks are authoritative; rebuild the index by scanning their messages.
-    Persist block, index, expiry, and quota updates atomically before acknowledging a mutation.
-    Hash "sz/inbox-message" without NUL, then the complete encoded record.
-
-    Fetch one block per request, newest first by node admission order.
-    Block IDs are positive, monotonically increasing per account/inbox, persisted across restart, and never reused.
-    A signed before_block_id=0 selects newest; otherwise return the newest retained block below that ID.
-    Skip expired gaps; new arrivals do not shift older-page navigation, and refreshing newest picks up new messages.
-    Each page has one consistent view. Later arrivals appear on its next refresh.
-    Preserve an active read's view through completion even if a block expires meanwhile.
-    Clients recognize already saved permissions when processing messages again.
-    A successful page contains exactly one block header followed by its declared record bytes, newest first.
-    Block header: version:u16=1, id:u64, expires_at:u64 UTC seconds, payload_size:u32. Total:22 bytes.
-    Each record begins with a big-endian kind:u16.
-    INVITATION=1 carries full CONTACT then signed invitation (395 bytes total).
-    REPLY=2 carries full CONTACT, original invitation, and returned FEED permission (704 bytes total).
-    Signed inner formats remain unchanged; no generic record length or native padding.
-    Shared parse_inbox_record copies one complete message, returning consumed bytes, zero for more input, or -1 for invalid input.
-    Never let a record cross its block's declared byte boundary; reject partial records at block end.
-    Node blocks remain packed; client InboxPage values own decoded InboxRecord arrays with size/capacity.
-    Client Inbox caches only explicitly loaded pages, ordered by descending block ID; pages can be explicitly unloaded.
-    inbox_get_page streams into owned staging with one bounded pooled fragment, installing only a complete page.
-    Partial or failed refresh leaves the existing page unchanged. Fetching applies no message side effects.
-    Codecs perform no allocation, signature checks, private-body decryption, storage, or timer processing.
-
-    Default byte budgets are 1 MiB per contact, 16 MiB per account, and 64 MiB per node.
-    The default contact limit is 4,096 retained messages. All four limits are configurable by the node.
-    Charge each complete record and its index to the contact, account, and node.
-    Charge the block header and expiry index to the account and node.
-    Reject as INBOX_FULL when a limit would be exceeded; do not evict unexpired blocks to admit new entries.
-    FS reclaims up to four expired blocks per second. Capacity is returned when reclaim commits.
-    Shared INBOX_GET=9 request: version:u16=1, kind:u16, owner:32, before_block_id:u64, signature:64. Total:108 bytes.
-    Sign H("sz/inbox-request" || canonical request before signature), excluding NUL; verify under the claimed owner key.
-    Parsing copies fields without authorizing; the node also checks local account eligibility, owner scope, and transport freshness/replay rules.
-    Signatures authenticate contents, not session freshness or reply confidentiality; node transport integration must supply those guarantees.
-    Replies carry version:u16, original kind:u16, status:u16 (OK=0, DENIED=1).
-    GET adds page_size:u64 and has_older:u8 (0/1), followed by exactly one page's block/record bytes.
-    Readers enforce a per-fetch byte budget including the block header; has_older is a hint at view creation.
-    No matching block is OK with zero size and has_older=0; DENIED has the same empty fields and no payload.
-    Client paged fetching and storage are implemented. Message validation and handling remain unwired.
-    FS stores packed blocks and the message index in LMDB with atomic appends.
-    Signed HTTP inbox reads return a newest-first block snapshot and skip expired blocks.
-    Block size and retention use the starting defaults. FS applies quotas and reclaims expired blocks.
-    Peer admission accepts one encoded record and responds only after checking and storing it.
-    STORED also covers exact authorized retries. FULL reports inbox quota and RETRY reports a temporary failure.
-    Verify the signed invitation, its direction and expiry, and the signed FEED permission on replies.
-    The recipient client checks the invitation binding inside the encrypted FEED body.
-    The sender node accepts signed QUEUE_INBOX submissions for invitations and replies.
-    Inbox deliveries and vouchers share the bounded peer outbox and its per-account entry limit.
-    Remove inbox entries after STORED, DENIED, or expiry. Retry FULL, RETRY, and connection failures.
-    Client inbox_submit signs and queues prepared invitations and replies with the current contact permission.
-    A reply is submitted after the node acknowledges FEED registration.
-    Client inbox_get_page_with_replies applies valid replies after a fetch, one save at a time.
-    It checks expiry and contact bindings again after loading the source feed's recipient list.
-    Invalid replies are skipped. Failed loads or writes can retry from the same inbox block.
+    Signed INBOX_GET returns one block.
+    A zero cursor selects the newest.
+    Use the returned block ID as an exclusive cursor to retrieve older blocks.
+    Skip expired gaps.
+    Client inbox_get_page installs the decoded page only after its full response validates.
+    Use inbox_get_page_with_replies to apply replies from the fetched page automatically.
+    It leaves incoming invitations on the page for the user to accept individually.
+    For a reply, verify that Bob's permission names the source feed and exact invitation signed by Alice.
+    Load Alice's recipient pages and recheck expiry and contact bindings before saving.
+    Save each change after the previous write is acknowledged.
+    Reuse the loaded list for consecutive replies on one feed.
+    Skip invalid replies and permissions already stored by hash.
+    Distinct permissions from one invitation are allowed.
+    On a failed load or save, fetch the same block again to retry.
+    Earlier acknowledged writes remain stored.
+    Serialize contact and recipient edits while the reply pass is active.
+    See Docs/client/inbox.md for the page format and callback contract.
 
 
-PERMISSIONS AND VOUCHERS
-    Permission format: giver:32, recipient:32, kind:u16, nonce:8, optional FEED fields, signature:64.
-    CONTACT has no encrypted body and occupies 138 bytes.
-    FEED adds parent contact_hash:32 and a 139-byte encrypted body, occupying 309 bytes.
-    The shared codec consumes one permission prefix and returns its kind-dependent length.
-    Encode fields explicitly without native struct padding; kind is CONTACT=1 or FEED=2.
-    Include both identity keys, kind, nonce, the FEED parent hash, and the entire encrypted body in the signed permission hash.
-    Nodes check the expected kind, authenticated peer identity, signature, and registered hash.
-    FEED admission checks its registered hash and its signed parent hash under the same giver's account.
-    Check the holder against the authenticated sender; the giver signature binds that holder to the parent.
-    The incoming CONTACT bytes establish its hash at admission; later checks use the registered parent hash.
-    The client binds each FEED permission to the CONTACT hash it issued to that holder.
-    The node registry remains hash-only; each inbox message carries its own complete authorizing permissions.
-    The FEED plaintext body is version:u16=1, source_feed_id:32, destination_feed_id:32, invitation_hash:32.
-    CONTACT has no private fields; its identities, kind, and nonce remain signed.
-    Feed IDs and invitation binding never become public outer fields.
-    The client body helpers in permissions/permission_body.* use a supplied shared peer key and the existing buffer crypto helper.
-    Encrypt the 98-byte FEED body as one final record, without padding.
-    Existing encryption adds a 24-byte stream header and 17-byte record overhead, totaling 139 bytes.
-    Authenticate the public identities, kind, outer nonce, and parent contact hash with the body; verify the giver's outer signature separately.
-    Body helpers neither derive peer keys nor sign permissions; operations fill outer fields, encrypt, then sign hash_perm().
-    No expiry or extra permission ID is included in this baseline; the outer nonce distinguishes fresh grants.
-    Register and revoke permission hashes in signed owner-scoped batches.
-    Client permissions_update queues either operation from copied hashes; no local contact mutation is implicit.
-    Batch replies echo the operation and report APPLIED for the complete batch or REJECTED for no changes.
-    Registration and revocation are idempotent; callers split batches that exceed a networking pool buffer.
-    FS stores H(giver_public_key || hash_perm(permission)) in its local registry.
-    HTTP accepts signed register and revoke batches of up to 2,040 hashes.
-    The FS voucher admission handler reads this registry for both permissions.
-    Registration and revocation derive the giver from the verified requesting owner.
-    Admission derives the same registry key from the presented permission and verifies its giver and signature.
-    Existing shared codecs also support voucher-hash publication with one UTC expiry per batch.
-    That older hash-publication request is separate from outgoing signed voucher batches.
-    The client's private permission list remains an ordinary encrypted blob.
-    The sender presents the complete signed permission with its body still encrypted; the recipient node checks its registered hash.
-    The giver is the receiving user; the permission recipient is the authorized sender.
-    The encrypted body identifies both source and destination feeds.
-    Nodes enforce registered grants and identities; clients decrypt and validate feed-specific routing.
-    Sender publication and voucher issuance record sender consent to transfer.
-    A voucher offers later retrieval of one complete prepared package.
-    Use the existing signature approach; no new scalar-based voucher construction is needed.
-    Its node-readable part binds issuer, recipient, post/package identity, size, and permission.
-    Keep feed-specific routing private; the receiving client checks it against the decrypted permission.
-    Its encrypted subsection contains only the package key, encrypted with the recipient's shared key.
-    The canonical record is version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
-    package_size:u64, expires_at:u64, permission_hash:32, source_peer_key:32, encrypted_key:73, and signature:64.
-    Integers are big-endian; size counts ciphertext bytes and expiry uses UTC seconds.
-    hash_voucher signs the "sz/voucher" domain and all encoded fields except the signature.
-    Vouchers do not duplicate creation time or blob count from the package header.
-    Use a fresh nonce for each encrypted key subsection.
-    The sender signature binds both portions; the node never needs the package key.
-    Recipient feed metadata retains the recovered key under the recipient's data_key.
-    Redemption requires proof of the named recipient's identity.
-    Voucher authorization can technically be reused; receiver-side repeat redemption is out of scope.
-    Implement one pending delivery through completion, with retries after failure.
-    No spent-voucher registry is required to enforce single-use authorization.
-    Sender signatures establish issuance without requiring a registry of issued voucher hashes.
-    The node still retains pending unredeemed vouchers for delivery and exchange.
-    Keep them regardless of whether the client has been notified; remove expired entries.
-    Notification alone does not mark a voucher redeemed.
-    Permission revocation stops new admission, cancels pending deliveries, and aborts active transfers under it.
-    Persist revocation at the recipient's node before acknowledging success.
-    Recheck permission when admitting a voucher and authorizing or renewing its transfer.
-    Invalidate existing grants and stop forwarding further bytes when revocation takes effect.
-    Revocation survives restart; cancellation cannot recall bytes already forwarded or cached.
-    Owner deletion prevents retrieval of removed data but does not erase retained recipient copies.
-    OPEN: reconcile unsigned blob retrieval with voucher authorization and resource limits.
-    Admit an inbox entry only after permission and sender-signature checks.
-    Duplicate delivery must not append the same post twice to a recipient feed.
-    Notify affected peers of cancellation and retry undelivered notices.
-    Local enforcement does not wait for remote acknowledgement.
-    Grant a fresh permission identity when restoring access so old vouchers do not become valid again.
-    Canonical permission and voucher encoding and client key wrapping are implemented.
-    seal_voucher wraps the existing package key with a fresh stream header and signs the completed voucher.
-    open_voucher checks expected identities, signature, and key authentication before returning the key.
-    Signed voucher expiry limits node redemption; completed ready deliveries have separate retention.
-    Both helpers use caller-owned storage without allocation; permission/routing checks belong to their caller.
-    Publication and inbox handling remain to be connected to these helpers.
-    Legacy FS readers use the canonical voucher but still await owner-scoped registry and parent checks.
-    Node compilation, including FS permission readers, is verified in the Linux ARM64 Docker build.
-    Development/linux documents the compiler environment; native macOS node builds remain unsupported.
+AGREED: PERMISSIONS AND VOUCHERS
+    A CONTACT permission signs the two account keys, kind, and nonce.
+    It has no private body.
+    A FEED permission adds the signed parent CONTACT hash and an encrypted body.
+    The body binds the source feed, destination feed, and original invitation hash.
+    The permission giver is the receiving user.
+    Its holder is the authorized sender.
+    The two people exchange full permissions.
+    The node's permission registry stores only H(giver_public_key || permission_hash).
+    Register and revoke hashes in signed owner-scoped batches.
+    Storage applies each batch atomically and idempotently.
+    Admission checks signatures, holder and giver roles, the registered hashes, and the FEED parent binding.
+    Removing a CONTACT permission cuts off admission under that relationship.
+    Re-adding a contact requires a fresh hash.
+    Clients retain issued hashes for revocation and full received permissions for delivery.
+
+    A voucher signs the issuer, recipient, package ciphertext hash and size, expiry, FEED permission hash, and source peer.
+    Its private body is the package key wrapped for the recipient.
+    Feed routing remains in the FEED permission.
+    The source peer identifies the node that holds the package.
+    A different node can forward the offer.
+    Creation time and blob count are carried by the package.
+    Its ciphertext hash also identifies the post.
+    The sender can store the same ciphertext at several nodes and choose one source for each voucher.
+    Automatic fallback across copies is deferred.
+    Each outgoing packet carries the full CONTACT permission, FEED permission, and voucher.
+    The receiver uses the saved package key for later reads.
+    Nodes handle ciphertext throughout.
+
+    A trusted peer can present the signed voucher to its source without the recipient client online.
+    The source checks signature, expiry, source peer, and package metadata.
+    It allows one active read per voucher.
+    There is no spent-voucher registry.
+    The receiver tracks pending and ready deliveries and reuses verified packages where possible.
+    Revocation must survive restart.
+    It stops new admission and is checked again before recipient storage commits a transfer.
+    Immediate cancellation and peer notification of revoked in-flight deliveries remain open.
+    Neither revocation nor owner deletion can recall bytes already received.
+    Shared wire formats are in common/include/sz_common/codec.h.
 
 
 AGREED: INCOMING FEED DELIVERY
-    Voucher work belongs in a separate inbox with its own quota.
-    Invitations and replies remain in the user-facing inbox.
-    Client VoucherInbox owns loaded VoucherPage values independently of the message inbox.
-    Each page owns decoded VoucherSubmission packets, preserving full CONTACT, FEED permission, and signed voucher.
-    Packets reuse the outgoing batch format: 138 + 309 + 317 = 764 bytes, with no outer kind or read byte.
-    VOUCHER_INBOX_GET=11 pulls only ready vouchers, using the existing signed GET fields and reply envelope.
-    Reuse the 22-byte block header and newest-first block cursor; require complete packets within the declared payload.
-    voucher_inbox_get_page accumulates one packet in a pooled buffer, allocates the exact decoded count, and installs only complete pages.
-    VoucherInbox.request serializes voucher-page edits separately from Inbox.request; the two queues can fetch independently.
-    Fetching currently decodes structure only; it does not validate authorization, unwrap keys, or mutate feeds.
-    voucher_prepare_post checks a packet against current contacts and issued-permission hashes, verifies signatures, and opens its destination/key.
-    It returns a local feed ID and packed post without allocation or I/O.
-    Node admission must check CONTACT/FEED signatures, owner-scoped registered hashes, identities, and signed parent binding.
-    Compare voucher.permission_hash with the included FEED permission's hash before accepting delivery.
-    The node automatically redeems admitted vouchers, including while the client is offline.
-    Redemption is node-managed, not necessarily immediate; queue work and choose when to start transfers.
-    The receiving node may defer for local capacity or coordinate with a busy source node, within voucher expiry.
-    OPEN: define any peer-busy/timing exchange; no particular scheduling protocol is required yet.
-    Clients only send vouchers out; they never submit vouchers or voucher hashes to request redemption.
-    Pulling ready vouchers and acknowledging saved feed entries are not redemption requests.
-    Valid recipient-issued permissions authorize this fetching within the recipient's quota.
-    After exact size/hash verification and durable storage, put the voucher on the recipient's ready list.
-    Keep its wrapped package key and required permissions for later client processing.
-    The node must finish redemption before signed voucher expiry; a completed voucher can be processed after that deadline.
-    Ready-list retention is separate, with its duration still to be defined; client preparation does not reapply redemption expiry.
-    Logged-in clients periodically pull ready vouchers; fetching the list does not consume them.
-    Different senders may contribute to the same recipient feed through their granted permissions.
-    Delivery identity is sender public key, destination feed_id, and package ciphertext hash, which serves as post_id.
-    The client validates current authorization, unwraps the package key, and persists the target feed entry.
-    After the feed save succeeds, acknowledge the voucher so the node can remove its ready entry.
-    VOUCHER_INBOX_ACK=12 signs owner:32, count:u32, and hash_voucher() IDs after the common prefix.
-    Reuse the shared HashBatch encoding/signature and six-byte APPLIED/REJECTED reply.
-    The node removes only ready vouchers in the verified owner's queue before APPLIED; absent IDs are no-ops.
-    ACK never starts redemption, cancels queued transfers, or deletes stored packages.
-    Client voucher_inbox_acknowledge copies the IDs, shares the voucher pull's edit lock, and prunes loaded copies only after APPLIED.
-    The recipient client owns these encrypted feed writes; senders cannot mutate its pages directly.
-    Deduplicate sender public key plus package hash on the current page only; rollover permits a later repost.
-    feed_post_save loads a missing current page, stages the append/rollover, and installs only after acknowledgement.
-    Failures retain exact staged writes for retry; an explicit missing page is reported rather than treated as empty.
-    A current-page duplicate succeeds without a PUT and preserves the existing key; its ready voucher can be acknowledged.
-    voucher_page_pass_start pulls one ready page, groups prepared posts by feed, and preserves their order within each feed.
-    Fill the current feed page before rolling over, write each changed page once, and acknowledge confirmed saves as a batch.
-    A failed save stops the scan and retains staging. Retry pending acknowledgements before retrying that save.
-    Client voucher processing no longer submits a fetch batch or waits for transfer completions before saving a feed.
-    The callable client pass is implemented. Periodic pulls and node ready filtering/ACK remain unwired.
-    The voucher carries one source peer public key in its signed public fields.
-    The voucher names the node that holds the package copy, even when another node forwards the offer.
-    Issue the voucher after the named source confirms it stored the package.
-    A sender can upload identical ciphertext to several nodes and choose one source per recipient.
-    All copies keep the same package hash and package key. Automatic fallback across copies is deferred.
-    Ledger still resolves the recipient's home node. FEED permissions keep their existing format.
-    Login retains the node peer key from the account response metadata.
-    The voucher queue snapshots that key for packages published to the logged-in node.
-    Expected source, ciphertext hash, size, and signed expiry come from the voucher.
-    The node fetches ciphertext from the authorized source peer and persists it, including while the client is offline.
-    Use temporary files and bounded buffers; commit only after exact length and whole-ciphertext hash match the voucher.
-    Hash matching establishes integrity, not account identity or permission to mutate another user's namespace.
+    The receiving node initiates redemption of admitted vouchers, including while the client is offline.
+    The client submits outgoing vouchers and pulls ready notices.
+    Source storage uses H(package_hash || sender_public_key).
+    Recipient storage uses H(package_hash || recipient_public_key) and charges the recipient's quota.
+    Use bounded buffers and a staging file.
+    Verify the complete size and ciphertext hash before committing.
+    Reuse a verified destination copy.
+    A failed transfer discards partial bytes and can restart from byte zero.
+    A package may satisfy several vouchers.
+    Stored data and ready records have separate lifetimes.
+    Move a pending voucher to the ready list only after committing the package.
+    Signed expiry limits redemption.
+    A client can handle a completed voucher after that deadline.
+    Ready entries currently remain until acknowledged.
+    A separate retention deadline and quota policy are open.
+    A busy-source scheduling exchange is deferred.
 
-    Package label = complete package ciphertext hash, as with the sender's existing package upload.
-    Destination locator = H(package_hash || recipient_public_key); charge the recipient's node storage quota.
-    Source lookup uses H(package_hash || sender_public_key) at the source node.
-    Do not reencrypt the package for the destination; persist the same opaque bytes under the recipient's locator.
-    The node never needs the package key, which remains wrapped in vouchers and saved in the recipient's encrypted feed.
-    Post originator remains the author; it no longer selects the owner namespace for the received copy.
-    Subsequent client reads use the logged-in recipient's namespace, the package hash, and the saved package key.
-    Client package_get_file currently takes an explicit owner; received-package integration must supply the recipient key.
+    Signed VOUCHER_INBOX_GET returns one page of ready vouchers, newest first.
+    Fetching leaves the entries on the node.
+    The client validates current permissions and unwraps the package key.
+    The client groups posts by destination feed and writes each changed page once.
+    Within the current feed page, sender key plus package hash identifies a repeated delivery.
+    A later page can contain a repost.
+    The ready pass preserves each feed's delivery order.
+    After feed writes succeed, send one signed VOUCHER_INBOX_ACK for the confirmed voucher hashes.
+    ACK removes those ready records from the recipient's queue.
+    Package deletion is a separate operation.
+    A failed write stops the pass.
+    Retry confirmed acknowledgements and keep the staged feed write for retry.
+    The callable client pass and node GET/ACK paths are implemented.
+    Host scheduling is still open.
 
-    A lookup for a package already being fetched returns PENDING, distinct from definitive NOT_FOUND.
-    PENDING preserves the feed entry and existing transfer; wait for notification or retry lookup without another peer fetch.
-    Client parsing reports CLIENT_PENDING; package loading reports STORAGE_PENDING after temporary-file cleanup.
-    Existing complete destination blobs satisfy repeated fetch jobs without retransferring their contents.
-    Reuse a pending job for the same package; neither a duplicate reference nor a repeated request requires another transfer.
-    Deduplicate stored packages and transfers separately from vouchers; several deliveries can reference the same bytes.
-    Failure discards staging and preserves existing blobs; transport failures do not remove saved feed entries.
-    An explicit package-unavailable response can allow later reference cleanup under the agreed rules.
-    Node-job completion means durable, hash-verified ciphertext in the recipient namespace.
-    Client download/decryption and verified plaintext-cache commit are separate; prefetch as soon as the node copy is available.
-    Stored copies are independent of voucher/inbox expiry and remain subject to recipient storage/deletion policy.
-    Retain completed vouchers until client acknowledgement, subject to a retention policy still to be defined.
-    Relay-only transfers remain future work, separate from this voucher-backed persistent delivery.
-    OPEN: specify voucher queue lifetime and node-owned package retention/deletion policy.
+    Read a received package using the logged-in recipient's namespace, the saved package hash, and the saved key.
+    The package originator remains the author.
+    Verify/decrypt the node's ciphertext into a separate client plaintext cache.
+    An explicit missing-package result can allow later cleanup of the feed reference.
+    Temporary failure or a PENDING result must preserve the reference.
+    The node's ordinary GET still needs PENDING handling if this path needs it.
 
 
 AGREED: CLIENT-REQUESTED REMOTE RELAY
@@ -635,233 +505,184 @@ AGREED: CLIENT-REQUESTED REMOTE RELAY
     OPEN: define relay authorization, source identification, batch data framing, backpressure, and cancellation.
 
 
-PROPOSED: PUBLICATION AND REDEMPTION
-    Client post_publish uploads its feed reference before the prepared package.
-    Rollover saves the directory reference first, then the new page, then the package.
-    Publication owns staged pages and directory changes until every upload is acknowledged.
-    Only final success installs the new live feed state.
-    Failure leaves the previous live feed unchanged and retains ciphertext and staging for retry.
-    Progress indicators can expose unfinished publication later; no UI work is required now.
-    DEFERRED: initialize a node upload batch declaring all objects to be uploaded.
-    The node stages those objects temporarily and exposes the batch together after every upload completes.
-    This would prevent other devices from reading partially published feed/package changes.
-    Revisit with node integration; keep the current request protocol unchanged for now.
-    Explicit retries retain exact ciphertext and restart the failed upload from byte zero.
-    Keep the client running and avoid intentional disconnects until publication and voucher queuing are acknowledged.
-    Connection failure reports an error and retains in-memory state for explicit retry while the client remains running.
-    DEFERRED: an encrypted pending-publication blob on the node for recovery after client restart.
-    It would preserve publication intent, remaining recipients, and exact unacknowledged batch bytes using existing blob requests.
-    This cannot recover package bytes lost locally before they reached the node.
-    After successful post_publish and recipient_list_get, vouchers_queue submits the loaded feed's recipients.
-    Publication consumes trusted permissions validated during invitation acceptance and saved in private recipient pages.
-    Do not reverify their signatures or decrypt their routing bodies for every voucher.
-    Contact/permission maintenance must invalidate stale recipient entries; serialize those edits with publication iteration.
-    Derive peer keys once per recipient while preparing that recipient's vouchers, then reuse them.
-    Fill public voucher fields in the recipient loop and call seal_voucher directly; no extra preparation wrapper is needed.
-    Retries reuse the exact sealed voucher bytes rather than encrypting and signing them again.
-    Queue outgoing vouchers on the sender's own node in batches of at most 64 packets.
-    Request kind QUEUE_VOUCHERS=8 carries owner:32, count:u32, then count fixed 764-byte packets and signature:64.
-    Each packet carries the full CONTACT permission, FEED permission, and signed voucher.
-    Sign H("sz/voucher-batch" || canonical request header || every packet), excluding NUL and final signature.
-    The sender node verifies the batch signature for a registered local account and applies queue limits.
-    It need not verify individual vouchers or permissions; the receiving node enforces those admission checks.
-    QUEUED acknowledges durable local storage of the entire batch, not delivery to recipients.
-    DENIED or OUTBOX_FULL leaves the outbox unchanged; interrupted requests discard staging.
-    Exact queued packet duplicates consume no extra space and do not extend expiry.
-    The sender node handles forwarding and retries independently of the client's connection.
-    Caller-owned VoucherQueue holds one flat recipient cursor and one signed pooled batch, plus the host's send copy.
-    Failed attempts retain exact bytes for vouchers_queue_retry; acknowledged batches are skipped.
-    HTTP accepts complete signed batches and FS persists the packets in its local LMDB.
-    Each local account can queue up to 1,024 distinct packets.
-    FS exposes a cursor-based pull for P2P, with at most eight due entries per reply.
-    An empty reply can still have a continuation cursor if the scanned entries are deferred.
-    FS can store a retry time or remove an acknowledged entry by owner and packet hash.
-    A pull leaves the entry queued. P2P will track in-flight offers while it waits for peer replies.
-    Application orchestration and P2P forwarding remain unwired.
-    Prepare the package locally to obtain its hash before saving its reference.
-    Stage bounded uploads and verify exact hashes and lengths before committing their content.
-    Track pending voucher delivery alongside publication so failures can be retried.
-    Update only the selected feed's directory entry when advancing to a new page.
-    Notification delivery is separate from publication and can be retried explicitly.
-    No atomic transaction spans two home nodes.
-    Discard incomplete transfers after timeout; users can restart from the beginning.
-    No download offsets or transfer-resumption state are required.
-    Node timeout cleanup remains to be wired with node storage integration.
-    Avoid duplicate simultaneous transfer attempts for the same pending delivery.
-    Failure releases reservations and permits an explicit retry unless expired or canceled.
-    A voucher becomes ready after hash-verified ciphertext storage in the recipient's node namespace; client cache commit is separate.
-    Persist enough pending-delivery and completion state to recover interrupted exchanges and lost replies.
-    No separate receiver flow for reusing a completed voucher is planned.
-    Already delivered bytes cannot be recalled.
-    Same-node transfers use the same validators and ownership rules.
-    They still consume recipient logical quota, even without physical file duplication.
+DEFERRED: CONTACT DELIVERY PRIVACY
+    Encrypt message contents at every level. The levels control what nodes see during delivery.
+    L1 Direct uses account-based authorization and sends directly to the recipient's node.
+    L2 Obscure sends directly with a per-contact delivery key. The sending node still sees the destination.
+    L3 Relayed adds onion routing for inbox messages. The sending node sees the first hop.
+    L4 adds separately encrypted package copies per recipient, with distinct ciphertext hashes.
+    PROPOSED client preference with a per-contact override. Default to L3 for inbox messages when relays are reliable.
+    If a route fails, retry at the selected level. Direct delivery requires an explicit choice.
+    Start with shared inbox storage and delivery-key admission for small messages.
+    Add relaying next and keep bulk package routing separate.
+
+    Delivery keys
+    Use a separate signing key per contact and direction. Never share the private key.
+    Exchange the public key and the receiving peer key privately during contact setup.
+    The recipient registers the incoming delivery public key with their node and can revoke it there.
+    Keep one inbox per account. Each registered key is an authorization entry for that inbox.
+    The node verifies the delivery key's signature over the encrypted delivery before admitting it.
+    Carry account signatures and the social permissions inside the encrypted message for the client to verify.
+    The receiving node can link repeated use of the same delivery key. The key itself carries no sender account identity.
+
+    Onion routing and relay limits
+    The sender's client chooses a fresh route at send time using the receiving peer key from the contact exchange.
+    Build the packet from the last hop backward with a fresh ephemeral key pair for each hop.
+    Derive a shared secret with each peer's authenticated encryption key and seal that peer's layer.
+    A forwarding opcode selects the peer handler. Each layer says where to forward or to deliver locally.
+    Keep the final inbox destination and delivery authorization inside the onion.
+    Forward individual packets without setting up a circuit. Timing and peer traffic can still be correlated.
+    Configure a per-node packet size limit and a hard memory budget for relay work.
+    Count a packet from admission through forwarding or drop, including time queued for a slow peer.
+    Expire stalled packets. Let operators disable relaying and limit forwarding work per poll.
+
+    DEFERRED timing correlation
+    Timing defenses and size padding are outside the first privacy pass. Revisit timing first.
+    An observer who sees both ends can match bursts even when keys and ciphertext differ.
+    Consider mixing packets from multiple senders in bounded relay queues before forwarding.
+    Consider scheduling inbox retrieval, receipts, and retries independently of individual arrivals.
+    Sparse traffic leaves few packets to mix. Choose a latency budget and define the observer we want to protect against.
+
+    Delivery and retries
+    A larger inbox message can span packets that travel independently, including along different routes.
+    Encrypt the message ID and piece position/count for the recipient. Bound the total size and expire incomplete messages.
+    The destination node acknowledges each durable piece. Acknowledgements should preserve the route's privacy.
+    Retry missing pieces on a fresh route with the same piece IDs. Deduplicate retries at the destination.
+    The recipient client reassembles the pieces and verifies the full message before acting on it.
+
+    Temporary per-recipient package copies
+    The sender's client encrypts a separate copy for each recipient before upload.
+    Each voucher points to its recipient's ciphertext hash. A retry reuses that copy and hash.
+    The source node retains the copy until the recipient's node confirms durable storage and hash verification.
+    Delete only the temporary source copy after an authenticated receipt for that transfer. Expire it with the voucher if no receipt arrives.
+    An interrupted GET leaves the copy available for retry. The sender's own post and the recipient's stored copy have separate lifetimes.
+    Relaying a voucher offer leaves metadata from any later direct package fetch visible to the nodes handling it.
+
+    DEFERRED L4 package size padding
+    Pad each recipient copy before encryption so the final ciphertext fits a predefined size bucket.
+    Choose the bucket using the full ciphertext size, including encryption and package framing overhead.
+    Keep the original length inside the encrypted package. Vouchers and transfer headers expose only the padded length.
+    Unrelated packages in a common bucket have the same visible size. A rarely used bucket can still give a node a clue.
+    Consider choosing among several eligible shared buckets independently for each recipient copy.
+    Pick the size once per copy and keep it on retry. The same post can then appear at different common sizes.
+    Keep bucket selection within the padding budget. Observing many copies can still narrow the likely original size.
+    Padding increases upload, transfer, and storage costs for each recipient copy. Timing and source metadata remain visible.
+
+    OPEN
+    Define how clients authenticate peer encryption keys and discover relays without revealing the destination to the sending node.
+    Settle the delivery-key exchange format, relay framing and replay detection, and the acknowledgement return path.
+    Decide how to identify a logical post across separately encrypted package copies and how to authenticate redemption receipts.
+    Choose shared size buckets and an overhead limit if we adopt L4 padding. Compare nearest-fit and randomized selection.
 
 
-PROPOSED: LIMITS AND CLEANUP
-    Configure per-user disk, metadata, inbox, recipient, and transfer limits.
-    Reserve space for partial uploads and incoming transfers before accepting bytes.
-    Full quota rejects new writes; users explicitly remove data to make room.
-    Automatic node eviction is deferred.
-    Earlier suggested defaults: eight active transfers and 4,096 pending vouchers per user.
-    Earlier suggested publication limit: 1,024 recipients, supplied in bounded batches.
-    Earlier suggested timeouts: 60 seconds idle, 30 minutes per attempt, five minutes for receipt confirmation.
-    Use monotonic time for process deadlines and UTC time for voucher expiry.
-    Preserve replay protection when expiring result records or deleting objects.
-    If physical files are shared, delete only after all ownership and reader references are gone.
-    One user's deletion must not remove another user's retained copy.
-    These limits and state transitions still need implementation review.
+AGREED: OUTGOING PUBLICATION AND DELIVERY
+    Prepare the package locally to obtain its ciphertext hash before saving the feed reference.
+    post_publish saves the reference first.
+    Rollover saves the directory, then the new page, then the package.
+    The client installs the staged directory and feed changes only after all writes are acknowledged.
+    A failed attempt preserves the prior live feed.
+    Retry reuses the staged ciphertext and restarts the failed upload.
+    Durable publication recovery and an atomic node upload batch are deferred.
+    A batch could make several uploads visible together to another device.
+    No transaction spans two nodes.
+
+    After publication, load the source feed's recipients and submit vouchers in signed batches of up to 64.
+    Use the permissions validated when replies were saved.
+    Derive peer keys once per recipient when preparing vouchers.
+    Keep recipient and contact edits serialized with publication.
+    Contact removal cleans affected recipient pages.
+    Retain the exact unacknowledged batch on retry.
+    Skip batches the node already accepted.
+    QUEUED confirms the whole batch reached the sender's durable outbox.
+    Peer delivery completes separately.
+    The sender node checks the batch signature and local account.
+    The recipient node validates individual offers.
+
+    The outbox allows up to 1,024 distinct entries per account, shared by vouchers and ordinary inbox messages.
+    Duplicate queued packets consume no additional entry.
+    A pull leaves entries queued.
+    The peer actor rotates by account. offers_per_turn defaults to eight.
+    It can have offers pending with up to four different peers, with one offer in flight for each peer.
+    A matching SAVED or DENIED settles a voucher offer.
+    RETRY, missing routes, and dropped connections defer it.
+    Complete application orchestration and publication progress feedback are still open.
 
 
-PROPOSED: NODE MIGRATION AND CLEANUP
-
-    What is live today
-    HTTP sends account and blob requests to FS through ACTOR_RPC.
-    FS owns the local account indexes, blob locators, staging files, and open readers.
-    Small reads use a single fitting buffer. For large reads, HTTP sends one 1 MiB chunk
-    while FS fills the second buffer.
-    Returning a sent chunk advances the read. A final return or abort closes the file.
-    HTTP uploads and peer frame bodies also have a 1 MiB chunk limit.
-    P2P routes packet bodies to actors. FS dispatches its peer traffic through the older FS_PATH branch.
-    FS_PATH covers permission give/ask/settle/revoke and voucher offer/redeem/reward.
-    Its permission lookups and package transfers have their own keys, file paths, and sessions.
-    Those handlers emit DB_PERM_INSERT, DB_VOUCHER_INSERT, DB_NEW_BLOB, and DB_NEW_TASK.
-    The current DB poll loop returns those messages without dispatching their operations.
-    HTTP mode starts FS and HTTP. The other startup path starts FS, DB, log, and P2P.
-    FS's own LMDB is independent of the DB actor and is available in HTTP mode.
-
-    Ownership across the two paths
-    A client sends signed permission-hash updates to its own node.
-    FS checks the account key and signature, then applies the whole update to that account's registry.
-    A client submits signed outgoing voucher batches to its own node.
-    FS persists the batch. P2P carries the individual offers to recipient nodes.
-    The recipient's FS checks the offered CONTACT and FEED permissions against its own registry.
-    The recipient's FS owns queued redemption, storage reservations, and ready vouchers.
-    P2P owns peer connections, packet I/O, and transport backpressure.
-    Ledger resolves the recipient's user key to their home node's peer key.
-    P2P can cache that mapping in memory and refresh it through Ledger on a miss or expiry.
-    P2P owns the separate mapping from peer key to one or more IP addresses.
-    Once P2P has the peer key, reuse an active connection to that peer if available.
-    Otherwise try the peer's cached addresses and refresh the address list if they all fail.
-    Authenticate each new connection against the resolved peer key.
-    Carry the authenticated node identity from the connection where FS needs it.
-    User keys in signed records identify users. Node keys identify peer connections.
-    The sender's FS opens the authorized source blob. The recipient's FS commits the verified copy.
-    The logged-in recipient pulls ready vouchers and acknowledges them after saving the feed changes.
-
-    Example
-    Bob issues CONTACT and FEED permissions to Alice and registers their hashes on Bob's node.
-    Alice's client queues a voucher batch on Alice's node. Her node forwards Bob's packet over P2P.
-    Bob's FS checks the included permissions and queues a fetch. Bob's client can be offline throughout.
-    Bob's node gets the encrypted package from Alice's node and saves it in Bob's namespace.
-    When Bob logs in, his client pulls the ready voucher, unwraps the package key, and updates the feed.
-
-    1. Make the existing boundaries visible.
-    Start in node/storage/dispatch.cpp. Keep message ownership and buffer return in one place.
-    Make the RPC blob path and the older FS_PATH path easy to follow at that dispatch point.
-    Keep the actor routing, priorities, buffer ownership, fd ownership, and wire formats intact in this step.
-    Trace each old opcode from producer to consumer before deleting it.
-    Check the existing Linux HTTP and FS tests and identify which peer paths lack coverage.
-
-    2. Add the FS permission registry before changing peer admission.
-    Add signed register and revoke batches using the existing shared request and reply codecs.
-    Store only H(giver_public_key || permission_hash), as agreed above.
-    Use the owner-scoped format from the start. Existing development accounts can register their hashes again.
-    Skip legacy key lookups, dual writes, and migration of old permission records.
-    Apply one batch in one transaction. Return APPLIED after commit and REJECTED on failure.
-    A duplicate registration or a revoke of an absent hash succeeds without changing other entries.
-    Test persistence across restart, owner isolation, and an all-or-nothing rejection.
-
-    3. Connect voucher offers over P2P.
-    HTTP accepts the full 64-packet batch. FS acknowledges it after the outbox transaction commits.
-    Forward an offer with the canonical CONTACT, FEED, and voucher packet.
-    The peer reply carries one status byte and the hash of the exact offer packet.
-    SAVED confirms durable acceptance, including a repeat of an already accepted offer.
-    RETRY keeps the offer queued. DENIED ends attempts for that packet.
-    Echo the authenticated frame request ID and verify the offer hash before applying a reply.
-    A lost reply leaves the offer queued. Retry the exact bytes.
-    At the recipient, verify both permission signatures, the holder/giver roles, and voucher signature and expiry.
-    Check both registry keys and the FEED permission's signed CONTACT parent binding.
-    FS admission currently stores the authenticated forwarding node key and the full packet in LMDB.
-    Cap pending offers at 1,024 per recipient. A full queue returns RETRY.
-    An individual offer and its reply can now travel over an authenticated peer connection.
-    The loopback test provides the recipient account-to-peer binding and trusted peer keys explicitly.
-    P2P rotates through accounts. offers_per_turn controls the turn size and defaults to 8.
-    During one account's turn, up to four peers can have an outstanding offer.
-    A matching SAVED or DENIED removes it. RETRY, disconnects, and unavailable routes defer it.
-    A valid offer can arrive through any authenticated peer allowed to connect.
-    The forwarding node and the signed package source key can identify different nodes.
-    Share admission rules for same-node and cross-node delivery.
-    Test a valid offer, repeated delivery, and delivery after the CONTACT or FEED hash is revoked.
-
-    Deferred performance work.
-    BufferStore allocates exact sizes above 8 KiB and below 1 MiB, then frees those buffers on return.
-    Repeated peer frames in that range can drive allocator churn. Receive buffers are allocated before frame authentication.
-    Measure allocation rate and retained memory under sustained peer traffic before tuning buckets.
-    The new peer actor and FS both hash the incoming offer. Measure that work before changing the handoff.
-
-    4. Redeem into the existing blob store.
-    Define a bounded peer transfer tied to the accepted voucher and its signed source peer key.
-    A trusted peer can present the signed voucher without the recipient online.
-    The source checks the voucher signature and expiry. Each voucher can have one active read.
-    The sender reads H(package_hash || sender_public_key).
-    The recipient stages bytes for H(package_hash || recipient_public_key).
-    Reuse the blob store's reservations, staged writes, exact size/hash checks, and commit behavior.
-    Keep peer authorization at admission and redemption. Keep file I/O and quotas in FS.
-    Reuse a verified existing destination copy or share an in-flight fetch for the same destination.
-    Publish readiness only after durable storage. On interruption, release resources and discard partial bytes.
-    If storage commits before the ready record does, retry can verify the existing copy and finish the ready update.
-    Test with two nodes, a transfer larger than a peer buffer, and an interrupted transfer.
-
-    5. Connect the recipient's ready list and retire the old paths.
-    Wire signed ready-list pulls and ACKs to the recipient's FS state.
-    Pulling leaves entries available. ACK removes a ready entry after the client saves its feed update.
-    Replace the old FS permission and voucher handlers as their supported behavior moves to the new paths.
-    Trace old calls again before removing their opcodes, sessions, timeout handling, and DB messages.
-    Remove the DB actor from startup and the build after its callers are gone.
-    Check remaining users before removing SQLite or shared database helpers.
-    Keep FS LMDB and ledger code outside the DB actor removal.
-    Verify a local client request and a peer transfer can run on the same node configuration.
-
-    Decide before the dependent work
-    Before wiring peer delivery, define how P2P calls Ledger for the home node key.
-    Before step 3, decide how HTTP and P2P are enabled together and where peer identity/configuration comes from.
-    Before step 4, define peer transfer IDs, buffer return, and cancellation on permission revocation.
-    Before step 5, choose the ready-list retention limit and the behavior when it is full.
-    Ordinary invitation inbox storage is a separate pass. Deferred client-requested relays and ledger stay out of this pass.
-
-    Code to trace
-    node/main.cpp:60 starts the two configurations.
-    node/http/server.cpp:537 chooses the fixed request header size.
-    node/p2p/handlers.cpp:63 forwards received packets to actors.
-    node/storage/dispatch.cpp:27 dispatches blob requests and older peer requests.
-    node/storage/blobs.cpp:319 finalizes a staged blob write.
-    node/storage/legacy_permissions.cpp:72 and node/storage/legacy_vouchers.cpp:24 handle older peer messages.
-    node/db/src/poll.cpp:38 consumes incoming DB actor messages.
+AGREED: STORAGE LIMITS AND CLEANUP
+    Reserve quota for partial uploads and incoming transfers.
+    Verify exact length and signed hash before committing.
+    Close abandoned readers and discard partial uploads.
+    Restart interrupted package transfers at byte zero.
+    The node currently defaults to 16 blob sessions, an 8 GiB per-PUT limit, and 512 MiB of blob storage.
+    The client package limit is separate.
+    Node automatic eviction and finer per-account quotas are deferred.
+    Use monotonic time for process deadlines and UTC seconds for signed expiry.
+    One account's deletion must not remove another account's stored copy.
+    Measure peer allocator churn before tuning buckets.
+    Between 8 KiB and 1 MiB, intermediate sizes can use exact allocations.
+    Measure duplicate offer hashing across the peer/storage boundary before changing ownership or validation.
 
 
-OPEN DECISIONS
-    Define contact/recipient lookup indexes; recipient pages contain full permissions and may continue one recipient across pages.
-    How does unsigned retrieval preserve permission/voucher policy and prevent resource abuse?
-    How do mutations handle replay, concurrent replacement, and recreation after deletion?
-    Which old owner-update revision rules remain useful under generic blob operations?
-    What are username normalization, uniqueness, registration, and recovery rules?
-    What is the first package blob's text and attachment-reference format?
-    Define recipient redemption proof and the package's owner-scoped locator.
-    How does the client acknowledge a saved feed entry and trigger package exchange?
-    Define durable duplicate lookup and grant/cancellation recovery across restarts.
-    How does Feed report missing pages and schedule their retrieval?
-    How are pending vouchers notified, retried offline, and recovered across node/client restarts?
+CURRENT: NODE RUNTIME AND HTTP
+    main.cpp starts storage and the modular peer actor, with HTTP enabled by build and config.
+    Each actor has its own startup function for embedding or replacement.
+    The old peer actor, DB actor, Go proxy, and their storage handlers were removed.
+    Storage still uses LMDB for account indexes, permission hashes, inbox blocks, and durable queues.
+    HTTP and the peer actor coordinate with storage through actor messages.
+    The peer actor owns encrypted TCP connections and connection-scoped request state.
+    Storage owns file I/O and verification for blobs and package transfers.
+    HTTP and peer blob reads use pooled chunks.
+    For larger reads, storage can fill a spare while the first chunk is being sent.
+    Redeem up to redemptions_per_batch vouchers at a time.
+    The default is four.
+
+    Configure trusted peer keys and addresses through peer entries.
+    Static account_peer entries map a recipient account key to its home peer key.
+    A voucher's signed source peer tells the recipient where to fetch the package.
+    Keep account-to-home-peer lookup separate from peer-key-to-address lookup.
+    Ledger home-node lookup and peer address discovery are deferred.
+
+    Native HTTP can serve index.html and its assets from a configured directory.
+    Keep the UI and POST /social on the same HTTPS origin so transport protects the client code as well as the API.
+    The route serves regular files within the site directory and rejects symlinks and traversal.
+    Keep account data and TLS keys outside the site directory.
+    The listener defaults to loopback.
+    Other IPv4 binds require a matching PEM certificate and key.
+    Static files use sendfile on plain HTTP and SSL_sendfile when kernel TLS is active.
+    The HTTPS fallback streams through OpenSSL with an 8 KiB buffer.
+    Blob reads retain their storage chunk path.
+    The Linux test container lacks kernel TLS.
+    The plain sendfile path and encrypted fallback were verified.
+    Docs/node/README.md covers native HTTP, HTTPS, and static directory configuration.
+
+
+OPEN WORK AND DECISIONS
+    Before public HTTP exposure, review header deadlines, slow-transfer limits, and connection exhaustion under load.
+    Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
+    Define mutation replay rules, concurrent replacements, and recreation after deletion.
+    Exercise node restarts during outbox delivery and redemption.
+    Verify delivery between accounts on the same node.
+    Finish cancellation on revocation and define the ready voucher retention and package deletion policies.
+    Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
+    Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
+    Define user-facing registration, username policy, account recovery, and the first package blob's text and attachment format.
 
 
 VALIDATION AND REFERENCES
-    Run focused common/client/node tests through the existing project test presets.
-    Cover malformed boundaries, ownership retention, authorization failures, and resource cleanup.
-    Cover interrupted publication, references surviving restart, and lost replies.
-    Exercise revocation, deletion, duplicate delivery, and content larger than memory buffers.
-    Verify publication/retrieval on one node and across two nodes before declaring integration complete.
-    Keep code concise, with blank lines and occasional useful comments as specified in AGENTS.md.
-    Shared requests: common/include/sz_common/requests/requests.h.
-    Account format: client/src/account/account.h and Docs/client/login.md.
-    Feed storage and format: client/src/feed/feed_page.h and client/src/feed/feed_page_codec.h.
-    Package storage and format: client/src/package/package.h and client/src/package/package_codec.h.
-    Crypto and networking ownership: client/src/crypto/crypto.h and client/include/sz_client/client.h.
+    The Linux suite passed 72 tests at the HTTPS checkpoint.
+    The native executable test covers two-node invitation delivery, voucher redemption, and package download.
+    It also covers HTTPS certificate and hostname verification, static-file boundaries, and a multi-chunk blob upload and download.
+    The client reply test covers two replies for one feed, re-fetch deduplication, and expiry during the recipient-list fetch.
+    These checks cover the node paths and client operations separately.
+    The complete client-to-node workflow still needs a host integration test.
+
+    Startup and config: node/main.cpp:63 and Docs/node/README.md.
+    TLS and static file sending: node/http/server.cpp:217 and node/http/transport.cpp:72.
+    Storage routing: node/storage/dispatch.cpp:12.
+    Direct delivery: node/peer/outbox.cpp:27 and node/storage/inbox_delivery.cpp:74.
+    Voucher readiness: node/peer/redemptions.cpp:26 and node/storage/voucher_ready.cpp:104.
+    Client inbox reply pass: client/src/inbox/inbox_reply_pass.c:106.
+    Client ready voucher pass: client/src/inbox/voucher_page_pass.c:180.
+    Executable tests: node/tests/http_actor.cpp:656 and node/tests/http_actor.cpp:821.
+    Client reply test: client/tests/recipient_save.c:535.
+    Wire, storage, and testing details: Docs/client, Docs/node, and Docs/testing.md.
