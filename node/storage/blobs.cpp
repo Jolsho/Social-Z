@@ -604,6 +604,11 @@ std::optional<BlobReply> handle_blob_message(
         return BlobReply{FS_BLOB_FAILED};
     }
     BlobSession& session = it->second;
+    if (session.voucher_revoked) {
+        close_blob(store, buffers, id);
+        return BlobReply{FS_BLOB_DENIED};
+    }
+
     if (msg.code == FS_BLOB_END && session.kind == REQUEST_BLOB_PUT) {
         if (session.voucher_write) {
             // A permission may have been revoked while the package was in flight.
@@ -635,10 +640,42 @@ std::optional<BlobReply> handle_blob_message(
     return BlobReply{FS_BLOB_FAILED};
 }
 
-void expire_blobs(BlobStore& store, BufferStore* buffers) {
+void mark_revoked_voucher_writes(BlobStore& store, LMDB* db, const Key& owner) {
+    for (auto& [id, session] : store.sessions) {
+        if (!session.voucher_write || session.voucher_revoked ||
+            session.voucher_write->recipient != owner) {
+            continue;
+        }
+
+        Voucher voucher;
+        session.voucher_revoked = load_admitted_voucher(db, *session.voucher_write, voucher) == MDB_NOTFOUND;
+    }
+}
+
+void expire_blobs(BlobStore& store, BufferStore* buffers, MsgBuffer* outgoing) {
     auto now = std::chrono::steady_clock::now();
     for (auto it = store.sessions.begin(); it != store.sessions.end();) {
         const auto& [id, session] = *it++;
+        if (session.voucher_revoked) {
+            if (!msg_has_room(outgoing, PRIORITY_WORK)) {
+                continue;
+            }
+            Vec* notice = grab_buff(buffers, sizeof(FSVoucherID));
+            if (!notice) {
+                continue;
+            }
+
+            // Carry the delivery identity because the actor slot can have been reused.
+            vec_write(notice, &*session.voucher_write, sizeof(FSVoucherID));
+            *consume_msg(outgoing) = Msg{
+                .too = ACTOR_P2P, .from = ACTOR_FS, .reliable = true,
+                .id = static_cast<ConnID>(id), .code = FS_VOUCHER_REVOKED,
+                .priority = PRIORITY_WORK, .data = notice,
+            };
+            close_blob(store, buffers, id);
+            continue;
+        }
+
         // P2P owns cancellation. Keep the voucher busy until the final return or abort.
         if (!session.voucher_hash && session.deadline <= now) {
             close_blob(store, buffers, id);

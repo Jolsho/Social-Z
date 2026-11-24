@@ -41,7 +41,7 @@ void StorageActor::handle_internal_msgs() {
                        msg->code == FS_VOUCHER_INBOX_ACK || msg->code == FS_INBOX_GET) {
                 if (msg->from == ACTOR_RPC) {
                     if (msg->code == FS_PERMISSION_BATCH) {
-                        reply = handle_permission_batch(db_, locals_, buffers_, *msg);
+                        reply = handle_permission_batch(blobs_, db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_VOUCHER_BATCH) {
                         reply = handle_voucher_batch(db_, locals_, buffers_, *msg);
                     } else if (msg->code == FS_QUEUE_INBOX) {

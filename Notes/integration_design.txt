@@ -445,7 +445,8 @@ AGREED: PERMISSIONS AND VOUCHERS
     The receiver tracks pending and ready deliveries and reuses verified packages where possible.
     Revocation must survive restart.
     It stops new admission and is checked again before recipient storage commits a transfer.
-    Immediate cancellation and peer notification of revoked in-flight deliveries remain open.
+    When a revocation commits, storage discards partial package files for affected voucher redemptions.
+    The receiving peer cancels each redemption by request ID and waits for the source's acknowledgment before reusing the slot.
     Neither revocation nor owner deletion can recall bytes already received.
     Shared wire formats are in common/include/sz_common/codec.h.
 
@@ -661,7 +662,7 @@ OPEN WORK AND DECISIONS
     Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
     Define mutation replay rules, concurrent replacements, and recreation after deletion.
     Test receiver restart during package redemption.
-    Finish cancellation on revocation and define the ready voucher retention and package deletion policies.
+    Define the ready voucher retention and package deletion policies.
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
     Define user-facing registration, username policy, account recovery, and the first package blob's text and attachment format.

@@ -21,7 +21,7 @@ std::array<uint8_t, 1 + HASH_SIZE> permission_registry_key(const Key& owner, con
 }
 
 BlobReply handle_permission_batch(
-    LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg
+    BlobStore& blobs, LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg
 ) {
     const Vec* input = msg.data;
     if (!msg.id || !input || !input->b || input->len > input->cap ||
@@ -68,6 +68,9 @@ BlobReply handle_permission_batch(
             mdb_txn_abort(txn);
         } else if (mdb_txn_commit(txn) == 0) {
             status = HASH_BATCH_APPLIED;
+            if (kind == REQUEST_REVOKE_PERMISSIONS) {
+                mark_revoked_voucher_writes(blobs, db, batch.owner);
+            }
         }
     }
 

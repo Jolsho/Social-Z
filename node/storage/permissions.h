@@ -12,4 +12,4 @@ struct LMDB;
 
 std::array<uint8_t, 1 + HASH_SIZE> permission_registry_key(const Key& owner, const HashT& hash);
 BlobReply handle_permission_batch(
-    LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
+    BlobStore& blobs, LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);

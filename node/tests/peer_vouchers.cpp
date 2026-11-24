@@ -277,6 +277,22 @@ static void check_voucher_fulfillment(peer::Networker& alice, peer::Networker& b
         bytes = bytes.subspan(chunk_size);
     }
     pump_source([&] { return serving.handler == peer::HandlerID::None; });
+
+    // A cancel can reach the source after it sent the final chunk and closed the file.
+    auto reason = peer::VoucherRedeemError::Denied;
+    assert(peer::queue_frame(bob, destination, peer::PEER_VOUCHER_CANCEL, id, &reason, sizeof(reason)));
+    assert(peer::write_frame(bob, destination) && destination.writes.empty());
+    uint8_t acknowledgment;
+    Vec buffer{.b = &acknowledgment, .cap = 1};
+    Packet frame(&buffer);
+    read_peer_bytes(alice, destination.fd, frame.prefix_, Packet::PREFIX_LEN);
+    PktCode code;
+    frame.get_code(&code);
+    assert(code == peer::PEER_VOUCHER_CANCEL && frame.request_id() == id);
+    read_peer_bytes(alice, destination.fd, buffer.b, buffer.cap);
+    assert(frame.decrypt_body(destination.rx) == 0 && buffer.len == 1);
+    assert(acknowledgment == static_cast<uint8_t>(reason));
+
     peer::close_connection(alice, source);
     peer::close_connection(bob, destination);
 }
@@ -540,7 +556,7 @@ void test_peer_vouchers() {
     assert(sign_hash(&sender.priv, &offer.voucher.signature, &signature_hash) == 0);
 
     std::array<HashT, 4> queued;
-    std::array<ExpectedVoucher, 6> redeemed;
+    std::array<ExpectedVoucher, 7> redeemed;
     uint64_t unrouted_expiry;
     {
         peer::VoucherOffer without_home_binding, saved, denied;
@@ -588,10 +604,9 @@ void test_peer_vouchers() {
         assert(sign_hash(&sender.priv, &redeem.signature, &redeem_hash) == 0);
         check_voucher_fulfillment(alice, bob, redeem, ciphertext);
 
-        auto admit_for_redemption = [&](Voucher voucher) {
+        auto admit_for_redemption = [&](Voucher voucher, VoucherSubmission submission) {
             HashT digest = hash_voucher(&voucher);
             assert(sign_hash(&sender.priv, &voucher.signature, &digest) == 0);
-            VoucherSubmission submission = offer;
             submission.voucher = voucher;
             peer::VoucherOffer accepted;
             assert(peer::offer_voucher(alice, a, submission, accepted,
@@ -600,25 +615,75 @@ void test_peer_vouchers() {
             assert(accepted.status == VOUCHER_OFFER_SAVED);
             return FSVoucherID{voucher.recipient, accepted.hash};
         };
-        auto admitted = admit_for_redemption(redeem);
+        auto admitted = admit_for_redemption(redeem, offer);
         redeemed[0] = {admitted, hash_voucher(&redeem), true};
+
+        VoucherSubmission revocable = offer;
+        revocable.feed.nonce.b[0] ^= 1;
+        HashT revoked_hash = hash_perm(&revocable.feed);
+        assert(sign_hash(&recipient.priv, &revocable.feed.signature, &revoked_hash) == 0);
+        update_permissions(*rpc, recipient, {&revoked_hash, 1});
+
+        std::vector<uint8_t> canceled_bytes(BUFF_1M + BUFF_1M / 2);
+        randombytes_buf(canceled_bytes.data(), canceled_bytes.size());
+        Voucher revoked = redeem;
+        revoked.package_hash = store_package(alice_dir, sender.pub, canceled_bytes);
+        revoked.package_size = canceled_bytes.size();
+        revoked.permission_hash = revoked_hash;
+        auto revoked_offer = admit_for_redemption(revoked, revocable);
+
+        Voucher survivor = redeem;
+        auto surviving_bytes = std::span(ciphertext).subspan(6 * 4096, 4096);
+        survivor.package_hash = store_package(alice_dir, sender.pub, surviving_bytes);
+        survivor.package_size = surviving_bytes.size();
+        auto surviving_offer = admit_for_redemption(survivor, offer);
+        redeemed.back() = {surviving_offer, hash_voucher(&survivor), true};
+
+        // Pause at the first chunk, then revoke one of two downloads on this connection.
+        using peer::VoucherRedemption;
+        VoucherRedemption canceled, stored;
+        auto transfer_deadline = peer::Clock::now() + std::chrono::seconds(5);
+        auto canceled_id = peer::redeem_voucher(bob, b, revoked_offer, canceled, transfer_deadline);
+        assert(canceled_id);
+        pump_until([&] { return bob.connections_[b].read_paused; });
+        auto& source_request = alice.connections_[a].requests[canceled_id % peer::REQUEST_SLOTS];
+        assert(source_request.handler == peer::HandlerID::FulfillVoucher);
+        assert(peer::redeem_voucher(bob, b, surviving_offer, stored, transfer_deadline));
+        update_permissions(*rpc, recipient, {&revoked_hash, 1}, REQUEST_REVOKE_PERMISSIONS);
+
+        // FS discards the partial file even before the source sends another chunk.
+        auto canceled_path = package_path(dir, recipient.pub, revoked.package_hash);
+        assert(!std::filesystem::exists(canceled_path));
+        for (const auto& file : std::filesystem::directory_iterator(canceled_path.parent_path())) {
+            assert(!file.path().filename().string().starts_with(".upload-"));
+        }
+        pump_until([&] {
+            return canceled != VoucherRedemption::Pending && stored != VoucherRedemption::Pending;
+        });
+        assert(canceled == VoucherRedemption::Denied && stored == VoucherRedemption::Stored);
+        assert(source_request.handler == peer::HandlerID::None);
+        assert(peer::ready(alice, a) && peer::ready(bob, b));
+        auto reused = peer::ping(bob, b, ping, transfer_deadline);
+        assert(reused && reused % peer::REQUEST_SLOTS == canceled_id % peer::REQUEST_SLOTS);
+        pump_until([&] { return ping.result == RequestResult::Complete; });
+
         redeem.package_hash = corrupt;
         redeem.package_size = 4096;
-        auto admitted_corrupt = admit_for_redemption(redeem);
+        auto admitted_corrupt = admit_for_redemption(redeem, offer);
         redeemed[1] = {admitted_corrupt, hash_voucher(&redeem), false};
         Voucher recover = redeem;
         recover.package_hash = existing;
         recover.source_peer_key = source_peer.pub;
-        auto admitted_existing = admit_for_redemption(recover);
+        auto admitted_existing = admit_for_redemption(recover, offer);
         redeemed[2] = {admitted_existing, hash_voucher(&recover), true};
         check_voucher_redemption(alice, bob, dir, admitted, admitted_corrupt, admitted_existing,
                                  package, corrupt, ciphertext);
         // Repeating an offer while it is ready must leave the pending row absent.
-        assert(admit_for_redemption(recover).packet_hash == admitted_existing.packet_hash);
+        assert(admit_for_redemption(recover, offer).packet_hash == admitted_existing.packet_hash);
 
         for (size_t i = 0; i < scheduled_packages.size(); ++i) {
             redeem.package_hash = scheduled_packages[i];
-            redeemed[3 + i] = {admit_for_redemption(redeem), hash_voucher(&redeem), true};
+            redeemed[3 + i] = {admit_for_redemption(redeem, offer), hash_voucher(&redeem), true};
         }
         peer::close_connection(alice, alice.connections_[a]);
         pump_until([&] { return !peer::ready(bob, b); });

@@ -14,6 +14,7 @@ enum : PktCode {
     PEER_VOUCHER_CHUNK = 23,       // Raw package ciphertext.
     PEER_VOUCHER_FINAL_CHUNK = 24, // Last ciphertext bytes.
     PEER_VOUCHER_REDEEM_FAILED = 25, // One VoucherRedeemError byte.
+    PEER_VOUCHER_CANCEL = 28,       // Denied byte, echoed after the source stops.
 };
 
 enum class VoucherRedeemError : uint8_t { Retry = 1, Busy, Missing, Denied };

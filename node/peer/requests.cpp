@@ -100,6 +100,12 @@ bool dispatch_frame(Networker& net, Connection& conn) {
     conn.reader.get_code(&code);
     RequestContext& request = conn.requests[id % REQUEST_SLOTS];
     bool local = (id & 1u) == conn.initiator;
+    if (!local && request.handler == HandlerID::None && request.id == id &&
+        code == PEER_VOUCHER_CANCEL) {
+        // The source may have finished sending before the cancel arrived. Echo it anyway.
+        request.handler = HandlerID::FulfillVoucher;
+        request.deadline = voucher_transfer_deadline(UINT64_MAX);
+    }
     if (request.handler == HandlerID::None || request.id != id) {
         if (local || id <= request.id) {
             return true; // A reply or continuation for a request that has already ended.

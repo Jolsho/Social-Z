@@ -27,6 +27,7 @@ struct BlobSession {
     bool read_failed = false;
     std::optional<HashT> voucher_hash;
     std::optional<FSVoucherID> voucher_write;
+    bool voucher_revoked = false;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
     HashT hash;
@@ -67,7 +68,8 @@ struct BlobReply {
 bool open_blob_store(BlobStore& store, const std::string& root,
                      size_t session_limit, uint64_t byte_limit, uint64_t max_put_bytes);
 void prefetch_blob_reads(BlobStore& store, BufferStore* buffers);
-void expire_blobs(BlobStore& store, BufferStore* buffers);
+void mark_revoked_voucher_writes(BlobStore& store, LMDB* db, const Key& owner);
+void expire_blobs(BlobStore& store, BufferStore* buffers, MsgBuffer* outgoing);
 
 // The actor takes ownership of the reply buffer.
 std::optional<BlobReply> handle_blob_message(

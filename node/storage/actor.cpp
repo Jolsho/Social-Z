@@ -88,7 +88,7 @@ void StorageActor::poll_loop() {
         }
 
         handle_internal_msgs();
-        expire_blobs(blobs_, buffers_);
+        expire_blobs(blobs_, buffers_, free_out_msgs_);
 
         time_t now = time(nullptr);
         if (now >= 0 && now != last_inbox_sweep) {
