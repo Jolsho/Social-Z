@@ -465,6 +465,7 @@ AGREED: INCOMING FEED DELIVERY
     Verify the complete size and ciphertext hash before committing.
     Reuse a verified destination copy.
     A failed transfer discards partial bytes and can restart from byte zero.
+    A confirmed missing package on the source node ends redemption. Connection and I/O failures can retry.
     Each distinct voucher gives the recipient a separate copy, even when the ciphertext matches.
     Stored data and ready records have separate lifetimes.
     Move a pending voucher to the ready list only after committing the package.
@@ -683,7 +684,6 @@ NEXT: STORAGE AND DELETION PER POST
     For recipient deletion, save the feed removal before deleting its package copy.
     For sender deletion, cancel unsent offers and active redemptions for the source label.
     A recipient that receives cancellation discards its incomplete file. The final chunk may already have reached it.
-    A missing source package ends redemption. Connection failures can still retry.
 
 
 VALIDATION AND REFERENCES

@@ -298,10 +298,12 @@ static void check_voucher_fulfillment(peer::Networker& alice, peer::Networker& b
     peer::close_connection(bob, destination);
 }
 
+enum class ExpectedVoucherState { Ready, Deferred, Dropped };
+
 struct ExpectedVoucher {
     FSVoucherID id;
     HashT digest;
-    bool ready;
+    ExpectedVoucherState state;
 };
 
 static void check_voucher_redemption(peer::Networker& alice, peer::Networker& bob,
@@ -371,7 +373,7 @@ static void check_voucher_redemption(peer::Networker& alice, peer::Networker& bo
     peer::close_connection(bob, bob.connections_[b]);
 }
 
-static void check_ready_vouchers(const char* dir, std::span<const ExpectedVoucher> vouchers) {
+static void check_voucher_states(const char* dir, std::span<const ExpectedVoucher> vouchers) {
     LMDB* db = new_lmdb((std::string(dir) + "/fs/lmdb").c_str(), 0);
     assert(db);
     MDB_txn* txn = start_rd_txn(db);
@@ -380,8 +382,9 @@ static void check_ready_vouchers(const char* dir, std::span<const ExpectedVouche
         memcpy(key + 1, voucher.id.recipient.b, KEY_SIZE);
         memcpy(key + 1 + KEY_SIZE, voucher.id.packet_hash.b, HASH_SIZE);
         MDB_val id{sizeof(key), key}, record;
-        assert(mdb_get(txn, db->dbi_, &id, &record) == (voucher.ready ? MDB_NOTFOUND : 0));
-        if (!voucher.ready) {
+        bool deferred = voucher.state == ExpectedVoucherState::Deferred;
+        assert(mdb_get(txn, db->dbi_, &id, &record) == (deferred ? 0 : MDB_NOTFOUND));
+        if (deferred) {
             assert(record.mv_size == FS_VOUCHER_OFFER_SIZE + sizeof(uint64_t));
             uint64_t retry_at;
             const auto* bytes = static_cast<const uint8_t*>(record.mv_data);
@@ -391,8 +394,9 @@ static void check_ready_vouchers(const char* dir, std::span<const ExpectedVouche
 
         key[0] = 'R';
         memcpy(key + 1 + KEY_SIZE, voucher.digest.b, HASH_SIZE);
-        assert(mdb_get(txn, db->dbi_, &id, &record) == (voucher.ready ? 0 : MDB_NOTFOUND));
-        if (voucher.ready) {
+        bool ready = voucher.state == ExpectedVoucherState::Ready;
+        assert(mdb_get(txn, db->dbi_, &id, &record) == (ready ? 0 : MDB_NOTFOUND));
+        if (ready) {
             assert(record.mv_size == 2 * sizeof(uint64_t) + VOUCHER_SUBMISSION_SIZE);
             const auto* packet = static_cast<const uint8_t*>(record.mv_data) + 2 * sizeof(uint64_t);
             Hasher hasher = new_hasher();
@@ -557,7 +561,7 @@ void test_peer_vouchers() {
     assert(sign_hash(&sender.priv, &offer.voucher.signature, &signature_hash) == 0);
 
     std::array<HashT, 4> queued;
-    std::array<ExpectedVoucher, 7> redeemed;
+    std::array<ExpectedVoucher, 8> redeemed;
     uint64_t unrouted_expiry;
     {
         peer::VoucherOffer without_home_binding, saved, denied;
@@ -618,7 +622,7 @@ void test_peer_vouchers() {
             return FSVoucherID{voucher.recipient, accepted.hash};
         };
         auto admitted = admit_for_redemption(redeem, offer);
-        redeemed[0] = {admitted, hash_voucher(&redeem), true};
+        redeemed[0] = {admitted, hash_voucher(&redeem), ExpectedVoucherState::Ready};
 
         VoucherSubmission revocable = offer;
         revocable.feed.nonce.b[0] ^= 1;
@@ -641,7 +645,7 @@ void test_peer_vouchers() {
         survivor.source_label = survivor.package_hash;
         survivor.package_size = surviving_bytes.size();
         auto surviving_offer = admit_for_redemption(survivor, offer);
-        redeemed.back() = {surviving_offer, hash_voucher(&survivor), true};
+        redeemed[6] = {surviving_offer, hash_voucher(&survivor), ExpectedVoucherState::Ready};
 
         // Pause at the first chunk, then revoke one of two downloads on this connection.
         using peer::VoucherRedemption;
@@ -675,13 +679,13 @@ void test_peer_vouchers() {
         redeem.source_label = corrupt;
         redeem.package_size = 4096;
         auto admitted_corrupt = admit_for_redemption(redeem, offer);
-        redeemed[1] = {admitted_corrupt, hash_voucher(&redeem), false};
+        redeemed[1] = {admitted_corrupt, hash_voucher(&redeem), ExpectedVoucherState::Deferred};
         Voucher recover = redeem;
         recover.package_hash = existing;
         recover.source_label = existing;
         recover.source_peer_key = source_peer.pub;
         auto admitted_existing = admit_for_redemption(recover, offer);
-        redeemed[2] = {admitted_existing, hash_voucher(&recover), true};
+        redeemed[2] = {admitted_existing, hash_voucher(&recover), ExpectedVoucherState::Ready};
         std::filesystem::rename(package_path(dir, recipient.pub, existing),
                                 package_path(dir, recipient.pub, redeemed[2].digest));
         check_voucher_redemption(alice, bob, dir, redeemed[0], redeemed[1], admitted_existing,
@@ -693,8 +697,15 @@ void test_peer_vouchers() {
             redeem.package_hash = scheduled_packages[i];
             redeem.source_label = scheduled_packages[i];
             ++redeem.expires_at;
-            redeemed[3 + i] = {admit_for_redemption(redeem, offer), hash_voucher(&redeem), true};
+            redeemed[3 + i] = {admit_for_redemption(redeem, offer), hash_voucher(&redeem),
+                               ExpectedVoucherState::Ready};
         }
+
+        Voucher missing = redeem;
+        missing.source_label.b[0] ^= 1;
+        assert(!std::filesystem::exists(package_path(alice_dir, sender.pub, missing.source_label)));
+        auto missing_offer = admit_for_redemption(missing, offer);
+        redeemed.back() = {missing_offer, hash_voucher(&missing), ExpectedVoucherState::Dropped};
         peer::close_connection(alice, alice.connections_[a]);
         pump_until([&] { return !peer::ready(bob, b); });
 
@@ -705,16 +716,22 @@ void test_peer_vouchers() {
         assert(peer::set_peer_address(bob, alice_key.pub, "127.0.0.1", source_port));
         peer::enable_redemptions(bob, 2);
         size_t largest_batch = 0;
+        bool missing_finished = false;
         const auto scheduled = std::span(redeemed).subspan(3, scheduled_packages.size());
         pump_until([&] {
             const auto& queue = bob.redemptions_;
             largest_batch = std::max(largest_batch, queue.count);
             assert(queue.count <= 2);
             auto jobs = std::span(queue.jobs).first(queue.count);
+            missing_finished |= std::any_of(jobs.begin(), jobs.end(), [&](const auto& job) {
+                return job.phase == peer::RedemptionPhase::Done &&
+                       job.result == VoucherRedemption::Missing &&
+                       job.entry.id.packet_hash == missing_offer.packet_hash;
+            });
             bool finished = std::all_of(jobs.begin(), jobs.end(), [](const auto& job) {
                 return job.phase == peer::RedemptionPhase::Done;
             });
-            return finished && !queue.pulling && key_is_zero(&queue.cursor.recipient) &&
+            return missing_finished && finished && !queue.pulling && key_is_zero(&queue.cursor.recipient) &&
                 queue.next_pull > peer::Clock::now() &&
                 std::all_of(scheduled.begin(), scheduled.end(), [&](const ExpectedVoucher& voucher) {
                     return std::filesystem::exists(package_path(dir, recipient.pub, voucher.digest));
@@ -759,7 +776,7 @@ void test_peer_vouchers() {
     check_outbox(alice_dir, sender.pub, queued, unrouted_expiry);
     check_stored_inbox(dir, recipient.pub);
     check_incoming_offer(dir, recipient.pub, queued[0], alice_key.pub, source_peer.pub);
-    check_ready_vouchers(dir, redeemed);
+    check_voucher_states(dir, redeemed);
     delete_sz(alice_node);
     delete_sz(node);
     std::filesystem::remove_all(dir);

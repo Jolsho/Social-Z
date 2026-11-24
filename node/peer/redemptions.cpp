@@ -69,7 +69,9 @@ void poll_redemptions(Networker& net, Clock::time_point now) {
         }
         if (job.phase == RedemptionPhase::Update) {
             FSRedemptionUpdate update{.id = job.entry.id};
-            if (!expired && job.result != VoucherRedemption::Denied) {
+            // Vouchers are issued after upload. A confirmed miss at the source ends redemption.
+            if (!expired && job.result != VoucherRedemption::Denied &&
+                job.result != VoucherRedemption::Missing) {
                 update.retry_at = seconds + REDEMPTION_RETRY_DELAY;
             }
             auto id = static_cast<ConnID>(REDEMPTION_PULL_ID + 1 + (&job - jobs.data()));
