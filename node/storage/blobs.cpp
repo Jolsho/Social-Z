@@ -180,7 +180,8 @@ static BlobReply start_blob_read(BlobStore& store, BufferStore* buffers,
 void prefetch_blob_reads(BlobStore& store, BufferStore* buffers) {
     for (auto& [id, session] : store.sessions) {
         if (session.kind != REQUEST_BLOB_GET || session.transferred == session.size ||
-            session.read_failed || (session.read_ahead && session.read_ahead->len)) {
+            session.read_failed || session.voucher_canceled ||
+            (session.read_ahead && session.read_ahead->len)) {
             continue;
         }
 
@@ -194,10 +195,11 @@ void prefetch_blob_reads(BlobStore& store, BufferStore* buffers) {
 
 static std::optional<BlobReply> advance_blob_read(
     BlobStore& store, BufferStore* buffers, BlobSessionID id, BlobSession& session, Vec* returned) {
-    if (!returned || session.read_failed) {
+    if (session.voucher_canceled || !returned || session.read_failed) {
+        auto code = session.voucher_canceled ? FS_VOUCHER_REDEEM_MISSING : FS_BLOB_FAILED;
         put_buff(buffers, returned);
         close_blob(store, buffers, id);
-        return BlobReply{FS_BLOB_FAILED};
+        return BlobReply{code};
     }
 
     Vec* next = std::exchange(session.read_ahead, nullptr);
@@ -330,6 +332,11 @@ static std::optional<BlobReply> begin_blob(
         if (found && !has_blob_reader(store, file)) {
             store.stored_bytes -= file.st_size;
         }
+        for (auto& [active_id, session] : store.sessions) {
+            if (session.voucher_hash && session.locator == locator) {
+                session.voucher_canceled = true;
+            }
+        }
         return BlobReply{!found || fsync(store.dir_fd) == 0 ? FS_BLOB_REPLY : FS_BLOB_FAILED};
     }
 
@@ -431,6 +438,7 @@ static BlobReply begin_voucher_read(
         return {FS_BLOB_DENIED};
     }
     session.voucher_hash = digest;
+    session.locator = locator;
     return start_blob_read(store, buffers, id, session);
 }
 
@@ -605,7 +613,7 @@ std::optional<BlobReply> handle_blob_message(
         return BlobReply{FS_BLOB_FAILED};
     }
     BlobSession& session = it->second;
-    if (session.voucher_revoked) {
+    if (session.voucher_canceled) {
         close_blob(store, buffers, id);
         return BlobReply{FS_BLOB_DENIED};
     }
@@ -643,13 +651,13 @@ std::optional<BlobReply> handle_blob_message(
 
 void mark_revoked_voucher_writes(BlobStore& store, LMDB* db, const Key& owner) {
     for (auto& [id, session] : store.sessions) {
-        if (!session.voucher_write || session.voucher_revoked ||
+        if (!session.voucher_write || session.voucher_canceled ||
             session.voucher_write->recipient != owner) {
             continue;
         }
 
         Voucher voucher;
-        session.voucher_revoked = load_admitted_voucher(db, *session.voucher_write, voucher) == MDB_NOTFOUND;
+        session.voucher_canceled = load_admitted_voucher(db, *session.voucher_write, voucher) == MDB_NOTFOUND;
     }
 }
 
@@ -657,20 +665,26 @@ void expire_blobs(BlobStore& store, BufferStore* buffers, MsgBuffer* outgoing) {
     auto now = std::chrono::steady_clock::now();
     for (auto it = store.sessions.begin(); it != store.sessions.end();) {
         const auto& [id, session] = *it++;
-        if (session.voucher_revoked) {
+        if (session.voucher_canceled) {
             if (!msg_has_room(outgoing, PRIORITY_WORK)) {
                 continue;
             }
-            Vec* notice = grab_buff(buffers, sizeof(FSVoucherID));
+            bool reading = session.voucher_hash.has_value();
+            Vec* notice = grab_buff(buffers, reading ? HASH_SIZE : sizeof(FSVoucherID));
             if (!notice) {
                 continue;
             }
 
             // Carry the delivery identity because the actor slot can have been reused.
-            vec_write(notice, &*session.voucher_write, sizeof(FSVoucherID));
+            if (reading) {
+                vec_write(notice, session.voucher_hash->b, HASH_SIZE);
+            } else {
+                vec_write(notice, &*session.voucher_write, sizeof(FSVoucherID));
+            }
             *consume_msg(outgoing) = Msg{
                 .too = ACTOR_P2P, .from = ACTOR_FS, .reliable = true,
-                .id = static_cast<ConnID>(id), .code = FS_VOUCHER_REVOKED,
+                .id = static_cast<ConnID>(id),
+                .code = reading ? FS_VOUCHER_SOURCE_DELETED : FS_VOUCHER_REVOKED,
                 .priority = PRIORITY_WORK, .data = notice,
             };
             close_blob(store, buffers, id);

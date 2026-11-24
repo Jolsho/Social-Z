@@ -12,13 +12,16 @@ namespace peer {
 
 static constexpr auto TRANSFER_TIMEOUT = std::chrono::seconds(60);
 
+enum class FulfillmentStop { None, RecipientCanceled, SourceDeleted };
+
 struct VoucherFulfillment {
     uint64_t expires_at;
+    HashT digest;
     Vec* chunk = nullptr;
     bool final_chunk = false;
     bool queued = false;
     bool sent = false;
-    bool canceled = false;
+    FulfillmentStop stop = FulfillmentStop::None;
 };
 
 Clock::time_point voucher_transfer_deadline(uint64_t expires_at) {
@@ -40,8 +43,8 @@ static FrameResult receive_voucher_fulfillment(
     if (code == PEER_VOUCHER_CANCEL && body.len == 1 &&
         body.b[0] == static_cast<uint8_t>(VoucherRedeemError::Denied)) {
         auto* transfer = static_cast<VoucherFulfillment*>(request.context);
-        if (transfer && !transfer->canceled) {
-            transfer->canceled = true;
+        if (transfer && transfer->stop != FulfillmentStop::RecipientCanceled) {
+            transfer->stop = FulfillmentStop::RecipientCanceled;
             request.deadline = Clock::now() + TRANSFER_TIMEOUT;
         }
         return FrameResult::Pending;
@@ -59,7 +62,7 @@ static FrameResult receive_voucher_fulfillment(
     }
 
     // FS verifies the signed voucher before opening the sender's package.
-    auto* transfer = new (std::nothrow) VoucherFulfillment{voucher.expires_at};
+    auto* transfer = new (std::nothrow) VoucherFulfillment{voucher.expires_at, hash_voucher(&voucher)};
     if (transfer && submit_storage(net, conn, request, FS_VOUCHER_REDEEM, nullptr, 0, &body)) {
         request.context = transfer;
         request.deadline = Clock::now() + TRANSFER_TIMEOUT;
@@ -74,10 +77,20 @@ static FrameResult receive_voucher_fulfillment(
 
 static void handle_package_read_reply(
     Networker& net, Connection& conn, RequestContext& request, Msg& msg) {
-    auto& transfer = *static_cast<VoucherFulfillment*>(request.context);
+    auto* context = static_cast<VoucherFulfillment*>(request.context);
+    if (msg.code == FS_VOUCHER_SOURCE_DELETED) {
+        if (context && context->stop == FulfillmentStop::None && msg.data &&
+            msg.data->len == HASH_SIZE && memcmp(msg.data->b, context->digest.b, HASH_SIZE) == 0) {
+            context->stop = FulfillmentStop::SourceDeleted;
+            request.deadline = Clock::now() + TRANSFER_TIMEOUT;
+        }
+        return; // Storage still returns any outstanding read or abort separately.
+    }
+
+    auto& transfer = *context;
     request.waiting_for_storage = false;
     if (msg.is_wiped) {
-        if (!transfer.canceled) {
+        if (transfer.stop == FulfillmentStop::None) {
             finish_request(request, conn.fd >= 0 ? RequestResult::Complete : RequestResult::Disconnected);
         }
         return;
@@ -87,12 +100,12 @@ static void handle_package_read_reply(
         transfer.chunk = msg.data;
         msg.data = nullptr;
         transfer.final_chunk = msg.code == FS_BLOB_REPLY;
-        if (!transfer.canceled) {
+        if (transfer.stop == FulfillmentStop::None) {
             request.deadline = voucher_transfer_deadline(transfer.expires_at);
         }
         return;
     }
-    if (transfer.canceled) {
+    if (transfer.stop != FulfillmentStop::None) {
         return;
     }
 
@@ -116,16 +129,22 @@ static void poll_voucher_fulfillment(Networker& net, Connection& conn, RequestCo
     }
 
     auto* transfer = static_cast<VoucherFulfillment*>(request.context);
-    if (!transfer || (transfer->canceled && !transfer->chunk)) {
+    if (!transfer || (transfer->stop != FulfillmentStop::None && !transfer->chunk)) {
+        PktCode code = PEER_VOUCHER_CANCEL;
         auto reason = VoucherRedeemError::Denied;
-        if (conn.fd < 0 || queue_frame(net, conn, PEER_VOUCHER_CANCEL, request.id, &reason, sizeof(reason))) {
+        if (transfer && transfer->stop == FulfillmentStop::SourceDeleted) {
+            code = PEER_VOUCHER_REDEEM_FAILED;
+            reason = VoucherRedeemError::Missing;
+        }
+        if (conn.fd < 0 || queue_frame(net, conn, code, request.id, &reason, sizeof(reason))) {
             finish_request(request, conn.fd >= 0 ? RequestResult::Complete : RequestResult::Disconnected);
         }
         return;
     }
 
     // An encrypted frame already queued to the socket must finish before returning its buffer.
-    if (conn.fd >= 0 && !transfer->sent && (!transfer->canceled || transfer->queued)) {
+    bool stopping = transfer->stop != FulfillmentStop::None;
+    if (conn.fd >= 0 && !transfer->sent && (!stopping || transfer->queued)) {
         if (!transfer->queued) {
             PktCode code = transfer->final_chunk ? PEER_VOUCHER_FINAL_CHUNK : PEER_VOUCHER_CHUNK;
             transfer->queued = queue_frame(net, conn, code, request.id, *transfer->chunk, transfer->sent);
@@ -133,10 +152,10 @@ static void poll_voucher_fulfillment(Networker& net, Connection& conn, RequestCo
         return;
     }
 
-    int code = conn.fd >= 0 && !transfer->canceled ? FS_BLOB_NEXT : FS_BLOB_ABORT;
+    int code = conn.fd >= 0 && !stopping ? FS_BLOB_NEXT : FS_BLOB_ABORT;
     if (submit_storage_buffer(net, conn, request, code, transfer->chunk)) {
         transfer->queued = transfer->sent = false;
-        if (!transfer->canceled && (code == FS_BLOB_ABORT || transfer->final_chunk)) {
+        if (!stopping && (code == FS_BLOB_ABORT || transfer->final_chunk)) {
             request.deadline = {};
         }
     }

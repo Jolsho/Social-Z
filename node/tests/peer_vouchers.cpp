@@ -49,13 +49,17 @@ static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body,
                 assert(msg->data == body);
                 returned = true;
             } else {
-                assert(msg->code == FS_BLOB_REPLY && msg->data);
-                if (code == FS_PERMISSION_BATCH) {
+                assert(msg->code == FS_BLOB_REPLY);
+                if (code == FS_BLOB_REQUEST) {
+                    assert(kind == REQUEST_BLOB_DELETE && !msg->data);
+                } else if (code == FS_PERMISSION_BATCH) {
+                    assert(msg->data);
                     HashBatchStatus status;
                     assert(parse_hash_batch_response(
                         &status, kind, msg->data->b, msg->data->len
                     ) == 0 && status == HASH_BATCH_APPLIED);
                 } else {
+                    assert(msg->data);
                     VoucherBatchStatus status;
                     assert(parse_voucher_batch_response(&status, msg->data->b, msg->data->len) == 0);
                     assert(status == VOUCHER_BATCH_QUEUED);
@@ -70,6 +74,15 @@ static void submit_rpc(Actor& rpc, FSBlobMessage code, Vec* body,
     delete_event_buffer(events);
     delete_msg_buffer(incoming);
     delete_msg_buffer(outgoing);
+}
+
+static void delete_package(Actor& rpc, const KeyPair& owner, const HashT& label) {
+    Request request{.kind = REQUEST_BLOB_DELETE, .data = {.blob = {.owner = owner.pub, .label = label}}};
+    assert(sign_blob_request(&request, &owner.priv) == 0);
+    Vec* body = new_vec(BLOB_DELETE_REQUEST_SIZE);
+    assert(body);
+    vec_grow_by(body, marshal_blob_request(body->b, &request));
+    submit_rpc(rpc, FS_BLOB_REQUEST, body, request.kind);
 }
 
 static void update_permissions(Actor& rpc, const KeyPair& owner, std::span<HashT> hashes,
@@ -674,6 +687,24 @@ void test_peer_vouchers() {
         auto reused = peer::ping(bob, b, ping, transfer_deadline);
         assert(reused && reused % peer::REQUEST_SLOTS == canceled_id % peer::REQUEST_SLOTS);
         pump_until([&] { return ping.result == RequestResult::Complete; });
+
+        // A new voucher can use the same source file. Deleting it stops this unfinished read.
+        Voucher deleted = revoked;
+        deleted.permission_hash = hashes[1];
+        auto deleted_offer = admit_for_redemption(deleted, offer);
+        VoucherRedemption source_deleted;
+        auto delete_deadline = peer::Clock::now() + std::chrono::seconds(5);
+        assert(peer::redeem_voucher(bob, b, deleted_offer, source_deleted, delete_deadline));
+        pump_until([&] { return bob.connections_[b].read_paused; });
+        delete_package(*alice_rpc, sender, deleted.source_label);
+        assert(!std::filesystem::exists(package_path(alice_dir, sender.pub, deleted.source_label)));
+        pump_until([&] { return source_deleted != VoucherRedemption::Pending; });
+        assert(source_deleted == VoucherRedemption::Missing && peer::ready(bob, b));
+        auto deleted_path = package_path(dir, recipient.pub, hash_voucher(&deleted));
+        assert(!std::filesystem::exists(deleted_path));
+        for (const auto& file : std::filesystem::directory_iterator(deleted_path.parent_path())) {
+            assert(!file.path().filename().string().starts_with(".upload-"));
+        }
 
         redeem.package_hash = corrupt;
         redeem.source_label = corrupt;

@@ -27,7 +27,7 @@ struct BlobSession {
     bool read_failed = false;
     std::optional<HashT> voucher_hash;
     std::optional<FSVoucherID> voucher_write;
-    bool voucher_revoked = false;
+    bool voucher_canceled = false;
     std::array<char, 2 * HASH_SIZE + 1> locator;
     std::string staging_path;
     HashT hash;

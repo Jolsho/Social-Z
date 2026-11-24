@@ -99,6 +99,7 @@ typedef enum FSBlobMessage {
     FS_INBOX_DELIVERY,
     FS_INBOX_DELIVERY_REPLY,
     FS_VOUCHER_REVOKED, // Unsolicited notice with the canceled write's FSVoucherID.
+    FS_VOUCHER_SOURCE_DELETED, // Unsolicited notice with the canceled read's voucher digest.
 } FSBlobMessage;
 
 // Internal offer: authenticated source node key followed by one encoded submission.

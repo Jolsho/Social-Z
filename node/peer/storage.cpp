@@ -83,8 +83,13 @@ void receive_storage(Networker& net, Msg& msg) {
         size_t index = msg.id - 1;
         Connection& conn = net.connections_[1 + index / REQUEST_SLOTS];
         RequestContext& request = conn.requests[index % REQUEST_SLOTS];
-        bool revoked = !msg.is_wiped && msg.code == FS_VOUCHER_REVOKED;
-        if (revoked ? request.handler == HandlerID::RedeemVoucher : request.waiting_for_storage) {
+        bool deliver = request.waiting_for_storage;
+        if (!msg.is_wiped && msg.code == FS_VOUCHER_REVOKED) {
+            deliver = request.handler == HandlerID::RedeemVoucher;
+        } else if (!msg.is_wiped && msg.code == FS_VOUCHER_SOURCE_DELETED) {
+            deliver = request.handler == HandlerID::FulfillVoucher;
+        }
+        if (deliver) {
             const auto& handler = request_handler(request.handler);
             handler.storage_reply(net, conn, request, msg);
         }
