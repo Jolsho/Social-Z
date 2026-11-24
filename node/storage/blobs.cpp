@@ -416,7 +416,7 @@ static BlobReply begin_voucher_read(
     }
 
     HashT hash;
-    blob_locator(&hash, &voucher.package_hash, &voucher.sender);
+    blob_locator(&hash, &voucher.source_label, &voucher.sender);
     std::array<char, 2 * HASH_SIZE + 1> locator;
     sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
     int opened = open_blob_reader(store, id, locator.data());

@@ -95,7 +95,7 @@ size_t unmarshal_perm(const uint8_t* bytes, size_t size, Perm* p);
 
 // One 32-byte package key, encrypted with a 24-byte stream header and 17-byte final tag.
 #define VOUCHER_KEY_SIZE 73
-#define VOUCHER_PREFIX_SIZE (4 + 3 * KEY_SIZE + 2 * HASH_SIZE + 16)
+#define VOUCHER_PREFIX_SIZE (4 + 3 * KEY_SIZE + 3 * HASH_SIZE + 16)
 #define VOUCHER_SIZE (VOUCHER_PREFIX_SIZE + VOUCHER_KEY_SIZE + SIGNATURE_SIZE)
 
 typedef struct Voucher {
@@ -106,13 +106,15 @@ typedef struct Voucher {
     uint64_t expires_at; // UTC seconds; node redemption must finish before this deadline.
     HashT permission_hash; // FEED permission authorizing delivery to this recipient.
     Key source_peer_key; // Node holding this ciphertext copy.
+    HashT source_label; // Blob label in the sender's account on the source node.
     uint8_t encrypted_key[VOUCHER_KEY_SIZE];
     Signature signature;
 } Voucher;
 
 // Wire: version:u16=1, kind:u16=9, sender:32, recipient:32, package_hash:32,
-// package_size:u64, expires_at:u64, permission_hash:32, source_peer_key:32, encrypted_key:73, signature:64.
-// Integers are big-endian. The 317-byte record contains no native padding or feed IDs.
+// package_size:u64, expires_at:u64, permission_hash:32, source_peer_key:32,
+// source_label:32, encrypted_key:73, signature:64.
+// Integers are big-endian. The 349-byte record contains no native padding or feed IDs.
 // Codecs copy without allocation, signature verification, decryption, or admission checks.
 // Marshal needs VOUCHER_SIZE bytes. Parse consumes one prefix, leaving trailing fields untouched.
 // Return bytes written/consumed, or zero on failure; failure leaves output unchanged.

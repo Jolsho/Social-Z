@@ -600,6 +600,7 @@ void test_peer_vouchers() {
         Voucher redeem = offer.voucher;
         redeem.source_peer_key = alice_key.pub;
         redeem.package_hash = package;
+        redeem.source_label = package;
         redeem.package_size = ciphertext.size();
         HashT redeem_hash = hash_voucher(&redeem);
         assert(sign_hash(&sender.priv, &redeem.signature, &redeem_hash) == 0);
@@ -629,6 +630,7 @@ void test_peer_vouchers() {
         randombytes_buf(canceled_bytes.data(), canceled_bytes.size());
         Voucher revoked = redeem;
         revoked.package_hash = store_package(alice_dir, sender.pub, canceled_bytes);
+        revoked.source_label = revoked.package_hash;
         revoked.package_size = canceled_bytes.size();
         revoked.permission_hash = revoked_hash;
         auto revoked_offer = admit_for_redemption(revoked, revocable);
@@ -636,6 +638,7 @@ void test_peer_vouchers() {
         Voucher survivor = redeem;
         auto surviving_bytes = std::span(ciphertext).subspan(6 * 4096, 4096);
         survivor.package_hash = store_package(alice_dir, sender.pub, surviving_bytes);
+        survivor.source_label = survivor.package_hash;
         survivor.package_size = surviving_bytes.size();
         auto surviving_offer = admit_for_redemption(survivor, offer);
         redeemed.back() = {surviving_offer, hash_voucher(&survivor), true};
@@ -669,6 +672,7 @@ void test_peer_vouchers() {
         pump_until([&] { return ping.result == RequestResult::Complete; });
 
         redeem.package_hash = corrupt;
+        redeem.source_label = corrupt;
         redeem.package_size = 4096;
         auto admitted_corrupt = admit_for_redemption(redeem, offer);
         redeemed[1] = {admitted_corrupt, hash_voucher(&redeem), false};
@@ -684,6 +688,7 @@ void test_peer_vouchers() {
 
         for (size_t i = 0; i < scheduled_packages.size(); ++i) {
             redeem.package_hash = scheduled_packages[i];
+            redeem.source_label = scheduled_packages[i];
             redeemed[3 + i] = {admit_for_redemption(redeem, offer), hash_voucher(&redeem), true};
         }
         peer::close_connection(alice, alice.connections_[a]);

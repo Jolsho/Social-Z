@@ -9,28 +9,29 @@
 #include <assert.h>
 
 static void exact_format(void) {
-    _Static_assert(VOUCHER_PREFIX_SIZE == 180 && VOUCHER_SIZE == 317, "Voucher wire sizes");
+    _Static_assert(VOUCHER_PREFIX_SIZE == 212 && VOUCHER_SIZE == 349, "Voucher wire sizes");
     Voucher voucher = {
         .package_size = UINT64_C(0x0102030405060708),
         .expires_at = UINT64_C(0x1112131415161718),
     };
-    uint8_t expected[317] = {0, 1, 0, 9};
+    uint8_t expected[349] = {0, 1, 0, 9};
     for (size_t i = 0; i < KEY_SIZE; i++) {
         voucher.sender.b[i] = expected[4 + i] = (uint8_t)i;
         voucher.recipient.b[i] = expected[36 + i] = (uint8_t)(0x20 + i);
         voucher.package_hash.b[i] = expected[68 + i] = (uint8_t)(0x40 + i);
         voucher.permission_hash.b[i] = expected[116 + i] = (uint8_t)(0x60 + i);
         voucher.source_peer_key.b[i] = expected[148 + i] = (uint8_t)(0xe0 + i);
+        voucher.source_label.b[i] = expected[180 + i] = (uint8_t)(0x10 + i);
     }
     for (size_t i = 0; i < 8; i++) {
         expected[100 + i] = (uint8_t)(1 + i);
         expected[108 + i] = (uint8_t)(0x11 + i);
     }
     for (size_t i = 0; i < VOUCHER_KEY_SIZE; i++) {
-        voucher.encrypted_key[i] = expected[180 + i] = (uint8_t)(0x80 + i);
+        voucher.encrypted_key[i] = expected[212 + i] = (uint8_t)(0x80 + i);
     }
     for (size_t i = 0; i < SIGNATURE_SIZE; i++) {
-        voucher.signature.b[i] = expected[253 + i] = (uint8_t)(0xc0 + i);
+        voucher.signature.b[i] = expected[285 + i] = (uint8_t)(0xc0 + i);
     }
 
     uint8_t wire[VOUCHER_SIZE + 16];
@@ -65,6 +66,7 @@ static void exact_format(void) {
     padded.expires_at = voucher.expires_at;
     padded.permission_hash = voucher.permission_hash;
     padded.source_peer_key = voucher.source_peer_key;
+    padded.source_label = voucher.source_label;
     memcpy(padded.encrypted_key, voucher.encrypted_key, VOUCHER_KEY_SIZE);
     padded.signature = voucher.signature;
     assert(marshal_voucher(wire, &padded) == VOUCHER_SIZE);

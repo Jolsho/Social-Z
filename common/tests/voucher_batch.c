@@ -52,8 +52,8 @@ static size_t write_batch(uint8_t* bytes, uint32_t count, const KeyPair* owner) 
 
 static void headers_and_count_limits(void) {
     _Static_assert(VOUCHER_BATCH_HEADER_SIZE == 40, "Batch header size");
-    _Static_assert(VOUCHER_SUBMISSION_SIZE == 764, "Submission size");
-    _Static_assert(VOUCHER_BATCH_MAX_SIZE == 49000, "Maximum signed batch size");
+    _Static_assert(VOUCHER_SUBMISSION_SIZE == 796, "Submission size");
+    _Static_assert(VOUCHER_BATCH_MAX_SIZE == 51048, "Maximum signed batch size");
     Request request = {.kind = REQUEST_QUEUE_VOUCHERS};
     memset(request.data.voucher_batch.owner.b, 0x22, KEY_SIZE);
     uint8_t bytes[VOUCHER_BATCH_HEADER_SIZE + 1];
@@ -124,7 +124,7 @@ static void packed_submissions_and_partial_input(const KeyPair* owner) {
     uint8_t expected[VOUCHER_SUBMISSION_SIZE];
     assert(marshal_perm(expected, &submission.contact) == 138);
     assert(marshal_perm(expected + 138, &submission.feed) == 309);
-    assert(marshal_voucher(expected + 447, &submission.voucher) == 317);
+    assert(marshal_voucher(expected + 447, &submission.voucher) == 349);
     assert(memcmp(bytes, expected, sizeof(expected)) == 0);
 
     VoucherSubmission output;

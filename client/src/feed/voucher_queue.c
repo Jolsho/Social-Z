@@ -54,9 +54,14 @@ static int prepare_voucher_batch(struct Client* cli, VoucherQueue* queue) {
         VoucherSubmission packet = {
             .contact = queue->contact->received_permission,
             .feed = recipient->permissions[permission_index],
-            .voucher = {.recipient = recipient->public_key, .package_hash = queue->package_hash,
-                .package_size = queue->package_size, .expires_at = queue->expires_at,
-                .source_peer_key = queue->source_peer_key},
+            .voucher = {
+                .recipient = recipient->public_key,
+                .package_hash = queue->package_hash,
+                .package_size = queue->package_size,
+                .expires_at = queue->expires_at,
+                .source_peer_key = queue->source_peer_key,
+                .source_label = queue->package_hash,
+            },
         };
         packet.voucher.permission_hash = hash_perm(&packet.feed);
         if (seal_voucher(&packet.voucher, &cli->keys, &queue->package_key,

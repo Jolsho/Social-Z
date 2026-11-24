@@ -425,7 +425,7 @@ AGREED: PERMISSIONS AND VOUCHERS
     Re-adding a contact requires a fresh hash.
     Clients retain issued hashes for revocation and full received permissions for delivery.
 
-    A voucher signs the issuer, recipient, package ciphertext hash and size, expiry, FEED permission hash, and source peer.
+    A voucher signs the issuer, recipient, package ciphertext hash and size, expiry, FEED permission hash, source peer, and source label.
     Its private body is the package key wrapped for the recipient.
     Feed routing remains in the FEED permission.
     The source peer identifies the node that holds the package.
@@ -454,7 +454,8 @@ AGREED: PERMISSIONS AND VOUCHERS
 AGREED: INCOMING FEED DELIVERY
     The receiving node initiates redemption of admitted vouchers, including while the client is offline.
     The client submits outgoing vouchers and pulls ready notices.
-    Source storage uses H(package_hash || sender_public_key).
+    Source storage uses H(source_label || sender_public_key).
+    Publication currently sets source_label to the package hash.
     Recipient storage uses H(package_hash || recipient_public_key) and charges the recipient's quota.
     Use bounded buffers and a staging file.
     Verify the complete size and ciphertext hash before committing.
@@ -664,10 +665,22 @@ OPEN WORK AND DECISIONS
     Before public HTTP exposure, review header deadlines, slow-transfer limits, and connection exhaustion under load.
     Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
     Define mutation replay rules, concurrent replacements, and recreation after deletion.
-    Define the package deletion policy.
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
     Define user-facing registration, username policy, account recovery, and the first package blob's text and attachment format.
+
+
+NEXT: STORAGE AND DELETION PER POST
+    Save the next post number in the encrypted feed page and carry it across rollover.
+    Assign numbers when appending local or incoming posts. Reuse a staged number on retry.
+    Derive a published package's label from the feed ID and post number. Use it for uploads and vouchers.
+    Store incoming packages under the voucher digest. Keep the label and ciphertext hash in the feed entry for reads and deletion.
+    Save a receipt keyed by voucher digest with the feed append before acknowledging the voucher.
+    Use the receipt for replay checks across pages. A deliberate repost uses a fresh voucher.
+    For recipient deletion, save the feed removal before deleting its package copy.
+    For sender deletion, cancel unsent offers and active redemptions for the source label.
+    A recipient that receives cancellation discards its incomplete file. The final chunk may already have reached it.
+    A missing source package ends redemption. Connection failures can still retry.
 
 
 VALIDATION AND REFERENCES

@@ -87,6 +87,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         assert(hash_is_equal(&packet.feed.contact_hash, &contact_hash));
         assert(hash_is_equal(&packet.voucher.permission_hash, &feed_hash));
         assert(hash_is_equal(&packet.voucher.package_hash, &package_hash));
+        assert(hash_is_equal(&packet.voucher.source_label, &package_hash));
         assert(memcmp(packet.voucher.source_peer_key.b, cli->node_peer_key.b, KEY_SIZE) == 0);
         assert(packet.voucher.package_size == 65536 && packet.voucher.expires_at == 1000);
 

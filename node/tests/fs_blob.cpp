@@ -179,6 +179,7 @@ static void check_voucher_reads(BlobActorTest& test, const Request& put,
         .sender = sender.pub, .recipient = bob,
         .package_hash = put.data.blob.ciphertext_hash, .package_size = bytes.size(),
         .expires_at = static_cast<uint64_t>(time(nullptr)) + 1800, .source_peer_key = source_peer,
+        .source_label = put.data.blob.label,
     };
     auto redeem = [&](Voucher ticket, ConnID id, int expected, Vec** chunk = nullptr,
                       bool bad_signature = false) {
@@ -204,6 +205,9 @@ static void check_voucher_reads(BlobActorTest& test, const Request& put,
     redeem(invalid, 9, FS_BLOB_DENIED);
     invalid = voucher;
     invalid.package_hash.b[0] ^= 1;
+    redeem(invalid, 9, FS_BLOB_DENIED);
+    invalid = voucher;
+    invalid.source_label.b[0] ^= 1;
     redeem(invalid, 9, FS_VOUCHER_REDEEM_MISSING);
 
     Request get = put;

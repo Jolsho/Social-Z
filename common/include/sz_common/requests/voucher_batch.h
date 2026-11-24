@@ -41,14 +41,14 @@ struct Request;
 
 // Header: version:u16=1, kind:u16=QUEUE_VOUCHERS, owner:32, count:u32, all big-endian.
 // Follow with exactly count submissions, then signature:64, across any host writes.
-// Count is 1..64; the maximum complete signed batch occupies 49,000 encoded bytes.
+// Count is 1..64. The maximum complete signed batch occupies 51,048 encoded bytes.
 // Marshal writes only the header and returns its size, or zero for an invalid kind/count.
 // Caller supplies valid, non-overlapping storage; failure leaves output unchanged.
 size_t marshal_voucher_batch_request(
     uint8_t out[VOUCHER_BATCH_HEADER_SIZE], const struct Request* request
 );
 
-// Submission: CONTACT:138, FEED:309, voucher:317. No packet header or extra packet signature.
+// Submission: CONTACT:138, FEED:309, voucher:349. No packet header or extra packet signature.
 // The sender node authenticates only the batch owner and applies local account/queue limits.
 // The receiving node checks voucher signatures, identities, expiry, and current permission bindings.
 // Codecs copy only; these per-packet checks belong to receiving-node admission.

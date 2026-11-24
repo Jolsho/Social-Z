@@ -17,7 +17,7 @@ static const Key package_key = {{0x9a}};
 static Voucher voucher_fields(void) {
     return (Voucher){
         .recipient = bob.pub, .package_hash = {{0x11}}, .package_size = 1024,
-        .expires_at = 1000, .permission_hash = {{0x22}},
+        .expires_at = 1000, .permission_hash = {{0x22}}, .source_label = {{0x33}},
     };
 }
 
@@ -113,7 +113,7 @@ static void tampered_vouchers(void) {
     }
 
     // A valid replacement signature cannot relabel an already wrapped key.
-    for (int field = 0; field < 6; field++) {
+    for (int field = 0; field < 7; field++) {
         Voucher changed = voucher;
         const KeyPair* signer = &alice;
         switch (field) {
@@ -140,6 +140,10 @@ static void tampered_vouchers(void) {
             }
             case 5: {
                 changed.permission_hash.b[0] ^= 1;
+                break;
+            }
+            case 6: {
+                changed.source_label.b[0] ^= 1;
                 break;
             }
         }

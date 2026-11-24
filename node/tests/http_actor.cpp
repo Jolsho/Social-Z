@@ -886,8 +886,9 @@ static void check_native_delivery(const char* executable, const char* root, cons
     Hasher hasher = new_hasher();
     hash_update(&hasher, reinterpret_cast<const uint8_t*>(ciphertext.data()), ciphertext.size());
     HashT package = hash_finalize(&hasher);
+    const HashT source_label{{7}};
     int upload = connect_http(alice_http);
-    send_request(upload, put_header(author, package, ciphertext));
+    send_request(upload, put_header(author, source_label, ciphertext));
     send_request(upload, ciphertext);
     auto uploaded = read_response(upload);
     BlobPutStatus put_status;
@@ -912,6 +913,7 @@ static void check_native_delivery(const char* executable, const char* root, cons
     offer.voucher.source_peer_key = source.pub;
     offer.voucher.permission_hash = permissions[1];
     offer.voucher.package_hash = package;
+    offer.voucher.source_label = source_label;
     offer.voucher.package_size = ciphertext.size();
     offer.voucher.expires_at = time(nullptr) + 60;
     HashT voucher_hash = hash_voucher(&offer.voucher);
@@ -973,7 +975,7 @@ static void check_native_delivery(const char* executable, const char* root, cons
     assert(ready);
     check_download(bob_http, reader.pub, package, ciphertext);
     if (shared_node) {
-        check_download(alice_http, author.pub, package, ciphertext);
+        check_download(alice_http, author.pub, source_label, ciphertext);
     } else {
         for (int attempt = 0; attempt < 150 && outbox_contains(source_dir, author.pub, packet_hash); ++attempt) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
