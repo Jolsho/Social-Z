@@ -234,11 +234,14 @@ int post_publish(
 
     // Build private staging first; failures before queuing leave the live feed untouched.
     uint64_t page_number = rollover ? current->page_number + 1 : current->page_number;
-    if (feed_page_init(&publication->page, page_number) != FEED_PAGE_OK ||
-        (!rollover && feed_page_append_posts(
+    if (feed_page_init(&publication->page, page_number) != FEED_PAGE_OK) {
+        return CLIENT_ERR;
+    }
+    publication->page.next_post_number = current->next_post_number;
+    if ((!rollover && feed_page_append_posts(
             &publication->page, current->posts, current->size * POST_SIZE
         ) != FEED_PAGE_OK) ||
-        feed_page_append_posts(&publication->page, post, POST_SIZE) != FEED_PAGE_OK) {
+        feed_page_append_new_post(&publication->page, post) != FEED_PAGE_OK) {
         post_publish_destroy(cli, publication);
         return CLIENT_ERR;
     }

@@ -87,6 +87,8 @@ int voucher_prepare_post(
     memcpy(post + POST_ORIGIN_OFFSET, voucher->sender.b, KEY_SIZE);
     memcpy(post + POST_PACKAGE_HASH_OFFSET, voucher->package_hash.b, HASH_SIZE);
     memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
+    // The destination feed assigns the post number when it appends this entry.
+    memset(post + POST_NUMBER_OFFSET, 0, POST_SIZE - POST_NUMBER_OFFSET);
     result = CLIENT_OK;
 
 done:

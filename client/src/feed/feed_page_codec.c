@@ -47,8 +47,9 @@ int marshal_feed_page(
     write_uint(out + 4, page->page_number, 8);
     write_uint(out + 12, page->size, 4);
     memcpy(out + 16, feed_id->b, HASH_SIZE);
+    write_uint(out + 16 + HASH_SIZE, page->next_post_number, 8);
 
-    // Feed entries contain only byte arrays; package metadata is loaded separately.
+    // Post numbers in the entries are already encoded in big-endian order.
     if (page->size) {
         memcpy(out + FEED_PAGE_HEADER_SIZE, page->posts, page->size * POST_SIZE);
     }
@@ -84,6 +85,7 @@ int parse_feed_page(
 
     FeedPage page = {0};
     page.page_number = read_uint(bytes + 4, 8);
+    page.next_post_number = read_uint(bytes + 16 + HASH_SIZE, 8);
     page.cap = count ? count : 1;
     page.posts = malloc(page.cap * POST_SIZE);
     if (!page.posts) {

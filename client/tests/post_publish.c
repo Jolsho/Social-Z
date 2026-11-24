@@ -151,6 +151,7 @@ int request_end(struct Client* cli, ContextID id) {
         );
         assert(expected && page.size == expected->size);
         assert(memcmp(page.posts, expected->posts, page.size * POST_SIZE) == 0);
+        assert(page.next_post_number == expected->next_post_number);
         feed_page_destroy(&page);
         free(copy);
     } else {
@@ -334,7 +335,7 @@ static struct Client* setup(uint8_t post[POST_SIZE]) {
     memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
     FeedPage page = {0};
     assert(feed_page_init(&page, 8) == FEED_PAGE_OK);
-    assert(feed_page_append_posts(&page, post, POST_SIZE) == FEED_PAGE_OK);
+    assert(feed_page_append_new_post(&page, post) == FEED_PAGE_OK);
     assert(feed_store_page(&cli->feeds.items[0], &page) == FEED_PAGE_OK);
     return cli;
 }
@@ -381,11 +382,17 @@ static void reference_state(struct Client* cli, bool rollover, int phase) {
     uint64_t current = rollover && complete ? 9 : 8;
     assert(cli->feeds.directory.entries[0].current_page_number == current);
     assert(feed->current_page_number == current);
+    FeedPage* page = feed_find_page(feed, current);
+    uint64_t next = rollover ? FEED_PAGE_MAX_POSTS : 1;
+    assert(page && page->next_post_number == next + complete);
+    if (complete) {
+        assert(post_get_number(page->posts + (page->size - 1) * POST_SIZE) == next);
+    }
     if (rollover) {
-        FeedPage* page = feed_find_page(feed, 9);
-        assert((page != NULL) == complete);
-        if (page) {
-            assert(page->size == 1);
+        FeedPage* new_page = feed_find_page(feed, 9);
+        assert((new_page != NULL) == complete);
+        if (new_page) {
+            assert(new_page->size == 1);
         }
         assert(feed_find_page(feed, 8)->size == FEED_PAGE_MAX_POSTS);
     } else {
@@ -404,7 +411,7 @@ static void publication_flow(bool rollover, int failed_phase, int failure, bool 
         }
         FeedPage* page = feed_find_page(&cli->feeds.items[0], 8);
         while (page->size < FEED_PAGE_MAX_POSTS) {
-            assert(feed_page_append_posts(page, post, POST_SIZE) == FEED_PAGE_OK);
+            assert(feed_page_append_new_post(page, post) == FEED_PAGE_OK);
         }
         feed_page_label(&feed_label, &feed_id, 9);
     }

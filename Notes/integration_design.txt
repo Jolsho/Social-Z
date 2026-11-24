@@ -152,9 +152,10 @@ AGREED: FEEDS AND PACKAGES
     In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
     Repair dangling references later on explicit unavailability, not temporary transport failures.
     Each page contains packed fixed-size post metadata.
-    A feed entry stores only originator, package hash, and package key, using 96 bytes.
+    A feed entry stores the originator, package hash, package key, and post number, using 104 bytes.
     Creation time and blob count belong to the package header and become available when it is loaded.
-    The package ciphertext hash also serves as the post ID; no separate post identifier is needed.
+    Each feed starts at post number zero. The encrypted page stores the next number and carries it across rollover.
+    A retry keeps the assigned number in the staged page.
     Append while the page has room; on fullness, increment the page number and start a new page.
     Do not pad the new page with empty slots.
     A plaintext feed page is at most 64 KiB, including its header.
@@ -431,7 +432,7 @@ AGREED: PERMISSIONS AND VOUCHERS
     The source peer identifies the node that holds the package.
     A different node can forward the offer.
     Creation time and blob count are carried by the package.
-    Its ciphertext hash also identifies the post.
+    Its ciphertext hash verifies the package.
     The sender can store the same ciphertext at several nodes and choose one source for each voucher.
     Automatic fallback across copies is deferred.
     Each outgoing packet carries the full CONTACT permission, FEED permission, and voucher.
@@ -671,8 +672,6 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    Save the next post number in the encrypted feed page and carry it across rollover.
-    Assign numbers when appending local or incoming posts. Reuse a staged number on retry.
     Derive a published package's label from the feed ID and post number. Use it for uploads and vouchers.
     Store incoming packages under the voucher digest. Keep the label and ciphertext hash in the feed entry for reads and deletion.
     Save a receipt keyed by voucher digest with the feed append before acknowledging the voucher.

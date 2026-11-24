@@ -329,15 +329,19 @@ All integers use big-endian byte order.
 | Page index | 8 |
 | Post count | 4 |
 | Feed identity | 32 |
+| Next post number | 8 |
 
 Fixed-size metadata entries follow directly after the header.
-Each entry occupies 96 bytes.
+Each entry occupies 104 bytes.
 
 | Post field | Bytes |
 | --- | --- |
 | Originator public key | 32 |
 | Encrypted package hash | 32 |
 | Package decryption key | 32 |
+| Post number | 8 |
+
+Each feed starts at post number zero. The next number persists alongside the entries and carries over when a page fills.
 
 Creation time and blob count come from the encrypted package header when it is loaded.
 Feed references can therefore be saved before downloading the package, without placeholder metadata.
@@ -349,7 +353,7 @@ The package keeps its original package key and need not be rebuilt for private s
 
 There are no empty slots or fixed post-count policy.
 The plaintext page is limited to 64 KiB, including its 48-byte header.
-That fits 682 complete entries, with a little unused room.
+That fits 629 complete entries.
 The development layout changed directly; its version remains 1 because the project is not deployed.
 
 ## Page labels

@@ -170,7 +170,10 @@ int request_end(struct Client* cli, ContextID id) {
         assert(parse_feed_page(&page, plaintext.b, plaintext.size, &feed_id) == FEED_PAGE_OK);
         assert(page.page_number == host.target_page);
         assert(page.size == (host.target_page == 9 ? 1 : host.initial_posts + 1));
-        assert(memcmp(page.posts + (page.size - 1) * POST_SIZE, host.post, POST_SIZE) == 0);
+        const uint8_t* appended = page.posts + (page.size - 1) * POST_SIZE;
+        assert(memcmp(appended, host.post, POST_NUMBER_OFFSET) == 0);
+        assert(post_get_number(appended) == host.initial_posts);
+        assert(page.next_post_number == host.initial_posts + 1);
         feed_page_destroy(&page);
     }
     sodium_memzero(copy, request->received);
@@ -240,7 +243,7 @@ static struct Client* setup(bool loaded, bool full, bool duplicate) {
         existing[POST_PACKAGE_KEY_OFFSET] ^= 1; // Same delivery, different proposed replacement key.
     }
     for (size_t i = 0; i < host.initial_posts; i++) {
-        assert(feed_page_append_posts(&page, existing, POST_SIZE) == FEED_PAGE_OK);
+        assert(feed_page_append_new_post(&page, existing) == FEED_PAGE_OK);
     }
     set_source_page(cli, &page, &feed_id);
     if (loaded) {
@@ -274,8 +277,11 @@ static void reference_state(struct Client* cli, bool complete, bool duplicate) {
     size_t count = complete && !duplicate
         ? host.target_page == 9 ? 1 : host.initial_posts + 1 : host.initial_posts;
     assert(page->size == count);
+    assert(page->next_post_number == host.initial_posts + (complete && !duplicate));
     if (complete && !duplicate) {
-        assert(memcmp(page->posts + (page->size - 1) * POST_SIZE, host.post, POST_SIZE) == 0);
+        const uint8_t* appended = page->posts + (page->size - 1) * POST_SIZE;
+        assert(memcmp(appended, host.post, POST_NUMBER_OFFSET) == 0);
+        assert(post_get_number(appended) == host.initial_posts);
     }
     if (duplicate) {
         assert(page->posts[POST_PACKAGE_KEY_OFFSET] != host.post[POST_PACKAGE_KEY_OFFSET]);
@@ -397,7 +403,7 @@ static void failed_load_retry(int failure) {
     if (failure == 4 || failure == 5) {
         assert(feed_page_init(&source, failure == 4 ? 9 : 8) == FEED_PAGE_OK);
         uint8_t existing[POST_SIZE] = {7};
-        assert(feed_page_append_posts(&source, existing, POST_SIZE) == FEED_PAGE_OK);
+        assert(feed_page_append_new_post(&source, existing) == FEED_PAGE_OK);
         HashT wrong_feed = {{0x43}};
         set_source_page(cli, &source, failure == 4 ? &feed_id : &wrong_feed);
     }
@@ -455,7 +461,7 @@ static void older_page_and_other_originator(void) {
         assert(feed_store_page(&cli->feeds.items[0], &older) == FEED_PAGE_OK);
         if (other_originator) {
             FeedPage* current = feed_find_page(&cli->feeds.items[0], 8);
-            memcpy(current->posts, host.post, POST_SIZE);
+            memcpy(current->posts, host.post, POST_NUMBER_OFFSET);
             current->posts[POST_ORIGIN_OFFSET] ^= 1;
         }
         FeedPostSave save = {0};

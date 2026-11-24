@@ -149,7 +149,7 @@ static struct Client* setup(size_t initial_posts, bool interleaved) {
     assert(feed_page_init(&page, 1) == FEED_PAGE_OK);
     uint8_t old_post[POST_SIZE] = {0};
     for (size_t i = 0; i < initial_posts; i++) {
-        assert(feed_page_append_posts(&page, old_post, sizeof(old_post)) == FEED_PAGE_OK);
+        assert(feed_page_append_new_post(&page, old_post) == FEED_PAGE_OK);
     }
     assert(feed_store_page(&cli->feeds.items[0], &page) == FEED_PAGE_OK);
     if (interleaved) {
@@ -261,7 +261,10 @@ static void interrupted_rollover(void) {
     expect_ack(0, 1);
     expect_ack(1, 2);
     assert(cli->feeds.items[0].current_page_number == 2);
-    assert(feed_find_page(&cli->feeds.items[0], 2)->size == 2);
+    const FeedPage* next = feed_find_page(&cli->feeds.items[0], 2);
+    assert(next->size == 2 && next->next_post_number == FEED_PAGE_MAX_POSTS + 2);
+    assert(post_get_number(next->posts) == FEED_PAGE_MAX_POSTS);
+    assert(post_get_number(next->posts + POST_SIZE) == FEED_PAGE_MAX_POSTS + 1);
     const VoucherPage* page = voucher_inbox_find_page(&cli->voucher_inbox, block_id);
     assert(page->size == 0);
     voucher_page_pass_destroy(cli, &pass);

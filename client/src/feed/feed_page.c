@@ -88,3 +88,22 @@ int feed_page_append_posts(FeedPage* page, const uint8_t* bytes, size_t size) {
     page->cap = cap;
     return FEED_PAGE_OK;
 }
+
+int feed_page_append_new_post(FeedPage* page, const uint8_t post[POST_SIZE]) {
+    if (!page || page->next_post_number == UINT64_MAX) {
+        return FEED_PAGE_ERR;
+    }
+
+    int result = feed_page_append_posts(page, post, POST_SIZE);
+    if (result != FEED_PAGE_OK) {
+        return result;
+    }
+
+    // Assign the number to the copied entry. Callers can reuse the original metadata.
+    uint8_t* entry = page->posts + (page->size - 1) * POST_SIZE;
+    uint64_t number = page->next_post_number++;
+    for (size_t i = POST_SIZE; i > POST_NUMBER_OFFSET; number >>= 8) {
+        entry[--i] = (uint8_t)number;
+    }
+    return FEED_PAGE_OK;
+}

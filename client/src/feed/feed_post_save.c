@@ -98,14 +98,17 @@ static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const
                 }
                 number++;
             }
-            if (feed_page_init(&draft, number) != FEED_PAGE_OK ||
-                (!rollover && feed_page_append_posts(
+            if (feed_page_init(&draft, number) != FEED_PAGE_OK) {
+                goto done;
+            }
+            draft.next_post_number = current->next_post_number;
+            if (!rollover && feed_page_append_posts(
                     &draft, current->posts, current->size * POST_SIZE
-                ) != FEED_PAGE_OK)) {
+                ) != FEED_PAGE_OK) {
                 goto done;
             }
         }
-        if (feed_page_append_posts(&draft, post, POST_SIZE) != FEED_PAGE_OK) {
+        if (feed_page_append_new_post(&draft, post) != FEED_PAGE_OK) {
             goto done;
         }
     }
