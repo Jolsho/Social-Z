@@ -89,7 +89,7 @@ static VoucherOfferStatus save_voucher_offer(
     }
 
     mdb_txn_abort(txn);
-    return VOUCHER_OFFER_RETRY;
+    return queued == INCOMING_VOUCHER_LIMIT ? VOUCHER_OFFER_DENIED : VOUCHER_OFFER_RETRY;
 }
 
 int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher) {

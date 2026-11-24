@@ -13,13 +13,18 @@
 static constexpr size_t OUTBOX_LIMIT = 1024; // Entries per local account.
 static constexpr size_t OUTBOX_SCAN_LIMIT = 64;
 static constexpr size_t OUTBOX_KEY_SIZE = 1 + KEY_SIZE + HASH_SIZE;
+static constexpr uint8_t VOUCHER_RETRY_LIMIT = 20;
+static constexpr size_t VOUCHER_RETRY_RECORD_SIZE = VOUCHER_SUBMISSION_SIZE + sizeof(uint64_t) + 1;
 static_assert(sizeof(FSOutboxID) == OUTBOX_KEY_SIZE - 1);
 
 // Fixed packet sizes distinguish vouchers, invitations, and replies in the queue.
-// A deferred entry appends an 8-byte big-endian retry time to its original packet.
+// Deferred entries append a big-endian u64 retry time. Vouchers also append a retry count byte.
 static_assert(INBOX_INVITATION_SIZE + sizeof(uint64_t) < INBOX_REPLY_SIZE &&
               INBOX_REPLY_SIZE + sizeof(uint64_t) < VOUCHER_SUBMISSION_SIZE);
 static size_t outbox_packet_size(size_t stored_size) {
+    if (stored_size == VOUCHER_RETRY_RECORD_SIZE) {
+        return VOUCHER_SUBMISSION_SIZE;
+    }
     for (size_t size : {INBOX_INVITATION_SIZE, INBOX_REPLY_SIZE, VOUCHER_SUBMISSION_SIZE}) {
         if (stored_size == size || stored_size == size + sizeof(uint64_t)) {
             return size;
@@ -333,16 +338,22 @@ BlobReply update_outbox(LMDB* db, const Msg& msg) {
     MDB_val key{sizeof(key_bytes), key_bytes};
     MDB_val value;
     int result = mdb_get(txn, db->dbi_, &key, &value);
-    if (result == 0 && update.retry_at == 0) {
-        result = mdb_del(txn, db->dbi_, &key, nullptr);
-    } else if (result == 0) {
+    if (result == 0) {
+        const auto* packet = static_cast<const uint8_t*>(value.mv_data);
+        uint8_t retries = value.mv_size == VOUCHER_RETRY_RECORD_SIZE ? packet[value.mv_size - 1] : 0;
         size_t size = outbox_packet_size(value.mv_size);
-        if (size) {
-            uint8_t stored[VOUCHER_SUBMISSION_SIZE + sizeof(uint64_t)];
+        if (!update.retry_at || retries >= VOUCHER_RETRY_LIMIT) {
+            result = mdb_del(txn, db->dbi_, &key, nullptr);
+        } else if (size) {
+            uint8_t stored[VOUCHER_RETRY_RECORD_SIZE];
             uint64_t retry_at = htobe64(update.retry_at);
-            memcpy(stored, value.mv_data, size);
+            memcpy(stored, packet, size);
             memcpy(stored + size, &retry_at, sizeof(retry_at));
-            value = {size + sizeof(retry_at), stored};
+            size_t stored_size = size + sizeof(retry_at);
+            if (size == VOUCHER_SUBMISSION_SIZE) {
+                stored[stored_size++] = retries + 1;
+            }
+            value = {stored_size, stored};
             result = mdb_put(txn, db->dbi_, &key, &value, 0);
         } else {
             result = MDB_CORRUPTED;

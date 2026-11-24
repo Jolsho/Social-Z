@@ -167,7 +167,8 @@ typedef struct FSOutboxEntry {
     uint8_t packet[VOUCHER_SUBMISSION_SIZE];
 } FSOutboxEntry;
 
-// A reliable UPDATE carries one outcome. Zero removes the entry. Otherwise defer until UTC seconds.
+// A reliable UPDATE carries one outcome. Zero removes the entry. Otherwise defer until UTC seconds
+// or remove a voucher whose retry budget has been used.
 // REPLY has no body and confirms a durable update. An absent ID is a successful no-op.
 typedef struct FSOutboxUpdate {
     FSOutboxID id;

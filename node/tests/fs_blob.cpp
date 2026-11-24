@@ -285,6 +285,7 @@ static void queue_outbox(BlobActorTest& test, const KeyPair& owner) {
 }
 
 static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restarted) {
+    constexpr size_t voucher_retries = 20;
     FSOutboxPull page_request{.limit = FS_OUTBOX_PAGE_CAP, .next_owner = true};
     auto pull = [&] {
         return test.exchange(FS_OUTBOX_PULL, 21, FS_OUTBOX_REPLY,
@@ -314,6 +315,12 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
         assert(hash_is_equal(&hash, &item.id.packet_hash));
     }
     if (restarted) {
+        // The last queued voucher already used all but one retry before restart.
+        auto last = page.next;
+        update(last, 1);
+        assert(pull().size() == sizeof(page) + FS_OUTBOX_PAGE_CAP * sizeof(FSOutboxEntry));
+        update(last, 1);
+        assert(pull().size() == sizeof(page) + (FS_OUTBOX_PAGE_CAP - 1) * sizeof(FSOutboxEntry));
         return;
     }
 
@@ -330,7 +337,10 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
     // Restore the removed packet and defer a different one across restart.
     queue_outbox(test, owner);
     update(entry.id, UINT64_MAX);
-    queue_outbox(test, owner); // An exact retry must preserve the retry time.
+    for (size_t retry = 1; retry < voucher_retries; ++retry) {
+        update(page.next, 1);
+    }
+    queue_outbox(test, owner); // Requeuing an exact packet preserves its retry time and count.
 }
 
 static void check_incoming_offer(
@@ -351,20 +361,25 @@ static void check_incoming_offer(
     voucher.sender = sender.pub;
     voucher.recipient = recipient.pub;
     voucher.source_peer_key = {{2}};
-    voucher.package_size = 4096;
+    uint8_t ciphertext[4096]{};
+    Hasher package_hasher = new_hasher();
+    hash_update(&package_hasher, ciphertext, sizeof(ciphertext));
+    voucher.package_hash = hash_finalize(&package_hasher);
+    voucher.package_size = sizeof(ciphertext);
     voucher.expires_at = 4000000000ULL;
     voucher.permission_hash = hashes[1];
     HashT digest = hash_voucher(&voucher);
     assert(sign_hash(&sender.priv, &voucher.signature, &digest) == 0);
 
-    auto permissions = [&](RequestKind kind, HashT* entries, uint32_t count) {
+    auto update_hashes = [&](RequestKind kind, HashT* entries, uint32_t count,
+                             FSBlobMessage code = FS_PERMISSION_BATCH) {
         Request request{};
         request.kind = kind;
         request.data.hash_batch = {.owner = recipient.pub, .hashes = entries, .count = count};
         assert(sign_hash_batch_request(&request, &recipient.priv) == 0);
         uint8_t bytes[HASH_BATCH_REQUEST_BASE_SIZE + 2 * HASH_SIZE];
         size_t size = marshal_hash_batch_request(bytes, &request);
-        auto reply = test.exchange(FS_PERMISSION_BATCH, 23, FS_BLOB_REPLY, {bytes, size});
+        auto reply = test.exchange(code, 23, FS_BLOB_REPLY, {bytes, size});
         HashBatchStatus status;
         assert(parse_hash_batch_response(&status, kind, reply.data(), reply.size()) == 0);
         assert(status == HASH_BATCH_APPLIED);
@@ -382,23 +397,50 @@ static void check_incoming_offer(
         hash_update(&hasher, input + KEY_SIZE, VOUCHER_SUBMISSION_SIZE);
         HashT actual = hash_finalize(&hasher);
         assert(status == expected && hash_is_equal(&packet_hash, &actual));
+        return FSVoucherID{recipient.pub, actual};
     };
 
     if (!restarted) {
         submit(VOUCHER_OFFER_DENIED);
-        permissions(REQUEST_NEW_PERMISSIONS, hashes, 2);
+        update_hashes(REQUEST_NEW_PERMISSIONS, hashes, 2);
         voucher.signature.b[0] ^= 1;
         submit(VOUCHER_OFFER_DENIED);
         voucher.signature.b[0] ^= 1;
     }
-    submit(VOUCHER_OFFER_SAVED);
-    if (restarted) {
-        for (HashT& hash : hashes) {
-            permissions(REQUEST_REVOKE_PERMISSIONS, &hash, 1);
-            submit(VOUCHER_OFFER_DENIED);
-            permissions(REQUEST_NEW_PERMISSIONS, &hash, 1);
-        }
+    auto first = submit(VOUCHER_OFFER_SAVED);
+    if (!restarted) {
+        return;
     }
+    for (HashT& hash : hashes) {
+        update_hashes(REQUEST_REVOKE_PERMISSIONS, &hash, 1);
+        submit(VOUCHER_OFFER_DENIED);
+        update_hashes(REQUEST_NEW_PERMISSIONS, &hash, 1);
+    }
+
+    // A ready voucher shares the same capacity with pending offers.
+    auto id = std::span(reinterpret_cast<const uint8_t*>(&first), sizeof(first));
+    assert(test.exchange(FS_VOUCHER_STAGE, 25, FS_VOUCHER_STAGED, id, nullptr, ACTOR_P2P).size() == VOUCHER_SIZE);
+    assert(test.exchange(FS_BLOB_END, 25, FS_VOUCHER_STORED, ciphertext, nullptr, ACTOR_P2P).empty());
+    Voucher ready = voucher;
+    auto next_voucher = [&] {
+        ++voucher.expires_at;
+        HashT hash = hash_voucher(&voucher);
+        assert(sign_hash(&sender.priv, &voucher.signature, &hash) == 0);
+    };
+    for (size_t pending = 1; pending < 1024; ++pending) {
+        next_voucher();
+        submit(VOUCHER_OFFER_SAVED);
+    }
+    submit(VOUCHER_OFFER_SAVED); // A duplicate pending offer still receives its acknowledgment.
+    next_voucher();
+    submit(VOUCHER_OFFER_DENIED);
+
+    // A full queue retains the ready record. Acknowledging it opens one slot.
+    std::swap(voucher, ready);
+    submit(VOUCHER_OFFER_SAVED);
+    update_hashes(REQUEST_VOUCHER_INBOX_ACK, &digest, 1, FS_VOUCHER_INBOX_ACK);
+    voucher = ready;
+    submit(VOUCHER_OFFER_SAVED);
 }
 
 int main() {

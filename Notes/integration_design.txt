@@ -465,8 +465,9 @@ AGREED: INCOMING FEED DELIVERY
     Move a pending voucher to the ready list only after committing the package.
     Signed expiry limits redemption.
     A client can handle a completed voucher after that deadline.
-    Ready entries currently remain until acknowledged.
-    A separate retention deadline and quota policy are open.
+    Ready entries remain until acknowledged.
+    Pending and ready vouchers share 1,024 slots per recipient.
+    Deny new offers at capacity and acknowledge duplicates that are already queued.
     A busy-source scheduling exchange is deferred.
 
     Signed VOUCHER_INBOX_GET returns one page of ready vouchers, newest first.
@@ -605,7 +606,9 @@ AGREED: OUTGOING PUBLICATION AND DELIVERY
     The peer actor rotates by account. offers_per_turn defaults to eight.
     It can have offers pending with up to four different peers, with one offer in flight for each peer.
     A matching SAVED or DENIED settles a voucher offer.
-    RETRY, missing routes, and dropped connections defer it.
+    RETRY, missing routes, and dropped connections defer it by up to 30 seconds.
+    Save the voucher retry count with the outbox entry.
+    Stop after 20 retries or at signed expiry, whichever comes first.
     Complete application orchestration and publication progress feedback are still open.
 
 
@@ -662,7 +665,7 @@ OPEN WORK AND DECISIONS
     Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
     Define mutation replay rules, concurrent replacements, and recreation after deletion.
     Test receiver restart during package redemption.
-    Define the ready voucher retention and package deletion policies.
+    Define the package deletion policy.
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
     Define user-facing registration, username policy, account recovery, and the first package blob's text and attachment format.

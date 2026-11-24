@@ -127,10 +127,11 @@ static void check_outbox(const std::string& dir, const Key& owner,
             assert(result == MDB_NOTFOUND); // Saved, denied, and expired offers leave the outbox.
         } else {
             uint64_t retry_at;
-            assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at));
+            assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at) + 1);
             const auto* record = static_cast<const uint8_t*>(stored.mv_data);
             memcpy(&retry_at, record + VOUCHER_SUBMISSION_SIZE, sizeof(retry_at));
             assert(be64toh(retry_at) == unrouted_expiry);
+            assert(record[stored.mv_size - 1] == 1);
         }
     }
     mdb_txn_abort(txn);
