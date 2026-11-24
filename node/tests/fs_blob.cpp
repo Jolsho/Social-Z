@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <optional>
 #include <sodium.h>
 #include <span>
 #include <sys/wait.h>
@@ -343,8 +344,20 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
     queue_outbox(test, owner); // Requeuing an exact packet preserves its retry time and count.
 }
 
+static std::optional<uintmax_t> staged_size(const std::filesystem::path& store) {
+    std::optional<uintmax_t> size;
+    for (const auto& entry : std::filesystem::directory_iterator(store)) {
+        if (entry.path().filename().string().starts_with(".upload-")) {
+            assert(!size);
+            size = entry.file_size();
+        }
+    }
+    return size;
+}
+
 static void check_incoming_offer(
-    BlobActorTest& test, const KeyPair& sender, const KeyPair& recipient, bool restarted
+    BlobActorTest& test, const KeyPair& sender, const KeyPair& recipient,
+    const std::filesystem::path& store, std::span<const uint8_t> ciphertext, bool restarted
 ) {
     VoucherSubmission offer{};
     offer.contact.kind = PERMISSION_CONTACT;
@@ -361,11 +374,10 @@ static void check_incoming_offer(
     voucher.sender = sender.pub;
     voucher.recipient = recipient.pub;
     voucher.source_peer_key = {{2}};
-    uint8_t ciphertext[4096]{};
     Hasher package_hasher = new_hasher();
-    hash_update(&package_hasher, ciphertext, sizeof(ciphertext));
+    hash_update(&package_hasher, ciphertext.data(), ciphertext.size());
     voucher.package_hash = hash_finalize(&package_hasher);
-    voucher.package_size = sizeof(ciphertext);
+    voucher.package_size = ciphertext.size();
     voucher.expires_at = 4000000000ULL;
     voucher.permission_hash = hashes[1];
     HashT digest = hash_voucher(&voucher);
@@ -400,27 +412,83 @@ static void check_incoming_offer(
         return FSVoucherID{recipient.pub, actual};
     };
 
+    constexpr ConnID redemption = 25;
     if (!restarted) {
         submit(VOUCHER_OFFER_DENIED);
         update_hashes(REQUEST_NEW_PERMISSIONS, hashes, 2);
         voucher.signature.b[0] ^= 1;
         submit(VOUCHER_OFFER_DENIED);
         voucher.signature.b[0] ^= 1;
-    }
-    auto first = submit(VOUCHER_OFFER_SAVED);
-    if (!restarted) {
+
+        auto first = submit(VOUCHER_OFFER_SAVED);
+        const auto* id = reinterpret_cast<const uint8_t*>(&first);
+        auto staged = test.exchange(
+            FS_VOUCHER_STAGE, redemption, FS_VOUCHER_STAGED, {id, sizeof(first)}, nullptr, ACTOR_P2P
+        );
+        assert(staged.size() == VOUCHER_SIZE);
+        test.exchange(FS_BLOB_DATA, redemption, 0, ciphertext.first(BUFF_1M), nullptr, ACTOR_P2P);
         return;
     }
+
+    const FSRedemptionPull pull{.limit = 1};
+    const auto* pull_bytes = reinterpret_cast<const uint8_t*>(&pull);
+    auto pull_pending = [&] {
+        return test.exchange(
+            FS_REDEMPTION_PULL, 26, FS_REDEMPTION_PAGE, {pull_bytes, sizeof(pull)}, nullptr, ACTOR_P2P
+        );
+    };
+    auto pending = pull_pending();
+    FSRedemptionPage page;
+    FSRedemptionEntry entry;
+    assert(pending.size() == sizeof(page) + sizeof(entry));
+    memcpy(&page, pending.data(), sizeof(page));
+    memcpy(&entry, pending.data() + sizeof(page), sizeof(entry));
+    assert(page.count == 1 && entry.id.recipient == recipient.pub &&
+           entry.package_hash == voucher.package_hash);
+
     for (HashT& hash : hashes) {
         update_hashes(REQUEST_REVOKE_PERMISSIONS, &hash, 1);
         submit(VOUCHER_OFFER_DENIED);
         update_hashes(REQUEST_NEW_PERMISSIONS, &hash, 1);
     }
 
+    // Restart the queued redemption from byte zero. The staging file contains just its hash prefix.
+    const auto* id = reinterpret_cast<const uint8_t*>(&entry.id);
+    auto staged = test.exchange(
+        FS_VOUCHER_STAGE, redemption, FS_VOUCHER_STAGED, {id, sizeof(entry.id)}, nullptr, ACTOR_P2P
+    );
+    assert(staged.size() == VOUCHER_SIZE && staged_size(store) == HASH_SIZE);
+    test.exchange(FS_BLOB_DATA, redemption, 0, ciphertext.first(BUFF_1M), nullptr, ACTOR_P2P);
+    test.exchange(FS_BLOB_DATA, redemption, 0, ciphertext.subspan(BUFF_1M, BUFF_1M), nullptr, ACTOR_P2P);
+    test.exchange(FS_BLOB_END, redemption, FS_VOUCHER_STORED,
+                  ciphertext.subspan(2 * BUFF_1M), nullptr, ACTOR_P2P);
+    assert(!staged_size(store));
+
+    Request get{.data = {.blob = {.owner = recipient.pub, .label = voucher.package_hash,
+                                  .ciphertext_hash = voucher.package_hash}}};
+    expect_get(test, get, redemption, ciphertext);
+    pending = pull_pending();
+    assert(pending.size() == sizeof(page));
+    memcpy(&page, pending.data(), sizeof(page));
+    assert(page.count == 0);
+
+    Request inbox{.kind = REQUEST_VOUCHER_INBOX_GET, .data = {.inbox = {.owner = recipient.pub}}};
+    assert(sign_inbox_request(&inbox, &recipient.priv) == 0);
+    uint8_t inbox_request[INBOX_GET_REQUEST_SIZE];
+    assert(marshal_inbox_request(inbox_request, &inbox) == sizeof(inbox_request));
+    auto reply = test.exchange(FS_VOUCHER_INBOX_GET, 26, FS_BLOB_REPLY, inbox_request);
+    InboxResponse response;
+    assert(reply.size() >= INBOX_GET_RESPONSE_SIZE);
+    assert(parse_inbox_response(&response, inbox.kind, reply.data(), INBOX_GET_RESPONSE_SIZE) == 0);
+    assert(response.status == INBOX_RESPONSE_OK && !response.has_older);
+    assert(response.page_size == INBOX_BLOCK_HEADER_SIZE + VOUCHER_SUBMISSION_SIZE);
+    assert(reply.size() == INBOX_GET_RESPONSE_SIZE + response.page_size);
+    VoucherSubmission delivered;
+    auto* packet = reply.data() + INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE;
+    assert(parse_voucher_submission(&delivered, packet, VOUCHER_SUBMISSION_SIZE) == VOUCHER_SUBMISSION_SIZE);
+    assert(hash_voucher(&delivered.voucher) == digest);
+
     // A ready voucher shares the same capacity with pending offers.
-    auto id = std::span(reinterpret_cast<const uint8_t*>(&first), sizeof(first));
-    assert(test.exchange(FS_VOUCHER_STAGE, 25, FS_VOUCHER_STAGED, id, nullptr, ACTOR_P2P).size() == VOUCHER_SIZE);
-    assert(test.exchange(FS_BLOB_END, 25, FS_VOUCHER_STORED, ciphertext, nullptr, ACTOR_P2P).empty());
     Voucher ready = voucher;
     auto next_voucher = [&] {
         ++voucher.expires_at;
@@ -455,6 +523,7 @@ int main() {
     assert(fs_enroll_account(root, "bob", &other.pub) == FS_ACCOUNT_ENROLLED);
     assert(fs_enroll_account(root, "alice", &unregistered.pub) == FS_ACCOUNT_EXISTS);
     assert(fs_enroll_account(root, "alias", &other.pub) == FS_ACCOUNT_EXISTS);
+    const auto store = std::filesystem::path(root) / "fs/f_tree/blobs";
     {
         LocalAccounts locals;
         assert(load_accounts(locals, root));
@@ -484,7 +553,6 @@ int main() {
             BlobActorTest test(root);
             queue_outbox(test, keys);
             check_outbox(test, keys, false);
-            check_incoming_offer(test, keys, other, false);
             auto chunks = std::span<const uint8_t>(bytes);
             test.request(put, 1);
             test.exchange(FS_BLOB_DATA, 1, 0, chunks.first(12 * 1024));
@@ -518,16 +586,20 @@ int main() {
             BlobGetStatus status;
             assert(parse_blob_get_response(&status, reply.data(), reply.size()) == 0);
             assert(status == BLOB_GET_NOT_FOUND);
+
+            check_incoming_offer(test, keys, other, store, bytes, false);
+            // Leave the interrupted redemption for startup cleanup in the next process.
+            _exit(0);
         }
-        _exit(0);
     }
 
     int status;
     assert(waitpid(writer, &status, 0) == writer && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    assert(staged_size(store) == HASH_SIZE + BUFF_1M);
     {
         BlobActorTest test(root);
+        assert(!staged_size(store));
         check_outbox(test, keys, true);
-        check_incoming_offer(test, keys, other, true);
         expect_get(test, put, 6, bytes);
         check_voucher_reads(test, put, keys, other.pub, unregistered.pub, bytes);
         check_read_during_replace(test, put, keys, bytes);
@@ -559,6 +631,8 @@ int main() {
         assert(chunk->cap == BUFF_512 && chunk->len == BLOB_GET_HEADER_SIZE + tiny.size());
         assert(memcmp(chunk->b + BLOB_GET_HEADER_SIZE, tiny.data(), tiny.size()) == 0);
         test.exchange(FS_BLOB_NEXT, 8, 0, {}, &chunk);
+
+        check_incoming_offer(test, keys, other, store, bytes, true);
     }
     std::filesystem::remove_all(root);
 }

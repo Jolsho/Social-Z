@@ -664,7 +664,6 @@ OPEN WORK AND DECISIONS
     Before public HTTP exposure, review header deadlines, slow-transfer limits, and connection exhaustion under load.
     Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
     Define mutation replay rules, concurrent replacements, and recreation after deletion.
-    Test receiver restart during package redemption.
     Define the package deletion policy.
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
@@ -675,6 +674,7 @@ VALIDATION AND REFERENCES
     The Linux suite passed 72 tests at the HTTPS checkpoint.
     The native executable test covers invitation delivery and voucher redemption on one node and across two nodes.
     It restarts the sender after the voucher is queued and verifies delivery resumes.
+    The storage actor test exits the receiver after one package chunk, then verifies startup cleanup and redemption from byte zero.
     It also covers HTTPS certificate and hostname verification, static-file boundaries, and a multi-chunk blob upload and download.
     The client reply test covers two replies for one feed, re-fetch deduplication, and expiry during the recipient-list fetch.
     These checks cover the node paths and client operations separately.
