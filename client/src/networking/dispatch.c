@@ -18,9 +18,15 @@
 #include "permissions/permission_requests.h"
 #include "inbox/inbox_requests.h"
 #include "inbox/voucher_page_requests.h"
+#include "inbox/voucher_recovery.h"
 #include "feed/feed_post_save.h"
 
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_VOUCHER_RECOVERY] = {
+        .parse_response = voucher_recovery_response,
+        .cleanup = voucher_recovery_cleanup,
+        .sender = voucher_recovery_send,
+    },
     [HANDLER_ID_INBOX_SUBMIT] = {
         .parse_response = inbox_submit_handle_response,
         .cleanup = inbox_submit_cleanup,

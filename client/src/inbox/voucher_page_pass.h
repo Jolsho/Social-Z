@@ -16,8 +16,11 @@ typedef struct VoucherPagePass {
     uint64_t block_id; // Zero when the pull returned no block.
     bool has_older;
 
-    ContextID request; // Pull or acknowledgement. The feed save owns its own request.
+    ContextID request; // Recovery, pull, or acknowledgement. Feed saves own a separate request.
     FeedPostSave save;
+    Buffer journal; // Pooled page locations and digests for the active batch.
+    uint64_t before_block_id;
+    uint32_t byte_limit;
     struct VoucherPost* prepared; // Metadata sorted by destination, then voucher page order.
     uint8_t* post_bytes; // Sorting moves metadata without moving the packed keys.
     const uint8_t** posts; // Views borrowed by the current save across retries.
@@ -25,13 +28,14 @@ typedef struct VoucherPagePass {
     HashT* saved_hashes; // Retained until the acknowledgement succeeds.
     uint32_t saved_count;
     int page_result;
-    bool stopped, canceled, closing;
+    bool recovering, clear_pending, stopped, canceled, closing;
     VoucherPagePassCallback ready;
     void* context;
 } VoucherPagePass;
 
 // Start zeroed and keep the pass at a stable address. Drive requests with client_poll().
 // Serialize voucher page edits, permission edits, and feed writes through any staged save retry.
+// Reconcile an interrupted batch before pulling a new one.
 // Prepare and group vouchers by feed, then save each changed page once in feed order.
 // Invalid vouchers stay queued while the pass continues. A failed page save stops the pass,
 // retains staging for retry, and acknowledges any earlier saves.

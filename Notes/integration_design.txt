@@ -487,7 +487,8 @@ AGREED: INCOMING FEED DELIVERY
     The client validates current permissions and unwraps the package key.
     The client groups posts by destination feed and writes each changed page once.
     Within the current feed page, the voucher digest identifies a repeated delivery.
-    Durable receipts will extend this check across page rollovers.
+    Before saving a changed page, the client records its location and voucher digests in an encrypted recovery blob.
+    On restart, it checks those pages and acknowledges the posts that landed before pulling ready vouchers again.
     The ready pass preserves each feed's delivery order.
     After feed writes succeed, send one signed VOUCHER_INBOX_ACK for the confirmed voucher hashes.
     ACK removes those ready records from the recipient's queue.
@@ -685,8 +686,6 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    Save a client receipt keyed by voucher digest with the feed append before acknowledging the voucher.
-    Use it to handle a crash before ACK or after a page rollover. A deliberate repost uses a fresh voucher.
     For recipient deletion, save the feed removal before deleting its package copy.
 
 

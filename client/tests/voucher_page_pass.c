@@ -5,9 +5,11 @@
 
 #include "client.h"
 #include "feed/feed_directory_requests.h"
+#include "feed/feed_page_requests.h"
 #include "feed/voucher.h"
 #include "inbox/voucher_page_pass.h"
 #include "inbox/voucher_page_requests.h"
+#include "inbox/voucher_recovery.h"
 #include "permissions/permission.h"
 #include "permissions/permission_body.h"
 #include "response_test.h"
@@ -18,18 +20,38 @@
 static const HashT feed_id = {{12}};
 static const HashT other_feed_id = {{13}};
 static const uint64_t block_id = 20;
+
+typedef struct StoredBlob {
+    HashT label, hash;
+    size_t size;
+    uint8_t bytes[FEED_PAGE_MAX_SIZE + ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD];
+} StoredBlob;
+
 static struct {
     VoucherSubmission packets[3];
     HashT acknowledged[3];
-    size_t pulls, writes, directory_writes, acks, callbacks;
+    bool consumed[3];
+    StoredBlob blobs[5], upload;
+    HashT get_label;
+    size_t pulls, writes, checkpoints, directory_writes, acks, callbacks;
     uint32_t ack_count;
     size_t reject_write;
-    bool lose_ack, empty, wait_for_put;
+    bool lose_ack, empty, wait_for_put, checkpoint, reject_checkpoint;
     ContextID pending;
     RequestKind kind;
     uint64_t remaining;
     int result;
 } host;
+
+static StoredBlob* find_blob(const HashT* label) {
+    for (size_t i = 0; i < sizeof(host.blobs) / sizeof(*host.blobs); i++) {
+        if (!host.blobs[i].size || hash_is_equal(&host.blobs[i].label, label)) {
+            return &host.blobs[i];
+        }
+    }
+    assert(0 && "exhausted test storage");
+    return NULL;
+}
 
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
@@ -43,6 +65,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     (void)id;
     if (host.kind == REQUEST_BLOB_PUT) {
         assert(buffer->size <= host.remaining);
+        memcpy(host.upload.bytes + host.upload.size - host.remaining, buffer->b, buffer->size);
         host.remaining -= buffer->size;
     } else {
         Request request = {.data.hash_batch = {.hashes = host.acknowledged, .capacity = 3}};
@@ -54,15 +77,26 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
             assert(request.data.inbox.before_block_id == block_id + 1);
             host.pulls++;
             break;
+        case REQUEST_BLOB_GET:
+            host.get_label = request.data.blob.label;
+            break;
         case REQUEST_BLOB_PUT: {
             assert(verify_blob_request_signature(&request));
-            HashT directory_label;
+            HashT directory_label, checkpoint_label;
             feed_directory_label(&directory_label);
+            voucher_recovery_label(&checkpoint_label);
             if (hash_is_equal(&request.data.blob.label, &directory_label)) {
                 host.directory_writes++;
             }
+            host.checkpoint = hash_is_equal(&request.data.blob.label, &checkpoint_label);
+            host.checkpoints += host.checkpoint;
+            host.writes += !host.checkpoint;
+
             host.remaining = request.data.blob.ciphertext_size;
-            host.writes++;
+            assert(host.remaining <= sizeof(host.upload.bytes));
+            host.upload.label = request.data.blob.label;
+            host.upload.hash = request.data.blob.ciphertext_hash;
+            host.upload.size = (size_t)host.remaining;
             break;
         }
         case REQUEST_VOUCHER_INBOX_ACK:
@@ -79,31 +113,53 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
 }
 
 int request_end(struct Client* cli, ContextID id) {
-    if (host.kind == REQUEST_VOUCHER_INBOX_GET) {
+    if (host.kind == REQUEST_BLOB_GET) {
+        StoredBlob* blob = find_blob(&host.get_label);
+        uint8_t reply[BLOB_GET_HEADER_SIZE + sizeof(blob->bytes)];
+        if (!blob->size) {
+            marshal_blob_get_response(reply, BLOB_GET_NOT_FOUND);
+            assert(test_parse_response(cli, id, reply, BLOB_GET_RESPONSE_SIZE) == CLIENT_NOT_FOUND);
+        } else {
+            marshal_blob_get_header(reply, &blob->hash, blob->size);
+            memcpy(reply + BLOB_GET_HEADER_SIZE, blob->bytes, blob->size);
+            assert(test_parse_response(cli, id, reply, BLOB_GET_HEADER_SIZE + blob->size)
+                   == CLIENT_PARSE_DONE);
+        }
+    } else if (host.kind == REQUEST_VOUCHER_INBOX_GET) {
         uint8_t reply[INBOX_GET_RESPONSE_SIZE + INBOX_BLOCK_HEADER_SIZE + 3 * VOUCHER_SUBMISSION_SIZE];
-        uint32_t payload = 3 * VOUCHER_SUBMISSION_SIZE;
+        uint32_t payload = 0;
+        for (size_t i = 0; !host.empty && i < 3; i++) {
+            if (!host.consumed[i]) {
+                payload += VOUCHER_SUBMISSION_SIZE;
+            }
+        }
         InboxResponse response = {.status = INBOX_RESPONSE_OK};
-        if (!host.empty) {
+        if (payload) {
             response.page_size = INBOX_BLOCK_HEADER_SIZE + payload;
             response.has_older = true;
         }
         size_t size = marshal_inbox_response(reply, host.kind, &response);
-        if (!host.empty) {
+        if (payload) {
             InboxBlockHeader block = {.id = block_id, .expires_at = 3000, .payload_size = payload};
             size += marshal_inbox_block_header(reply + size, &block);
             for (size_t i = 0; i < 3; i++) {
-                size += marshal_voucher_submission(reply + size, &host.packets[i]);
+                if (!host.consumed[i]) {
+                    size += marshal_voucher_submission(reply + size, &host.packets[i]);
+                }
             }
         }
         assert(test_parse_response(cli, id, reply, size) ==
-               (host.empty ? CLIENT_NOT_FOUND : CLIENT_PARSE_DONE));
+               (payload ? CLIENT_PARSE_DONE : CLIENT_NOT_FOUND));
     } else if (host.kind == REQUEST_BLOB_PUT) {
         assert(!host.remaining);
-        if (host.wait_for_put) {
+        if (host.wait_for_put && !host.checkpoint) {
             host.pending = id;
             return CLIENT_OK;
         }
-        bool accepted = host.writes != host.reject_write;
+        bool accepted = host.checkpoint ? !host.reject_checkpoint : host.writes != host.reject_write;
+        if (accepted) {
+            *find_blob(&host.upload.label) = host.upload;
+        }
         uint8_t reply[BLOB_PUT_RESPONSE_SIZE];
         marshal_blob_put_response(reply, accepted ? BLOB_PUT_STORED : BLOB_PUT_REJECTED);
         assert(test_parse_response(cli, id, reply, sizeof(reply)) ==
@@ -114,6 +170,12 @@ int request_end(struct Client* cli, ContextID id) {
             host.lose_ack = false;
             assert(client_request_failed(cli, id) == CLIENT_ERR);
         } else {
+            for (size_t i = 0; i < 3; i++) {
+                HashT hash = hash_voucher(&host.packets[i].voucher);
+                for (size_t j = 0; j < host.ack_count; j++) {
+                    host.consumed[i] |= hash_is_equal(&hash, &host.acknowledged[j]);
+                }
+            }
             uint8_t reply[HASH_BATCH_RESPONSE_SIZE];
             marshal_hash_batch_response(reply, host.kind, HASH_BATCH_APPLIED);
             assert(test_parse_response(cli, id, reply, sizeof(reply)) == CLIENT_PARSE_DONE);
@@ -203,7 +265,7 @@ static void completed(struct Client* cli, VoucherPagePass* pass, int result, voi
 }
 
 static void drive(struct Client* cli) {
-    for (int i = 0; i < 30 && cli->voucher_pass && !host.pending; i++) {
+    for (int i = 0; i < 120 && cli->voucher_pass && !host.pending; i++) {
         client_poll(cli);
     }
     assert(!cli->voucher_pass || host.pending);
@@ -272,6 +334,88 @@ static void interrupted_rollover(void) {
     destroy_client(cli);
 }
 
+static void failed_checkpoint(void) {
+    struct Client* cli = setup(0, false);
+    host.reject_checkpoint = true;
+    VoucherPagePass pass = {0};
+    assert(voucher_page_pass_start(cli, &pass, block_id + 1, 4096, completed, &host) == CLIENT_OK);
+    drive(cli);
+    assert(host.result == CLIENT_ERR && host.checkpoints == 1 && !host.writes && !host.acks);
+
+    host.reject_checkpoint = false;
+    assert(voucher_page_pass_retry(cli, &pass) == CLIENT_OK);
+    drive(cli);
+    assert(host.result == CLIENT_PARSE_DONE && host.checkpoints == 3 && host.writes == 1 && host.acks == 1);
+    assert(feed_find_page(&cli->feeds.items[0], 1)->size == 3);
+    voucher_page_pass_destroy(cli, &pass);
+    destroy_client(cli);
+}
+
+static void restart_after_rollover(bool missing_page) {
+    struct Client* cli = setup(FEED_PAGE_MAX_POSTS - 1, false);
+    host.lose_ack = true;
+    host.reject_write = missing_page ? 3 : 0;
+    VoucherPagePass pass = {0};
+    assert(voucher_page_pass_start(cli, &pass, block_id + 1, 4096, completed, &host) == CLIENT_OK);
+    drive(cli);
+    assert(host.result == CLIENT_ERR && host.writes == 3 && host.acks == 1 && host.checkpoints == 2);
+    assert(!host.consumed[0] && !host.consumed[1] && !host.consumed[2]);
+
+    // Keep only the login inputs and the blobs the node accepted. The pass and feed cache are lost.
+    KeyPair keys = cli->keys;
+    Key data_key = cli->account.data_key;
+    ContactList contacts = cli->contacts;
+    cli->contacts = (ContactList){0};
+    voucher_page_pass_destroy(cli, &pass);
+    destroy_client(cli);
+
+    HashT label;
+    feed_directory_label(&label);
+    StoredBlob stored = *find_blob(&label);
+    BlobCrypt crypt = {0};
+    assert(stored.size > ENCRYPTED_BLOB_HEADER_SIZE);
+    assert(decrypt_blob_header(&crypt, stored.bytes, ENCRYPTED_BLOB_HEADER_SIZE, &data_key) == 0);
+    Buffer plaintext = {
+        .b = stored.bytes + ENCRYPTED_BLOB_HEADER_SIZE,
+        .size = (uint32_t)(stored.size - ENCRYPTED_BLOB_HEADER_SIZE),
+        .cap = (uint32_t)(stored.size - ENCRYPTED_BLOB_HEADER_SIZE),
+    };
+    assert(decrypt_blob_chunk(&crypt, &plaintext, true) == 0);
+    FeedDirectory directory = {0};
+    assert(parse_feed_directory(&directory, plaintext.b, plaintext.size) == FEED_DIRECTORY_OK);
+    assert(directory.size == 1 && directory.entries[0].current_page_number == 2);
+
+    cli = init_client(0);
+    assert(cli);
+    cli->keys = keys;
+    cli->account.data_key = data_key;
+    cli->contacts = contacts;
+    cli->logged_in = true;
+    assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
+    assert(!cli->feeds.items[0].size);
+
+    assert(voucher_page_pass_start(cli, &pass, block_id + 1, 4096, completed, &host) == CLIENT_OK);
+    drive(cli);
+    assert(host.pulls == 2 && host.directory_writes == 1);
+    if (missing_page) {
+        assert(host.result == CLIENT_PARSE_DONE && host.acks == 3 && host.writes == 5);
+        expect_ack(0, 1);
+        expect_ack(1, 2);
+    } else {
+        assert(host.result == CLIENT_NOT_FOUND && host.acks == 2 && host.writes == 3);
+        expect_ack(0, 0);
+        expect_ack(1, 1);
+        expect_ack(2, 2);
+    }
+    assert(host.consumed[0] && host.consumed[1] && host.consumed[2]);
+    const FeedPage* current = feed_find_page(&cli->feeds.items[0], 2);
+    assert(current && current->size == 2 && current->next_post_number == FEED_PAGE_MAX_POSTS + 2);
+    assert(post_get_number(current->posts) == FEED_PAGE_MAX_POSTS);
+    assert(post_get_number(current->posts + POST_SIZE) == FEED_PAGE_MAX_POSTS + 1);
+    voucher_page_pass_destroy(cli, &pass);
+    destroy_client(cli);
+}
+
 static void empty_and_shutdown(void) {
     struct Client* cli = setup(0, false);
     host.empty = true;
@@ -325,7 +469,10 @@ static void interleaved_feeds(bool duplicate) {
 
 int main(void) {
     mixed_page_and_lost_ack();
+    failed_checkpoint();
     interrupted_rollover();
+    restart_after_rollover(false);
+    restart_after_rollover(true);
     empty_and_shutdown();
     interleaved_feeds(false);
     interleaved_feeds(true);

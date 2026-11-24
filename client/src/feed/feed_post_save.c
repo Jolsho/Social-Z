@@ -18,12 +18,13 @@
 
 static void release_feed_post_staging(struct Client* cli, FeedPostSave* save) {
     feed_page_destroy(&save->page);
-    Buffer* buffers[] = {&save->ciphertext, &save->directory_ciphertext};
-    for (size_t i = 0; i < 2; i++) {
-        if (buffers[i]->b) {
-            sodium_memzero(buffers[i]->b, buffers[i]->cap);
-            buffer_pool_push(&cli->pool, buffers[i]->b, buffers[i]->cap);
-            *buffers[i] = (Buffer){0};
+    Buffer* buffers[] = {&save->ciphertext, &save->directory_ciphertext, &save->checkpoint_ciphertext};
+    for (size_t i = 0; i < sizeof(buffers) / sizeof(*buffers); i++) {
+        Buffer* buffer = buffers[i];
+        if (buffer->b) {
+            sodium_memzero(buffer->b, buffer->cap);
+            buffer_pool_push(&cli->pool, buffer->b, buffer->cap);
+            *buffer = (Buffer){0};
         }
     }
     sodium_memzero(save->post, sizeof(save->post));
@@ -83,6 +84,7 @@ static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const
     FeedPage draft = {0};
     int result = CLIENT_ERR;
     size_t processed = 0;
+    size_t previous_duplicates = 0;
 
     for (; processed < save->post_count; processed++) {
         const uint8_t* post = save->posts[processed];
@@ -99,6 +101,7 @@ static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const
                     goto done;
                 }
                 number++;
+                previous_duplicates = processed;
             }
             if (feed_page_init(&draft, number) != FEED_PAGE_OK) {
                 goto done;
@@ -174,7 +177,9 @@ static int prepare_feed_post_write(struct Client* cli, FeedPostSave* save, const
     draft = (FeedPage){0};
     save->page_number = number;
     save->saved_count = processed;
-    save->phase = rollover ? FEED_POST_DIRECTORY : FEED_POST_PAGE;
+    save->previous_duplicates = previous_duplicates;
+    save->phase = save->checkpoint ? FEED_POST_CHECKPOINT
+        : rollover ? FEED_POST_DIRECTORY : FEED_POST_PAGE;
     result = CLIENT_OK;
 
 done:
@@ -202,7 +207,8 @@ int feed_post_save_retry(struct Client* cli, FeedPostSave* save) {
 
 int feed_post_save_batch(
     struct Client* cli, FeedPostSave* save, const HashT* feed_id,
-    const uint8_t* const* posts, size_t count, FeedPostCallback ready, void* context
+    const uint8_t* const* posts, size_t count, FeedPostCheckpoint checkpoint,
+    FeedPostCallback ready, void* context
 ) {
     if (!cli || !cli->logged_in || !save || save->phase != FEED_POST_EMPTY ||
         !feed_id || !posts || !count || !ready || cli->feeds.directory.size >
@@ -218,6 +224,7 @@ int feed_post_save_batch(
     save->page_number = cli->feeds.directory.entries[save->feed_index].current_page_number;
     save->posts = posts;
     save->post_count = count;
+    save->checkpoint = checkpoint;
     save->ready = ready;
     save->context = context;
     int result = feed_post_save_retry(cli, save);
@@ -234,7 +241,7 @@ int feed_post_save(
     if (!post) {
         return CLIENT_ERR;
     }
-    int result = feed_post_save_batch(cli, save, feed_id, &post, 1, ready, context);
+    int result = feed_post_save_batch(cli, save, feed_id, &post, 1, NULL, ready, context);
     if (result == CLIENT_OK) {
         // The first sender runs on a later poll. Single-post callers can release their input now.
         memcpy(save->post, post, POST_SIZE);
@@ -275,13 +282,22 @@ int feed_post_send_next(struct Client* cli, ContextID id) {
         return blob_send_get(cli, id, &cli->keys.pub, &label);
     }
 
+    bool checkpoint = save->phase == FEED_POST_CHECKPOINT;
+    if (checkpoint && !save->checkpoint_ciphertext.size && save->checkpoint(cli, save) != CLIENT_OK) {
+        return CLIENT_ERR;
+    }
+
     bool directory = save->phase == FEED_POST_DIRECTORY;
-    Buffer* source = directory ? &save->directory_ciphertext : &save->ciphertext;
+    Buffer* source = checkpoint ? &save->checkpoint_ciphertext
+        : directory ? &save->directory_ciphertext : &save->ciphertext;
     if (!cli->net.states[id].request_started) {
         save->upload = (Request){.kind = REQUEST_BLOB_PUT, .data.blob = {
             .owner = cli->keys.pub, .ciphertext_size = source->size,
-            .ciphertext_hash = directory ? save->directory_hash : save->page_hash}};
-        if (directory) {
+            .ciphertext_hash = checkpoint ? save->checkpoint_hash
+                : directory ? save->directory_hash : save->page_hash}};
+        if (checkpoint) {
+            save->upload.data.blob.label = save->checkpoint_label;
+        } else if (directory) {
             feed_directory_label(&save->upload.data.blob.label);
         } else {
             feed_page_label(&save->upload.data.blob.label, &feed->id, save->page_number);
@@ -348,7 +364,13 @@ int feed_post_handle_response(
             finish_feed_post_save(cli, id);
             return CLIENT_PARSE_DONE;
         }
-        save->phase = FEED_POST_PAGE;
+        bool checkpoint = save->phase == FEED_POST_CHECKPOINT;
+        if (checkpoint) {
+            Buffer* buffer = &save->checkpoint_ciphertext;
+            buffer_pool_push(&cli->pool, buffer->b, buffer->cap);
+            *buffer = (Buffer){0};
+        }
+        save->phase = checkpoint && save->directory_ciphertext.b ? FEED_POST_DIRECTORY : FEED_POST_PAGE;
     }
 
     // The next phase begins on a later poll, after the host returns the previous outgoing buffer.
