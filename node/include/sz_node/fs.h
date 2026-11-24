@@ -131,7 +131,7 @@ typedef struct FSRedemptionPage {
 typedef struct FSRedemptionEntry {
     FSVoucherID id;
     Key source_peer;
-    HashT package_hash;
+    HashT package_label; // Voucher digest in the recipient's account.
     uint64_t expires_at;
 } FSRedemptionEntry;
 

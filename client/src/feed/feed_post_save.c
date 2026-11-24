@@ -65,9 +65,11 @@ static void finish_feed_post_save(struct Client* cli, ContextID id) {
 }
 
 static bool page_contains_post(const FeedPage* page, const uint8_t* post) {
-    // A repeated originator and hash keep the existing package key.
+    // The voucher digest is the saved package label for a received post.
+    const uint8_t* label = post + POST_PACKAGE_LABEL_OFFSET;
     for (size_t i = 0; i < page->size; i++) {
-        if (memcmp(page->posts + i * POST_SIZE, post, POST_PACKAGE_KEY_OFFSET) == 0) {
+        const uint8_t* saved = page->posts + i * POST_SIZE + POST_PACKAGE_LABEL_OFFSET;
+        if (memcmp(saved, label, HASH_SIZE) == 0) {
             return true;
         }
     }

@@ -74,7 +74,7 @@ BlobReply pull_pending_vouchers(LMDB* db, BufferStore* buffers, const Msg& msg) 
                 memcpy(expired[expired_count++].data(), row_key, bytes.size());
             } else if (be64toh(retry_at) <= static_cast<uint64_t>(now)) {
                 FSRedemptionEntry entry{page.next, voucher.source_peer_key,
-                                        voucher.package_hash, voucher.expires_at};
+                                        hash_voucher(&voucher), voucher.expires_at};
                 vec_write(reply, &entry, sizeof(entry));
                 ++page.count;
             }

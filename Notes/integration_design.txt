@@ -459,12 +459,13 @@ AGREED: INCOMING FEED DELIVERY
     Source storage uses H(source_label || sender_public_key).
     Publication derives the source label from the feed ID and post number and saves it with the post.
     The package PUT and outgoing vouchers use that label.
-    Recipient storage uses H(package_hash || recipient_public_key) and charges the recipient's quota.
+    Recipient storage uses H(voucher_digest || recipient_public_key) and charges the recipient's quota.
+    The client saves that label in the feed entry and keeps the ciphertext hash for verification and caching.
     Use bounded buffers and a staging file.
     Verify the complete size and ciphertext hash before committing.
     Reuse a verified destination copy.
     A failed transfer discards partial bytes and can restart from byte zero.
-    A package may satisfy several vouchers.
+    Each distinct voucher gives the recipient a separate copy, even when the ciphertext matches.
     Stored data and ready records have separate lifetimes.
     Move a pending voucher to the ready list only after committing the package.
     Signed expiry limits redemption.
@@ -478,8 +479,8 @@ AGREED: INCOMING FEED DELIVERY
     Fetching leaves the entries on the node.
     The client validates current permissions and unwraps the package key.
     The client groups posts by destination feed and writes each changed page once.
-    Within the current feed page, sender key plus package hash identifies a repeated delivery.
-    A later page can contain a repost.
+    Within the current feed page, the voucher digest identifies a repeated delivery.
+    Durable receipts will extend this check across page rollovers.
     The ready pass preserves each feed's delivery order.
     After feed writes succeed, send one signed VOUCHER_INBOX_ACK for the confirmed voucher hashes.
     ACK removes those ready records from the recipient's queue.
@@ -674,7 +675,6 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    Store incoming packages under the voucher digest. Keep the label and ciphertext hash in the feed entry for reads and deletion.
     Save a receipt keyed by voucher digest with the feed append before acknowledging the voucher.
     Use the receipt for replay checks across pages. A deliberate repost uses a fresh voucher.
     For recipient deletion, save the feed removal before deleting its package copy.

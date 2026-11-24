@@ -186,7 +186,8 @@ static struct Client* setup(size_t initial_posts, bool interleaved) {
     for (uint8_t i = 0; i < 3; i++) {
         size_t destination = interleaved && i == 1 ? 1 : 0;
         packet.feed = permissions[destination];
-        packet.voucher = (Voucher){.recipient = cli->keys.pub, .package_hash = {{i + 1}},
+        uint8_t package = interleaved && i == 2 ? 1 : i + 1;
+        packet.voucher = (Voucher){.recipient = cli->keys.pub, .package_hash = {{package}},
             .package_size = 4096, .expires_at = 1,
             .permission_hash = contact->issued_feed_permission_hashes[destination]};
         assert(seal_voucher(&packet.voucher, &sender, &package_key, &sender_tx) == VOUCHER_OK);
@@ -311,7 +312,11 @@ static void interleaved_feeds(bool duplicate) {
     assert(first->size == (duplicate ? 1 : 2) && second->size == 1);
     assert(first->posts[POST_PACKAGE_HASH_OFFSET] == 1);
     if (!duplicate) {
-        assert(first->posts[POST_SIZE + POST_PACKAGE_HASH_OFFSET] == 3);
+        assert(first->posts[POST_SIZE + POST_PACKAGE_HASH_OFFSET] == 1);
+        HashT first_label, second_label;
+        post_get_package_label(first->posts, &first_label);
+        post_get_package_label(first->posts + POST_SIZE, &second_label);
+        assert(!hash_is_equal(&first_label, &second_label));
     }
     assert(second->posts[POST_PACKAGE_HASH_OFFSET] == 2);
     voucher_page_pass_destroy(cli, &pass);

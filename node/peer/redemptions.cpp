@@ -44,7 +44,7 @@ void poll_redemptions(Networker& net, Clock::time_point now) {
             bool busy = std::any_of(jobs.begin(), jobs.end(), [&](const RedemptionJob& other) {
                 return (other.phase == RedemptionPhase::Connecting || other.phase == RedemptionPhase::Receiving) &&
                        other.entry.id.recipient == job.entry.id.recipient &&
-                       hash_is_equal(&other.entry.package_hash, &job.entry.package_hash);
+                       hash_is_equal(&other.entry.package_label, &job.entry.package_label);
             });
             if (busy) {
                 continue;

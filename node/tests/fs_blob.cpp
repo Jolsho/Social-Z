@@ -448,7 +448,7 @@ static void check_incoming_offer(
     memcpy(&page, pending.data(), sizeof(page));
     memcpy(&entry, pending.data() + sizeof(page), sizeof(entry));
     assert(page.count == 1 && entry.id.recipient == recipient.pub &&
-           entry.package_hash == voucher.package_hash);
+           entry.package_label == digest);
 
     for (HashT& hash : hashes) {
         update_hashes(REQUEST_REVOKE_PERMISSIONS, &hash, 1);
@@ -468,7 +468,7 @@ static void check_incoming_offer(
                   ciphertext.subspan(2 * BUFF_1M), nullptr, ACTOR_P2P);
     assert(!staged_size(store));
 
-    Request get{.data = {.blob = {.owner = recipient.pub, .label = voucher.package_hash,
+    Request get{.data = {.blob = {.owner = recipient.pub, .label = digest,
                                   .ciphertext_hash = voucher.package_hash}}};
     expect_get(test, get, redemption, ciphertext);
     pending = pull_pending();

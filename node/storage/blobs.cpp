@@ -499,8 +499,9 @@ static BlobReply begin_voucher_put(BlobStore& store, const LocalAccounts& locals
         return {FS_BLOB_DENIED};
     }
 
+    HashT label = hash_voucher(&voucher);
     HashT hash;
-    blob_locator(&hash, &voucher.package_hash, &delivery.recipient);
+    blob_locator(&hash, &label, &delivery.recipient);
     std::array<char, 2 * HASH_SIZE + 1> locator;
     sodium_bin2hex(locator.data(), locator.size(), hash.b, HASH_SIZE);
 

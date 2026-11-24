@@ -165,7 +165,7 @@ static void page_pulled(
             continue;
         }
         entry->position = pass->post_count;
-        entry->hash = hash_voucher(&packet->voucher);
+        post_get_package_label(post, &entry->hash);
         pass->post_count++;
     }
     if (pass->post_count > 1) {

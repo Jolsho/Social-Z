@@ -973,7 +973,7 @@ static void check_native_delivery(const char* executable, const char* root, cons
         }
     }
     assert(ready);
-    check_download(bob_http, reader.pub, package, ciphertext);
+    check_download(bob_http, reader.pub, voucher_hash, ciphertext);
     if (shared_node) {
         check_download(alice_http, author.pub, source_label, ciphertext);
     } else {

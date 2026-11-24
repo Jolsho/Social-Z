@@ -53,7 +53,7 @@ typedef struct FeedPostSave {
 // Save an already verified post, such as voucher_prepare_post's output. No package transfer occurs.
 // Start zeroed and keep save stable until destroyed. Collection/directory/feed edits stay serialized
 // through attempts and retries; loaded page pointers may move when reserving capacity.
-// Fetch the current page if absent. Deduplicate originator + package hash on that page only.
+// Fetch the current page if absent. Deduplicate by package label on that page only.
 // A duplicate succeeds without a PUT; a match on an older page does not prevent a new append.
 // Otherwise save optional directory rollover first, then the changed page; install only after OK.
 // CLIENT_OK queues work; ready reports DONE, ERR, or NOT_FOUND/PENDING for a terminal current-page lookup.

@@ -275,10 +275,10 @@ A fetched page must match the feed ID/page number and pass encryption and whole-
 An explicit missing page reports CLIENT_NOT_FOUND; it is not silently replaced with an empty page.
 A pending page reports CLIENT_PENDING and preserves the live feed; retry loading later.
 Staging stays outside the live feed until the save succeeds.
-Check originator public key plus package hash on the current page only.
+Check the package label on the current page. For a received post, that label is the voucher digest.
 A duplicate succeeds with save.duplicate=true and sends no PUT, even when the page is full.
 Its existing package key is preserved; the incoming copy cannot replace it.
-Older pages are not searched, so rollover permits a later repost.
+Two vouchers for identical ciphertext have separate labels and can both be saved.
 
 Otherwise clone the current page and append, or start the next numbered page when full.
 Rollover uploads a directory snapshot first, then the new page; other appends only upload the changed page.
