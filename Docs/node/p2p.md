@@ -21,6 +21,7 @@ Package frames carry up to 1 MiB of body data.
 The peer actor pulls queued invitations, replies, and voucher offers from storage.
 It can send to several peers per turn and keeps one queued delivery active per peer.
 Storage removes an item after a final acknowledgement and defers retryable failures.
+The sender's node also removes expired offers locally, even when the destination is unavailable.
 
 When a voucher is admitted, the recipient node can fetch the package from the source peer named in the voucher.
 The source's storage actor reads package chunks and the peer actor encrypts them for the connection.

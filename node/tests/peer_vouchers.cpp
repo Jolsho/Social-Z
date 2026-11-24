@@ -86,8 +86,8 @@ static void update_permissions(Actor& rpc, const KeyPair& owner, std::span<HashT
     submit_rpc(rpc, FS_PERMISSION_BATCH, body, kind);
 }
 
-static std::array<HashT, 3> queue_offers(Actor& rpc, const KeyPair& sender,
-                                        const std::array<VoucherSubmission, 3>& offers) {
+static std::array<HashT, 4> queue_offers(Actor& rpc, const KeyPair& sender,
+                                       const std::array<VoucherSubmission, 4>& offers) {
     size_t size = VOUCHER_BATCH_HEADER_SIZE + offers.size() * VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE;
     Vec* body = new_vec(size);
     assert(body);
@@ -97,7 +97,7 @@ static std::array<HashT, 3> queue_offers(Actor& rpc, const KeyPair& sender,
         .owner = sender.pub, .count = static_cast<uint32_t>(offers.size()),
     };
     vec_grow_by(body, marshal_voucher_batch_request(body->b, &request));
-    std::array<HashT, 3> hashes;
+    std::array<HashT, 4> hashes;
     for (size_t i = 0; i < offers.size(); ++i) {
         uint8_t* packet = body->c;
         assert(marshal_voucher_submission(packet, &offers[i]) == VOUCHER_SUBMISSION_SIZE);
@@ -113,7 +113,7 @@ static std::array<HashT, 3> queue_offers(Actor& rpc, const KeyPair& sender,
 }
 
 static void check_outbox(const std::string& dir, const Key& owner,
-                         const std::array<HashT, 3>& offers, time_t started) {
+                         const std::array<HashT, 4>& offers, uint64_t unrouted_expiry) {
     LMDB* db = new_lmdb((dir + "/fs/lmdb").c_str(), 0);
     assert(db);
     MDB_txn* txn = start_rd_txn(db);
@@ -123,14 +123,14 @@ static void check_outbox(const std::string& dir, const Key& owner,
         memcpy(key + 1 + KEY_SIZE, offers[i].b, HASH_SIZE);
         MDB_val id{sizeof(key), key}, stored;
         int result = mdb_get(txn, db->dbi_, &id, &stored);
-        if (i < 2) {
-            assert(result == MDB_NOTFOUND); // SAVED and DENIED remove the offer.
+        if (i != 2) {
+            assert(result == MDB_NOTFOUND); // Saved, denied, and expired offers leave the outbox.
         } else {
             uint64_t retry_at;
             assert(result == 0 && stored.mv_size == VOUCHER_SUBMISSION_SIZE + sizeof(retry_at));
             const auto* record = static_cast<const uint8_t*>(stored.mv_data);
             memcpy(&retry_at, record + VOUCHER_SUBMISSION_SIZE, sizeof(retry_at));
-            assert(be64toh(retry_at) > static_cast<uint64_t>(started));
+            assert(be64toh(retry_at) == unrouted_expiry);
         }
     }
     mdb_txn_abort(txn);
@@ -539,9 +539,9 @@ void test_peer_vouchers() {
     HashT signature_hash = hash_voucher(&offer.voucher);
     assert(sign_hash(&sender.priv, &offer.voucher.signature, &signature_hash) == 0);
 
-    std::array<HashT, 3> queued;
+    std::array<HashT, 4> queued;
     std::array<ExpectedVoucher, 6> redeemed;
-    time_t started = time(nullptr);
+    uint64_t unrouted_expiry;
     {
         peer::VoucherOffer without_home_binding, saved, denied;
         peer::Ping ping{13};
@@ -657,7 +657,17 @@ void test_peer_vouchers() {
         assert(sign_hash(&sender.priv, &offer.voucher.signature, &hash) == 0);
         VoucherSubmission unrouted = offer;
         unrouted.voucher.recipient = sender.pub;
-        queued = queue_offers(*alice_rpc, sender, {offer, invalid, unrouted});
+        unrouted_expiry = time(nullptr) + 20;
+        unrouted.voucher.expires_at = unrouted_expiry;
+        hash = hash_voucher(&unrouted.voucher);
+        assert(sign_hash(&sender.priv, &unrouted.voucher.signature, &hash) == 0);
+
+        // With no route, the live offer retries by expiry and the expired one is removed locally.
+        VoucherSubmission expired = unrouted;
+        expired.voucher.expires_at = 1;
+        hash = hash_voucher(&expired.voucher);
+        assert(sign_hash(&sender.priv, &expired.voucher.signature, &hash) == 0);
+        queued = queue_offers(*alice_rpc, sender, {offer, invalid, unrouted, expired});
         peer::bind_account(alice, recipient.pub, bob_key.pub);
         peer::enable_outbox(alice);
         pump_until([&] { return alice.outbox_.next_pull > peer::Clock::now(); });
@@ -670,7 +680,7 @@ void test_peer_vouchers() {
     wait_on_actor_thread(alice_worker);
     delete worker;
     delete alice_worker;
-    check_outbox(alice_dir, sender.pub, queued, started);
+    check_outbox(alice_dir, sender.pub, queued, unrouted_expiry);
     check_stored_inbox(dir, recipient.pub);
     check_incoming_offer(dir, recipient.pub, queued[0], alice_key.pub, source_peer.pub);
     check_ready_vouchers(dir, redeemed);

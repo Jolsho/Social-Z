@@ -21,7 +21,7 @@ struct OutboxOffer {
     Key peer;
     VoucherOffer reply;
     InboxDelivery inbox_reply;
-    uint64_t inbox_expires_at = 0;
+    uint64_t expires_at = 0;
     OutboxPhase phase;
     ConnID connection = 0;
 };
