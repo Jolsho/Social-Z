@@ -105,10 +105,12 @@ static void expect_result(const VoucherSubmission* packet, int expected) {
 
     if (expected == CLIENT_OK) {
         Key originator, key;
-        HashT hash;
+        HashT hash, label;
         post_get_originator(post, &originator);
         post_get_package_hash(post, &hash);
         post_get_package_key(post, &key);
+        post_get_package_label(post, &label);
+        assert(hash_is_equal(&label, &packet->voucher.package_hash));
         assert(post_get_number(post) == 0);
         assert(hash_is_equal(&destination, &feeds[1].id));
         assert(memcmp(originator.b, alice.pub.b, KEY_SIZE) == 0);

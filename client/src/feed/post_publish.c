@@ -12,6 +12,7 @@
 #include "feed/feed_directory_requests.h"
 #include "feed/feed_page_codec.h"
 #include "crypto/encrypted_blob.h"
+#include "sz_common/hash.h"
 #include "sz_client/limits.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -20,7 +21,7 @@
 static int prepare_publication_upload(struct Client* cli, PostPublication* publication) {
     BlobRequest blob = {.owner = cli->keys.pub};
     if (publication->phase == POST_PUBLISH_PACKAGE) {
-        blob.label = publication->package_hash;
+        blob.label = publication->package_label;
         blob.ciphertext_hash = publication->package_hash;
         blob.ciphertext_size = cli->fs.sessions[publication->file].size;
     } else if (publication->phase == POST_PUBLISH_FEED) {
@@ -245,6 +246,17 @@ int post_publish(
         post_publish_destroy(cli, publication);
         return CLIENT_ERR;
     }
+
+    // Derive the label from the feed ID and the assigned big-endian number, excluding the domain NUL.
+    uint8_t* entry = publication->page.posts + (publication->page.size - 1) * POST_SIZE;
+    static const uint8_t domain[] = "sz/post-package";
+    Hasher hasher = new_hasher();
+    hash_update(&hasher, domain, sizeof(domain) - 1);
+    hash_update(&hasher, feed_id->b, HASH_SIZE);
+    hash_update(&hasher, entry + POST_NUMBER_OFFSET, 8);
+    publication->package_label = hash_finalize(&hasher);
+    memcpy(entry + POST_PACKAGE_LABEL_OFFSET, publication->package_label.b, HASH_SIZE);
+
     size_t capacity = encrypted_blob_size(
         FEED_PAGE_HEADER_SIZE + publication->page.size * POST_SIZE
     );

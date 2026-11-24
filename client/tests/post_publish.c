@@ -76,13 +76,24 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
             PostPublication* publication = cli->net.states[id].context;
             FeedPage* page = &publication->page;
             assert(page && page->size && host.feed_requests);
-            HashT package;
-            post_get_package_hash(page->posts + (page->size - 1) * POST_SIZE, &package);
+            PostView post = page->posts + (page->size - 1) * POST_SIZE;
+            HashT package, label;
+            post_get_package_hash(post, &package);
+            post_get_package_label(post, &label);
             assert(hash_is_equal(&package, &cli->fs.sessions[host.file].name));
+            assert(hash_is_equal(&upload->request.data.blob.ciphertext_hash, &package));
+            assert(hash_is_equal(&upload->request.data.blob.label, &label));
+
+            const uint8_t domain[] = "sz/post-package";
+            const HashT* selected_feed_id = &cli->feeds.items[publication->feed_index].id;
+            Hasher hasher = new_hasher();
+            hash_update(&hasher, domain, sizeof(domain) - 1);
+            hash_update(&hasher, selected_feed_id->b, HASH_SIZE);
+            hash_update(&hasher, post + POST_NUMBER_OFFSET, 8);
+            HashT expected_label = hash_finalize(&hasher);
+            assert(hash_is_equal(&label, &expected_label));
+            assert(!hash_is_equal(&label, &package));
             host.package_requests++;
-            assert(hash_is_equal(
-                &upload->request.data.blob.label, &cli->fs.sessions[host.file].name
-            ));
         }
         upload->bytes = malloc(upload->request.data.blob.ciphertext_size);
         assert(upload->bytes);

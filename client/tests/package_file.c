@@ -39,6 +39,7 @@ static StorageID output;
 static StorageResult result;
 static size_t completions;
 static PackageFile downloaded;
+static const HashT package_label = {{0x8c}};
 
 static void ready(struct Client* cli, StorageID id, void* context) {
     (void)context;
@@ -118,6 +119,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
     Request request;
     assert(parse_request(&request, buffer->b, buffer->size) == 0);
     assert(request.kind == REQUEST_BLOB_GET);
+    assert(hash_is_equal(&request.data.blob.label, &package_label));
     client_return_buffer(cli, buffer);
     return CLIENT_OK;
 }
@@ -278,7 +280,8 @@ static uint8_t* ciphertext(const Key* key, size_t plaintext_size, size_t* size, 
 
 static ContextID start(struct Client* cli, const Key* key, const HashT* hash) {
     ContextID id;
-    assert(package_get_file(cli, key, hash, key, &downloaded, ready, NULL, &id) == CLIENT_OK);
+    assert(package_get_file(cli, key, &package_label, hash, key,
+                            &downloaded, ready, NULL, &id) == CLIENT_OK);
     assert(cli->net.states[id].handler_id == HANDLER_ID_PACKAGE_FILE);
     assert(cli->net.states[id].context);
     drain(cli); // Opening staging initiates GET; a cache hit instead completes without a request.
@@ -438,7 +441,7 @@ static void failures(void) {
             host.reject_begin = true;
         }
         assert(package_get_file(
-            cli, &key, &hash, &key, &downloaded, ready, NULL, &id
+            cli, &key, &package_label, &hash, &key, &downloaded, ready, NULL, &id
         ) == CLIENT_OK);
         if (before_open) {
             if (scenario == CANCEL_OPEN) {
@@ -631,7 +634,7 @@ static void package_access(bool cached, int cancel_stage) {
     }
 
     assert(package_get_file(
-        cli, &key, &host.hash, &key, &package, ready, &package, &id
+        cli, &key, &package_label, &host.hash, &key, &package, ready, &package, &id
     ) == CLIENT_OK);
     assert(!completions && !package.blobs);
     void* operation = cli->net.states[id].context;
@@ -740,7 +743,7 @@ static void package_failures(void) {
         PackageFile package = {0};
         ContextID id;
         assert(package_get_file(
-            cli, &key, &host.hash, &key, &package, ready, NULL, &id
+            cli, &key, &package_label, &host.hash, &key, &package, ready, NULL, &id
         ) == CLIENT_OK);
         if (scenario == CANCEL_OPEN) {
             assert(client_cancel_request(cli, id) == CLIENT_OK);

@@ -102,7 +102,7 @@ int feed_page_append_new_post(FeedPage* page, const uint8_t post[POST_SIZE]) {
     // Assign the number to the copied entry. Callers can reuse the original metadata.
     uint8_t* entry = page->posts + (page->size - 1) * POST_SIZE;
     uint64_t number = page->next_post_number++;
-    for (size_t i = POST_SIZE; i > POST_NUMBER_OFFSET; number >>= 8) {
+    for (size_t i = POST_PACKAGE_LABEL_OFFSET; i > POST_NUMBER_OFFSET; number >>= 8) {
         entry[--i] = (uint8_t)number;
     }
     return FEED_PAGE_OK;

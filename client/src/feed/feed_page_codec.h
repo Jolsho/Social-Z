@@ -9,7 +9,7 @@
 
 /* V1, kind 3: page index:u64, post count:u32, feed ID:32, next post number:u64, then entries.
  * Parsing checks the expected feed ID to reject valid ciphertext from another feed.
- * Each post is originator:32, package hash:32, package key:32, and post number:u64.
+ * Each post is originator:32, package hash:32, package key:32, post number:u64, and package label:32.
  * Integers are big-endian.
  * Parse output must be zero-initialized or initialized with feed_page_init().
  * Parsing copies borrowed input and replaces the old page only on success.

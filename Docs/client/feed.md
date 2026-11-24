@@ -229,17 +229,17 @@ It matches our issued CONTACT hash, the FEED parent and saved hash, and the vouc
 Both permission signatures are verified; hashes alone exclude those signatures.
 Our transmit key decrypts the returned FEED body; our receive key opens the sender's voucher.
 The destination must exist in our feed collection, but its pages need not be loaded.
-Success returns that feed ID and the packed originator/package-hash/package-key entry, without allocation or I/O.
+Success returns that feed ID and a packed entry with the originator, package hash, package key, and local package label.
 Failure leaves both outputs unchanged; stale authorization and packages above the client size limit are denied.
 Completed vouchers have separate ready-list retention, so preparation does not check the redemption deadline again.
 Local permission hashes do not prove node registration; node admission still enforces its registry.
 The ready-page pass groups prepared references by feed and saves them one changed page at a time. [Ready-page processing](inbox.md#processing-one-ready-page)
 
 After post_publish succeeds, load the feed's complete recipient range with recipient_list_get.
-Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the post entry,
+Then call [vouchers_queue()](../../client/src/feed/voucher_queue.h) with that feed ID, the saved post entry,
 the package's ciphertext size, and a caller-chosen future UTC expiry.
 This is a separate operation; failure does not undo the saved post or upload its package again.
-The operation copies the post's hash/key and borrows the loaded recipient list and contacts.
+The operation copies the post's label, hash, and key. It borrows the loaded recipient list and contacts.
 Keep contact, collection, and recipient edits serialized until completion or until abandoning a failed operation.
 
 One caller-owned VoucherQueue holds the recipient cursor, current shared key, signed batch, and completion callback.
@@ -319,7 +319,7 @@ Collection capacity is reserved before queuing, so the final local installation 
 
 ## Layout
 
-The plaintext begins with a 48-byte header.
+The plaintext begins with a 56-byte header.
 All integers use big-endian byte order.
 
 | Field | Bytes |
@@ -332,7 +332,7 @@ All integers use big-endian byte order.
 | Next post number | 8 |
 
 Fixed-size metadata entries follow directly after the header.
-Each entry occupies 104 bytes.
+Each entry occupies 136 bytes.
 
 | Post field | Bytes |
 | --- | --- |
@@ -340,6 +340,7 @@ Each entry occupies 104 bytes.
 | Encrypted package hash | 32 |
 | Package decryption key | 32 |
 | Post number | 8 |
+| Package label in this account | 32 |
 
 Each feed starts at post number zero. The next number persists alongside the entries and carries over when a page fills.
 
@@ -352,8 +353,8 @@ The feed is protected by that user's data_key.
 The package keeps its original package key and need not be rebuilt for private storage or delivery.
 
 There are no empty slots or fixed post-count policy.
-The plaintext page is limited to 64 KiB, including its 48-byte header.
-That fits 629 complete entries.
+The plaintext page is limited to 64 KiB, including its header.
+That fits 481 complete entries.
 The development layout changed directly; its version remains 1 because the project is not deployed.
 
 ## Page labels
@@ -404,6 +405,8 @@ Feed pages fit one encrypted chunk; large packages use file-backed preparation a
 
 post_publish() takes a prepared package file, a feed ID, and one packed post entry.
 It stages an append to the selected feed's latest loaded page without changing live posts.
+The client hashes `sz/post-package` without its terminator, the feed ID, and the eight-byte big-endian post number to derive the package label.
+It saves the label in the feed entry and uses it for the package PUT and outgoing vouchers.
 For an existing page, upload the changed page before its referenced package.
 The changed page remains staged until every upload is acknowledged.
 A full page starts the next numbered page with just the new post.

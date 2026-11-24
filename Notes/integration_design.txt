@@ -152,7 +152,7 @@ AGREED: FEEDS AND PACKAGES
     In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
     Repair dangling references later on explicit unavailability, not temporary transport failures.
     Each page contains packed fixed-size post metadata.
-    A feed entry stores the originator, package hash, package key, and post number, using 104 bytes.
+    A feed entry stores the originator, package hash, package key, post number, and package label, using 136 bytes.
     Creation time and blob count belong to the package header and become available when it is loaded.
     Each feed starts at post number zero. The encrypted page stores the next number and carries it across rollover.
     A retry keeps the assigned number in the staged page.
@@ -173,7 +173,8 @@ AGREED: FEEDS AND PACKAGES
     Retain plaintext under the complete ciphertext hash; ciphertext is temporary for upload/decryption.
     Commit decrypted plaintext only after authentication and whole-ciphertext hash verification.
     package_get_file checks a client-owned cache index by package hash, then fetches known misses immediately.
-    Post metadata supplies package hash/key and author; received-package reads use the logged-in recipient's owner namespace.
+    Post metadata supplies the label for remote lookup, the ciphertext hash for verification and caching, and the package key.
+    Received-package reads use the logged-in recipient's owner namespace.
     Keep feed pages and other small working state in memory.
     The client owns local cache membership and LRU eviction; the host executes single-file deletions.
     Pin entries before local open, and keep evicting entries unavailable until deletion/reconciliation finishes.
@@ -456,7 +457,8 @@ AGREED: INCOMING FEED DELIVERY
     The receiving node initiates redemption of admitted vouchers, including while the client is offline.
     The client submits outgoing vouchers and pulls ready notices.
     Source storage uses H(source_label || sender_public_key).
-    Publication currently sets source_label to the package hash.
+    Publication derives the source label from the feed ID and post number and saves it with the post.
+    The package PUT and outgoing vouchers use that label.
     Recipient storage uses H(package_hash || recipient_public_key) and charges the recipient's quota.
     Use bounded buffers and a staging file.
     Verify the complete size and ciphertext hash before committing.
@@ -487,7 +489,7 @@ AGREED: INCOMING FEED DELIVERY
     The callable client pass and node GET/ACK paths are implemented.
     Host scheduling is still open.
 
-    Read a received package using the logged-in recipient's namespace, the saved package hash, and the saved key.
+    Read a received package in the logged-in recipient's namespace using the saved label, hash, and key.
     The package originator remains the author.
     Verify/decrypt the node's ciphertext into a separate client plaintext cache.
     An explicit missing-package result can allow later cleanup of the feed reference.
@@ -672,7 +674,6 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    Derive a published package's label from the feed ID and post number. Use it for uploads and vouchers.
     Store incoming packages under the voucher digest. Keep the label and ciphertext hash in the feed entry for reads and deletion.
     Save a receipt keyed by voucher digest with the feed append before acknowledging the voucher.
     Use the receipt for replay checks across pages. A deliberate repost uses a fresh voucher.

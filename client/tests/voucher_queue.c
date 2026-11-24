@@ -16,7 +16,7 @@
 #include <sodium.h>
 #include <stdlib.h>
 
-static const HashT feed_id = {{1}}, package_hash = {{0x21}};
+static const HashT feed_id = {{1}}, package_hash = {{0x21}}, package_label = {{0x42}};
 static const Key package_key = {{0x73}};
 static KeyPair bob, carol;
 static VoucherQueue* active;
@@ -87,7 +87,7 @@ int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
         assert(hash_is_equal(&packet.feed.contact_hash, &contact_hash));
         assert(hash_is_equal(&packet.voucher.permission_hash, &feed_hash));
         assert(hash_is_equal(&packet.voucher.package_hash, &package_hash));
-        assert(hash_is_equal(&packet.voucher.source_label, &package_hash));
+        assert(hash_is_equal(&packet.voucher.source_label, &package_label));
         assert(memcmp(packet.voucher.source_peer_key.b, cli->node_peer_key.b, KEY_SIZE) == 0);
         assert(packet.voucher.package_size == 65536 && packet.voucher.expires_at == 1000);
 
@@ -205,9 +205,11 @@ static struct Client* setup(VoucherQueue* queue, uint8_t post[POST_SIZE]) {
             offset += recipient->permission_count;
         }
     }
+    memset(post, 0, POST_SIZE);
     memcpy(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE);
     memcpy(post + POST_PACKAGE_HASH_OFFSET, package_hash.b, HASH_SIZE);
     memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
+    memcpy(post + POST_PACKAGE_LABEL_OFFSET, package_label.b, HASH_SIZE);
     return cli;
 }
 
@@ -418,6 +420,9 @@ static void failed_setup_and_preparation(void) {
     assert(vouchers_queue(cli, &queue, &feed_id, post, SZ_PACKAGE_CIPHERTEXT_MAX + 1,
                           1000, completed, &host) == CLIENT_ERR);
     assert(vouchers_queue(cli, &queue, &feed_id, post, 65536, 0, completed, &host) == CLIENT_ERR);
+    memset(post + POST_PACKAGE_LABEL_OFFSET, 0, HASH_SIZE);
+    assert(vouchers_queue(cli, &queue, &feed_id, post, 65536, 1000, completed, &host) == CLIENT_ERR);
+    memcpy(post + POST_PACKAGE_LABEL_OFFSET, package_label.b, HASH_SIZE);
     HashT absent = {{9}};
     assert(vouchers_queue(cli, &queue, &absent, post, 65536, 1000,
                           completed, &host) == CLIENT_NOT_FOUND);

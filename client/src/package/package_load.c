@@ -20,7 +20,7 @@ typedef struct PackageLoad {
     ContextID network;
     StorageID file;
     Key owner, key;
-    HashT hash;
+    HashT label, ciphertext_hash;
     EncryptedBlobReader reader;
     Hasher hasher;
     BlobStreamHeader header;
@@ -142,7 +142,7 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
                 scratch->size = PACKAGE_HEADER_SIZE; // Version, blob count, and creation time.
                 filesystem_read(&cli->fs, id, 0, scratch);
             } else {
-                blob_send_get(cli, load->network, &load->owner, &load->hash);
+                blob_send_get(cli, load->network, &load->owner, &load->label);
             }
             return;
 
@@ -157,7 +157,7 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
                 load->filling = returned;
                 filesystem_write(&cli->fs, id, &load->buffers[load->writing]);
             } else if (load->verified) {
-                filesystem_commit(&cli->fs, id, &load->hash);
+                filesystem_commit(&cli->fs, id, &load->ciphertext_hash);
             }
             if (!load->verified) {
                 networker_resume_response(&cli->net, load->network);
@@ -168,7 +168,7 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
         case FILE_COMMIT:
             // Commit closes staging. Open a pinned cache reader for the caller.
             load->file = filesystem_open(
-                &cli->fs, STORAGE_READ, &load->hash, package_file_ready_callback, load
+                &cli->fs, STORAGE_READ, &load->ciphertext_hash, package_file_ready_callback, load
             );
             if (!load->file) {
                 load->result = STORAGE_ERROR;
@@ -214,11 +214,12 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
 }
 
 int package_get_file(
-    struct Client* cli, const Key* owner, const HashT* hash, const Key* key,
+    struct Client* cli, const Key* owner, const HashT* label,
+    const HashT* ciphertext_hash, const Key* key,
     PackageFile* destination, FileReadyCallback ready, void* context, ContextID* id
 ) {
     assert(destination && !destination->file && !destination->blobs && ready);
-    if (!cli || !owner || !hash || !key || !id) {
+    if (!cli || !owner || !label || !ciphertext_hash || !key || !id) {
         return CLIENT_ERR;
     }
     ContextID network = networker_new_context(&cli->net);
@@ -231,14 +232,16 @@ int package_get_file(
         return CLIENT_ERR;
     }
     *load = (PackageLoad){
-        .network = network, .owner = *owner, .hash = *hash, .key = *key,
+        .network = network, .owner = *owner, .key = *key,
+        .label = *label, .ciphertext_hash = *ciphertext_hash,
         .hasher = new_hasher(), .writing = -1, .waiting = -1,
         .ready = ready, .context = context, .destination = destination,
     };
     // Reserve a file session before exposing any network request to the host.
-    StorageMode mode = file_cache_contains(&cli->fs.cache, hash) ? STORAGE_READ : STORAGE_CREATE;
+    StorageMode mode = file_cache_contains(&cli->fs.cache, ciphertext_hash)
+        ? STORAGE_READ : STORAGE_CREATE;
     load->file = filesystem_open(
-        &cli->fs, mode, mode == STORAGE_READ ? hash : NULL, package_file_ready_callback, load
+        &cli->fs, mode, mode == STORAGE_READ ? ciphertext_hash : NULL, package_file_ready_callback, load
     );
     if (!load->file) {
         sodium_memzero(load, sizeof(*load));
@@ -279,7 +282,8 @@ int package_file_handle_response(
             networker_close_context(&cli->net, id);
             return result;
         }
-        if (result != CLIENT_PARSE_DONE || !hash_is_equal(&load->header.hash, &load->hash) ||
+        if (result != CLIENT_PARSE_DONE ||
+            !hash_is_equal(&load->header.hash, &load->ciphertext_hash) ||
             load->header.size < ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD ||
             load->header.size > SZ_PACKAGE_CIPHERTEXT_MAX) {
             goto failed;
@@ -316,7 +320,7 @@ int package_file_handle_response(
 
         if (result == ENCRYPTED_BLOB_DONE) {
             HashT actual = hash_finalize(&load->hasher);
-            if (!hash_is_equal(&actual, &load->hash)) {
+            if (!hash_is_equal(&actual, &load->ciphertext_hash)) {
                 goto failed;
             }
             load->verified = true;

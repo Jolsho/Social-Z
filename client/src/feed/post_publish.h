@@ -27,7 +27,7 @@ typedef struct PostPublication {
     PostPublishPhase phase; // Retry resumes the first unacknowledged write.
     ContextID request; // One context per attempt, retained across all upload phases.
     StorageID file; // Borrowed prepared ciphertext; caller closes it after publication/retry.
-    HashT package_hash, feed_hash;
+    HashT package_label, package_hash, feed_hash;
     HashT feed_label; // Snapshot the destination label so retries address the same slot.
     FeedPage page; // Owned staging; moves into the live feed only after every PUT succeeds.
     Buffer ciphertext; // Encrypted page retained unchanged across failed attempts.

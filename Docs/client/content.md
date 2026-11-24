@@ -12,9 +12,9 @@ This lets the client refer to entries without a separate allocation for each one
 ## Posts
 
 A post entry is metadata for one encrypted package.
-It holds the originator, package hash, package key, and post number within the feed.
+It holds the originator, package hash, package key, local package label, and post number within the feed.
 Creation time and blob count come from the package header after loading it.
-Each entry occupies 104 bytes.
+Each entry occupies 136 bytes.
 The [feed-page codec](feed.md) packs these entries within a page byte limit.
 The feed's encryption under the user's data_key protects the retained package keys.
 

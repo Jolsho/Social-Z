@@ -24,7 +24,7 @@ typedef struct VoucherQueue {
     const Contact* contact; // Cached lookup supplies the peer's full CONTACT permission.
     Key shared_key; // Transmit key reused while iterating this recipient's permissions.
 
-    HashT package_hash;
+    HashT package_hash, source_label;
     Key package_key;
     Key source_peer_key;
     uint64_t package_size, expires_at;
@@ -39,10 +39,11 @@ typedef struct VoucherQueue {
     void* context;
 } VoucherQueue;
 
-// Queue vouchers after post_publish succeeds; this does not upload packages or alter the feed.
+// Queue vouchers using the saved feed entry after post_publish succeeds.
 // Load the selected feed's complete recipient range with recipient_list_get before calling.
 // Permissions are trusted admission-time state; no per-voucher verification or body decryption occurs.
-// Copies post fields and the logged-in node key. The package must be stored on that node. Caller chooses future UTC expiry; package_size counts prepared ciphertext bytes.
+// Copies the label, hash, key, and logged-in node key. The package must be stored on that node.
+// The caller chooses a future UTC expiry. Package size counts ciphertext bytes.
 // Start zeroed, keep state stable, and serialize contact/feed/recipient edits through retries/destruction.
 // CLIENT_OK queues work; polling seals and signs at most one 64-packet batch per step.
 // ready runs once per attempt: DONE means all batches durably queued on our node, including an empty list.

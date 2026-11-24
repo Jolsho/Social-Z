@@ -10,6 +10,7 @@
 #include "networking/networker.h"
 
 // Cache-first retrieval, then read only the package header and size table.
+// Label addresses the node's copy. Ciphertext hash verifies it and keys the plaintext cache.
 // Keep a zeroed destination alive until ready. On success it owns a pinned reader
 // and descriptors; payload bytes remain in the file. Failure leaves it empty.
 // The same ContextID remains valid through download, cache commit, and metadata reads.
@@ -21,7 +22,8 @@
 // Transport or invalid-response failures report STORAGE_ERROR, never absence.
 // A rejected close leaves its session open; ready receives its ID for retry.
 int package_get_file(
-    struct Client* cli, const Key* owner, const HashT* hash, const Key* key,
+    struct Client* cli, const Key* owner, const HashT* label,
+    const HashT* ciphertext_hash, const Key* key,
     PackageFile* destination, FileReadyCallback ready, void* context, ContextID* id
 );
 

@@ -60,7 +60,7 @@ static int prepare_voucher_batch(struct Client* cli, VoucherQueue* queue) {
                 .package_size = queue->package_size,
                 .expires_at = queue->expires_at,
                 .source_peer_key = queue->source_peer_key,
-                .source_label = queue->package_hash,
+                .source_label = queue->source_label,
             },
         };
         packet.voucher.permission_hash = hash_perm(&packet.feed);
@@ -202,6 +202,7 @@ int vouchers_queue(
     assert(!queue->ready && ready);
     if (!cli->logged_in || !package_size || package_size > SZ_PACKAGE_CIPHERTEXT_MAX ||
         !expires_at || key_is_zero(&cli->node_peer_key) ||
+        sodium_is_zero(post + POST_PACKAGE_LABEL_OFFSET, HASH_SIZE) ||
         memcmp(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE) != 0) {
         return CLIENT_ERR;
     }
@@ -211,6 +212,7 @@ int vouchers_queue(
     }
 
     queue->recipients = &feed->recipients;
+    post_get_package_label(post, &queue->source_label);
     memcpy(queue->package_hash.b, post + POST_PACKAGE_HASH_OFFSET, HASH_SIZE);
     memcpy(queue->package_key.b, post + POST_PACKAGE_KEY_OFFSET, KEY_SIZE);
     queue->source_peer_key = cli->node_peer_key;

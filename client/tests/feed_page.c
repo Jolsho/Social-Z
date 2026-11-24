@@ -44,11 +44,12 @@ static void write_post(uint8_t* bytes, uint8_t origin) {
     memset(bytes + POST_PACKAGE_HASH_OFFSET, 0xcc, HASH_SIZE);
     memset(bytes + POST_PACKAGE_KEY_OFFSET, 0xdd, KEY_SIZE);
     memset(bytes + POST_NUMBER_OFFSET, 0, 8);
+    memset(bytes + POST_PACKAGE_LABEL_OFFSET, 0xee, HASH_SIZE);
 }
 
 static void metadata_and_wire(void) {
     FeedPage page = {0}, parsed = {0};
-    assert(POST_SIZE == 104);
+    assert(POST_SIZE == 136);
     assert(feed_page_init(&page, UINT64_C(0x1112131415161718)) == FEED_PAGE_OK);
     page.next_post_number = UINT64_C(0x2122232425262728);
     uint8_t posts[2 * POST_SIZE];
@@ -59,7 +60,7 @@ static void metadata_and_wire(void) {
     const uint8_t first_number[] = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28};
     memcpy(posts + POST_NUMBER_OFFSET, first_number, sizeof(first_number));
     memcpy(posts + POST_SIZE + POST_NUMBER_OFFSET, first_number, sizeof(first_number));
-    posts[2 * POST_SIZE - 1] = 0x29;
+    posts[POST_SIZE + POST_PACKAGE_LABEL_OFFSET - 1] = 0x29;
 
     uint8_t bytes[FEED_PAGE_MAX_SIZE];
     size_t size;
@@ -84,13 +85,15 @@ static void metadata_and_wire(void) {
     uint8_t* view;
     assert(feed_page_get_post(&parsed, 1, &view) == FEED_PAGE_OK);
     Key origin, key;
-    HashT hash;
+    HashT hash, label;
     post_get_originator(view, &origin);
     post_get_package_hash(view, &hash);
     post_get_package_key(view, &key);
+    post_get_package_label(view, &label);
     assert(memcmp(origin.b, posts + POST_SIZE, KEY_SIZE) == 0);
     assert(memcmp(hash.b, posts + POST_PACKAGE_HASH_OFFSET, HASH_SIZE) == 0);
     assert(memcmp(key.b, posts + POST_PACKAGE_KEY_OFFSET, KEY_SIZE) == 0);
+    assert(memcmp(label.b, posts + POST_PACKAGE_LABEL_OFFSET, HASH_SIZE) == 0);
     assert(post_get_number(view) == UINT64_C(0x2122232425262729));
 
     // Parsing can replace its own old allocation after copying the borrowed input.
@@ -192,7 +195,7 @@ static void page_capacity(void) {
     watch(&page); // Growth also wipes the old metadata allocation before releasing it.
     assert(feed_page_append_posts(&page, posts, sizeof(posts)) == FEED_PAGE_OK);
     assert(watched_data == NULL);
-    assert(page.size == COUNT && COUNT == 629);
+    assert(page.size == COUNT && COUNT == 481);
     assert(marshal_feed_page(bytes, sizeof(bytes), &size, &page, &feed_id) == FEED_PAGE_OK);
     assert(size == FEED_PAGE_HEADER_SIZE + sizeof(posts));
     assert(parse_feed_page(&parsed, bytes, size, &feed_id) == FEED_PAGE_OK);
