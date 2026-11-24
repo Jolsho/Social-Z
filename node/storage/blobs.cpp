@@ -5,6 +5,7 @@
 
 #include "blob_store.h"
 #include "accounts.h"
+#include "outbox.h"
 #include "vouchers.h"
 #include "sz_common/crypto.h"
 #include "sz_node/utils/db.h"
@@ -287,7 +288,7 @@ static bool stage_blob_put(BlobStore& store, BufferStore* buffers, BlobSessionID
 }
 
 static std::optional<BlobReply> begin_blob(
-    BlobStore& store, const LocalAccounts& locals,
+    BlobStore& store, const LocalAccounts& locals, LMDB* db,
     BufferStore* buffers, const Msg& msg, BlobSessionID id) {
     Request request{};
     if (!msg.data || !msg.data->b || msg.data->len > msg.data->cap ||
@@ -326,7 +327,8 @@ static std::optional<BlobReply> begin_blob(
     if (request.kind == REQUEST_BLOB_DELETE) {
         struct stat file;
         int found = stat_blob(store.dir_fd, locator.data(), file);
-        if (found < 0 || (found && unlinkat(store.dir_fd, locator.data(), 0) != 0)) {
+        if (found < 0 || cancel_outbox_vouchers(db, blob.owner, store.peer_key, blob.label) != 0 ||
+            (found && unlinkat(store.dir_fd, locator.data(), 0) != 0)) {
             return BlobReply{FS_BLOB_FAILED};
         }
         if (found && !has_blob_reader(store, file)) {
@@ -587,7 +589,7 @@ std::optional<BlobReply> handle_blob_message(
     BufferStore* buffers, Msg& msg) {
     BlobSessionID id = (static_cast<BlobSessionID>(msg.from) << 16) | msg.id;
     if (msg.code == FS_BLOB_REQUEST) {
-        return begin_blob(store, locals, buffers, msg, id);
+        return begin_blob(store, locals, db, buffers, msg, id);
     }
     if (msg.code == FS_VOUCHER_REDEEM) {
         return begin_voucher_read(store, locals, buffers, msg, id);

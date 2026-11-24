@@ -469,6 +469,9 @@ AGREED: INCOMING FEED DELIVERY
     A signed source deletion stops active voucher reads for that label.
     The source finishes any frame already queued to the connection, then reports the package missing.
     The recipient discards the partial file when it receives that reply.
+    A signed source deletion also removes that account's queued vouchers for the label on this node.
+    A voucher already pulled by the peer actor can still be sent.
+    The recipient stops redemption when the source reports the package missing.
     Each distinct voucher gives the recipient a separate copy, even when the ciphertext matches.
     Stored data and ready records have separate lifetimes.
     Move a pending voucher to the ready list only after committing the package.
@@ -685,7 +688,6 @@ NEXT: STORAGE AND DELETION PER POST
     Save a client receipt keyed by voucher digest with the feed append before acknowledging the voucher.
     Use it to handle a crash before ACK or after a page rollover. A deliberate repost uses a fresh voucher.
     For recipient deletion, save the feed removal before deleting its package copy.
-    For sender deletion, cancel unsent offers for the source label.
 
 
 VALIDATION AND REFERENCES

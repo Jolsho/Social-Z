@@ -350,6 +350,71 @@ static void check_outbox(BlobActorTest& test, const KeyPair& owner, bool restart
     queue_outbox(test, owner); // Requeuing an exact packet preserves its retry time and count.
 }
 
+static void check_deleted_package_vouchers(BlobActorTest& test, const KeyPair& owner) {
+    const HashT deleted{{0x41}}, retained{{0x42}};
+    constexpr size_t voucher_count = 4;
+    std::array<FSOutboxID, voucher_count> ids;
+    uint8_t bytes[VOUCHER_BATCH_HEADER_SIZE + voucher_count * VOUCHER_SUBMISSION_SIZE + SIGNATURE_SIZE];
+    Request request{.kind = REQUEST_QUEUE_VOUCHERS,
+                    .data = {.voucher_batch = {.owner = owner.pub, .count = voucher_count}}};
+    assert(marshal_voucher_batch_request(bytes, &request) == VOUCHER_BATCH_HEADER_SIZE);
+
+    VoucherSubmission submission{};
+    submission.contact.kind = PERMISSION_CONTACT;
+    submission.feed.kind = PERMISSION_FEED;
+    submission.voucher.sender = owner.pub;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        // Two vouchers for the deleted copy, one on another node, and one for another label.
+        submission.voucher.source_peer_key = i == 2 ? Key{{0x51}} : source_peer;
+        submission.voucher.source_label = i == 3 ? retained : deleted;
+        submission.voucher.expires_at = 4000000000ULL + i;
+        uint8_t* packet = bytes + VOUCHER_BATCH_HEADER_SIZE + i * VOUCHER_SUBMISSION_SIZE;
+        assert(marshal_voucher_submission(packet, &submission) == VOUCHER_SUBMISSION_SIZE);
+        Hasher hash = new_hasher();
+        hash_update(&hash, packet, VOUCHER_SUBMISSION_SIZE);
+        ids[i] = {owner.pub, hash_finalize(&hash)};
+    }
+    assert(sign_voucher_batch_request(bytes, sizeof(bytes), &owner.priv) == 0);
+    auto queued = test.exchange(FS_VOUCHER_BATCH, 27, FS_BLOB_REPLY, bytes);
+    VoucherBatchStatus status;
+    assert(parse_voucher_batch_response(&status, queued.data(), queued.size()) == 0);
+    assert(status == VOUCHER_BATCH_QUEUED);
+
+    FSOutboxPull pull{.after = {.owner = owner.pub}, .limit = FS_OUTBOX_PAGE_CAP};
+    auto pull_vouchers = [&] {
+        return test.exchange(FS_OUTBOX_PULL, 28, FS_OUTBOX_REPLY,
+                             {reinterpret_cast<const uint8_t*>(&pull), sizeof(pull)}, nullptr, ACTOR_P2P);
+    };
+    auto page = pull_vouchers();
+    assert(page.size() == sizeof(FSOutboxPage) + ids.size() * sizeof(FSOutboxEntry));
+
+    FSOutboxUpdate defer{.id = ids[1], .retry_at = UINT64_MAX};
+    test.exchange(FS_OUTBOX_UPDATE, 29, FS_OUTBOX_REPLY,
+                  {reinterpret_cast<const uint8_t*>(&defer), sizeof(defer)}, nullptr, ACTOR_P2P);
+
+    Request erase{.kind = REQUEST_BLOB_DELETE, .data = {.blob = {.owner = owner.pub, .label = deleted}}};
+    assert(sign_blob_request(&erase, &owner.priv) == 0);
+    assert(test.request(erase, 30, FS_BLOB_REPLY).empty());
+
+    // A stale update would make the deferred voucher eligible again if it still existed.
+    defer.retry_at = 1;
+    test.exchange(FS_OUTBOX_UPDATE, 29, FS_OUTBOX_REPLY,
+                  {reinterpret_cast<const uint8_t*>(&defer), sizeof(defer)}, nullptr, ACTOR_P2P);
+
+    page = pull_vouchers();
+    assert(page.size() == sizeof(FSOutboxPage) + 2 * sizeof(FSOutboxEntry));
+    bool retained_remote = false;
+    bool retained_label = false;
+    for (size_t i = 0; i < 2; ++i) {
+        FSOutboxEntry entry;
+        memcpy(&entry, page.data() + sizeof(FSOutboxPage) + i * sizeof(entry), sizeof(entry));
+        assert(entry.id.owner == owner.pub);
+        retained_remote |= hash_is_equal(&entry.id.packet_hash, &ids[2].packet_hash);
+        retained_label |= hash_is_equal(&entry.id.packet_hash, &ids[3].packet_hash);
+    }
+    assert(retained_remote && retained_label);
+}
+
 static std::optional<uintmax_t> staged_size(const std::filesystem::path& store) {
     std::optional<uintmax_t> size;
     for (const auto& entry : std::filesystem::directory_iterator(store)) {
@@ -667,6 +732,7 @@ int main() {
         test.exchange(FS_BLOB_NEXT, 8, 0, {}, &chunk);
 
         check_incoming_offer(test, keys, other, store, bytes, true);
+        check_deleted_package_vouchers(test, other);
     }
     check_receipt_expiry(root, other.pub);
     std::filesystem::remove_all(root);

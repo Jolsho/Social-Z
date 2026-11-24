@@ -319,6 +319,54 @@ BlobReply pull_outbox(LMDB* db, const LocalAccounts& accounts, BufferStore* buff
     return {FS_OUTBOX_REPLY, reply};
 }
 
+int cancel_outbox_vouchers(LMDB* db, const Key& owner, const Key& source_peer, const HashT& label) {
+    if (key_is_zero(&source_peer)) {
+        return 0;
+    }
+    MDB_txn* txn;
+    int result = mdb_txn_begin(db->env_, nullptr, 0, &txn);
+    if (result != 0) {
+        return result;
+    }
+
+    MDB_cursor* cursor;
+    result = mdb_cursor_open(txn, db->dbi_, &cursor);
+    bool removed = false;
+    if (result == 0) {
+        uint8_t prefix[1 + KEY_SIZE] = {'O'};
+        memcpy(prefix + 1, owner.b, KEY_SIZE);
+        MDB_val key{sizeof(prefix), prefix}, value;
+        result = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+        while (result == 0 && key.mv_size >= sizeof(prefix) &&
+               memcmp(key.mv_data, prefix, sizeof(prefix)) == 0) {
+            if (key.mv_size == OUTBOX_KEY_SIZE && outbox_packet_size(value.mv_size) == VOUCHER_SUBMISSION_SIZE) {
+                const auto* packet = static_cast<const uint8_t*>(value.mv_data);
+                Voucher voucher;
+                if (unmarshal_voucher(packet + VOUCHER_SUBMISSION_SIZE - VOUCHER_SIZE,
+                                      VOUCHER_SIZE, &voucher) == VOUCHER_SIZE &&
+                    voucher.source_peer_key == source_peer && hash_is_equal(&voucher.source_label, &label)) {
+                    result = mdb_cursor_del(cursor, 0);
+                    if (result != 0) {
+                        break;
+                    }
+                    removed = true;
+                }
+            }
+            result = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        }
+        mdb_cursor_close(cursor);
+    }
+
+    if (result == MDB_NOTFOUND) {
+        result = 0;
+    }
+    if (result == 0 && removed) {
+        return mdb_txn_commit(txn);
+    }
+    mdb_txn_abort(txn);
+    return result;
+}
+
 BlobReply update_outbox(LMDB* db, const Msg& msg) {
     if (!msg.id || !msg.data || !msg.data->b ||
         msg.data->len != sizeof(FSOutboxUpdate) || msg.data->len > msg.data->cap) {
