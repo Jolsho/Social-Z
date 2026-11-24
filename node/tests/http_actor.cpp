@@ -569,7 +569,7 @@ static pid_t launch_node(const char* executable, const std::filesystem::path& co
     assert(child >= 0);
     if (child == 0) {
         // Stop the test server if an assertion ends the parent early.
-        if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0 || getppid() != parent ||
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent ||
             dup2(output[1], STDOUT_FILENO) < 0) {
             _exit(126);
         }
@@ -818,9 +818,31 @@ static void check_queued_invitation(uint16_t source, uint16_t destination,
     assert(settled);
 }
 
-static void check_peer_executables(const char* executable, const char* root, const KeyPair& author) {
-    auto source_dir = std::filesystem::path(root) / "source";
-    auto recipient_dir = std::filesystem::path(root) / "recipient";
+static bool outbox_contains(const std::filesystem::path& directory, const Key& owner,
+                            const HashT& packet_hash) {
+    MDB_env* env;
+    auto path = directory / "fs/lmdb";
+    assert(mdb_env_create(&env) == 0 && mdb_env_open(env, path.c_str(), MDB_RDONLY, 0) == 0);
+    MDB_txn* txn;
+    MDB_dbi db;
+    assert(mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn) == 0);
+    assert(mdb_dbi_open(txn, nullptr, 0, &db) == 0);
+
+    uint8_t key[1 + KEY_SIZE + HASH_SIZE]{'O'};
+    memcpy(key + 1, owner.b, KEY_SIZE);
+    memcpy(key + 1 + KEY_SIZE, packet_hash.b, HASH_SIZE);
+    MDB_val id{sizeof(key), key}, value;
+    int status = mdb_get(txn, db, &id, &value);
+    assert(status == 0 || status == MDB_NOTFOUND);
+    mdb_txn_abort(txn);
+    mdb_env_close(env);
+    return status == 0;
+}
+
+static void check_native_delivery(const char* executable, const char* root, const KeyPair& author,
+                                  bool shared_node) {
+    auto source_dir = std::filesystem::path(root) / (shared_node ? "shared" : "source");
+    auto recipient_dir = shared_node ? source_dir : std::filesystem::path(root) / "recipient";
     KeyPair source{}, recipient{}, reader{};
     std::filesystem::create_directories(source_dir);
     std::filesystem::create_directories(recipient_dir);
@@ -837,21 +859,27 @@ static void check_peer_executables(const char* executable, const char* root, con
     auto bob_config = recipient_dir / "socialz.conf";
     std::ofstream bob(bob_config);
     bob << "data_dir = " << recipient_dir.string() << "\nhttp_port = 0\npeer_port = 0\n"
-        << "peer = " << source_key << "\nredemptions_per_batch = 2\ninbox_contact_messages = 1\n";
+        << "redemptions_per_batch = 2\ninbox_contact_messages = 1\n";
+    if (!shared_node) {
+        bob << "peer = " << source_key << '\n';
+    }
     bob.close();
     assert(bob);
     uint16_t bob_http, bob_peer;
     pid_t bob_process = launch_node(executable, bob_config, bob_http, &bob_peer);
 
     auto alice_config = source_dir / "socialz.conf";
-    std::ofstream alice(alice_config);
-    alice << "data_dir = " << source_dir.string() << "\nhttp_port = 0\npeer_bind = 127.0.0.1\n"
-          << "peer = " << recipient_key << " 127.0.0.1 " << bob_peer << "\n"
-          << "account_peer = " << reader_key << ' ' << recipient_key << '\n';
-    alice.close();
-    assert(alice);
-    uint16_t alice_http;
-    pid_t alice_process = launch_node(executable, alice_config, alice_http);
+    uint16_t alice_http = bob_http;
+    pid_t alice_process = 0;
+    if (!shared_node) {
+        std::ofstream alice(alice_config);
+        alice << "data_dir = " << source_dir.string() << "\nhttp_port = 0\npeer_bind = 127.0.0.1\n"
+              << "peer = " << recipient_key << " 127.0.0.1 " << bob_peer << "\n"
+              << "account_peer = " << reader_key << ' ' << recipient_key << '\n';
+        alice.close();
+        assert(alice);
+        alice_process = launch_node(executable, alice_config, alice_http);
+    }
 
     std::string ciphertext(BUFF_1M + 197, '\0');
     randombytes_buf(ciphertext.data(), ciphertext.size());
@@ -895,10 +923,28 @@ static void check_peer_executables(const char* executable, const char* root, con
     assert(marshal_voucher_batch_request(batch, &request) == VOUCHER_BATCH_HEADER_SIZE);
     assert(marshal_voucher_submission(batch + VOUCHER_BATCH_HEADER_SIZE, &offer) == VOUCHER_SUBMISSION_SIZE);
     assert(sign_voucher_batch_request(batch, sizeof(batch), &author.priv) == 0);
+    Hasher packet_hasher = new_hasher();
+    hash_update(&packet_hasher, batch + VOUCHER_BATCH_HEADER_SIZE, VOUCHER_SUBMISSION_SIZE);
+    HashT packet_hash = hash_finalize(&packet_hasher);
+
+    if (!shared_node) {
+        // Hold the receiving node until the sender has acknowledged the durable outbox write.
+        int status;
+        assert(kill(bob_process, SIGSTOP) == 0);
+        assert(waitpid(bob_process, &status, WUNTRACED) == bob_process && WIFSTOPPED(status));
+    }
+
     auto queued = post_social_bytes(alice_http, {reinterpret_cast<const char*>(batch), sizeof(batch)});
     VoucherBatchStatus queued_status;
     assert(parse_voucher_batch_response(&queued_status, reinterpret_cast<const uint8_t*>(queued.data()),
                                         queued.size()) == 0 && queued_status == VOUCHER_BATCH_QUEUED);
+
+    if (!shared_node) {
+        stop_node_process(alice_process);
+        assert(outbox_contains(source_dir, author.pub, packet_hash));
+        alice_process = launch_node(executable, alice_config, alice_http);
+        assert(kill(bob_process, SIGCONT) == 0);
+    }
 
     request = {.kind = REQUEST_VOUCHER_INBOX_GET, .data = {.inbox = {.owner = reader.pub}}};
     assert(sign_inbox_request(&request, &reader.priv) == 0);
@@ -926,7 +972,15 @@ static void check_peer_executables(const char* executable, const char* root, con
     }
     assert(ready);
     check_download(bob_http, reader.pub, package, ciphertext);
-    stop_node_process(alice_process);
+    if (shared_node) {
+        check_download(alice_http, author.pub, package, ciphertext);
+    } else {
+        for (int attempt = 0; attempt < 150 && outbox_contains(source_dir, author.pub, packet_hash); ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        assert(!outbox_contains(source_dir, author.pub, packet_hash));
+        stop_node_process(alice_process);
+    }
     stop_node_process(bob_process);
 }
 
@@ -1055,7 +1109,8 @@ int main(int argc, char** argv) {
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
     if (argc == 2) {
         check_executable(argv[1], data_dir, owner);
-        check_peer_executables(argv[1], data_dir, owner);
+        check_native_delivery(argv[1], data_dir, owner, false);
+        check_native_delivery(argv[1], data_dir, owner, true);
         check_https(argv[1], data_dir, owner);
         std::filesystem::remove_all(data_dir);
         return 0;

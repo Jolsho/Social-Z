@@ -90,6 +90,24 @@ ConnID connect_peer(Networker& net, const Key& key) {
         return pending;
     }
 
+    if (key == net.identity_.pub) {
+        // Both ends use the ordinary peer handlers without adding this node to its trust list.
+        int sockets[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sockets) != 0) {
+            return 0;
+        }
+        ConnID id = attach(net, sockets[0], key, true);
+        if (!id) {
+            close(sockets[1]);
+            return 0;
+        }
+        if (!attach(net, sockets[1], key, false)) {
+            close_connection(net, net.connections_[id]);
+            return 0;
+        }
+        return id;
+    }
+
     auto peer = net.peers_.find(key);
     if (peer == net.peers_.end() || !peer->second.sin_port) {
         return 0;

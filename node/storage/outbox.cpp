@@ -182,7 +182,7 @@ BlobReply queue_inbox_message(LMDB* db, const LocalAccounts& accounts, BufferSto
     return {FS_BLOB_REPLY, reply};
 }
 
-BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
+BlobReply pull_outbox(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg) {
     if (!msg.id || !msg.data || !msg.data->b ||
         msg.data->len != sizeof(FSOutboxPull) || msg.data->len > msg.data->cap) {
         return {FS_OUTBOX_FAILED};
@@ -280,6 +280,21 @@ BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg) {
         }
         if ((pull.include_inbox || packet_size == VOUCHER_SUBMISSION_SIZE) &&
             be64toh(retry_at) <= static_cast<uint64_t>(now)) {
+            if (packet_size == VOUCHER_SUBMISSION_SIZE) {
+                VoucherSubmission voucher;
+                if (parse_voucher_submission(&voucher, stored, packet_size) > 0) {
+                    entry.recipient = voucher.voucher.recipient;
+                    entry.expires_at = voucher.voucher.expires_at;
+                }
+            } else {
+                InboxRecord record;
+                if (parse_inbox_record(&record, stored, packet_size) == packet_size) {
+                    entry.recipient = record.contact_permission.giver;
+                    entry.expires_at = record.invitation.expires_at;
+                }
+            }
+
+            entry.local_recipient = accounts.by_key.contains(entry.recipient);
             entry.packet_size = packet_size;
             memcpy(entry.packet, stored, packet_size);
             vec_write(reply, &entry, sizeof(entry));

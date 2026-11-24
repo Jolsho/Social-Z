@@ -59,7 +59,7 @@ void StorageActor::handle_internal_msgs() {
             } else if (msg->code == FS_OUTBOX_PULL || msg->code == FS_OUTBOX_UPDATE) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {
                     reply = msg->code == FS_OUTBOX_PULL
-                        ? pull_outbox(db_, buffers_, *msg) : update_outbox(db_, *msg);
+                        ? pull_outbox(db_, locals_, buffers_, *msg) : update_outbox(db_, *msg);
                 }
             } else if (msg->code == FS_REDEMPTION_PULL || msg->code == FS_REDEMPTION_UPDATE) {
                 if (msg->from == ACTOR_P2P && msg->reliable) {

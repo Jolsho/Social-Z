@@ -159,7 +159,10 @@ typedef struct FSOutboxPage {
 
 typedef struct FSOutboxEntry {
     FSOutboxID id;
+    Key recipient;
+    uint64_t expires_at;
     uint16_t packet_size; // Encoded record bytes without the local submission signature.
+    bool local_recipient; // The account is enrolled in this node's storage.
     uint8_t packet[VOUCHER_SUBMISSION_SIZE];
 } FSOutboxEntry;
 

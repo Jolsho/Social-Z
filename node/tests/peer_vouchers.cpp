@@ -656,7 +656,7 @@ void test_peer_vouchers() {
         HashT hash = hash_voucher(&offer.voucher);
         assert(sign_hash(&sender.priv, &offer.voucher.signature, &hash) == 0);
         VoucherSubmission unrouted = offer;
-        unrouted.voucher.recipient = sender.pub;
+        unrouted.voucher.recipient = source_peer.pub;
         unrouted_expiry = time(nullptr) + 20;
         unrouted.voucher.expires_at = unrouted_expiry;
         hash = hash_voucher(&unrouted.voucher);

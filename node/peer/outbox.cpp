@@ -36,7 +36,7 @@ void poll_outbox(Networker& net, Clock::time_point now) {
     for (auto& offer : page) {
         bool inbox = offer.entry.packet_size != VOUCHER_SUBMISSION_SIZE;
         bool pending = offer.phase == OutboxPhase::Queued || offer.phase == OutboxPhase::Connecting;
-        if (pending && utc >= 0 && offer.expires_at <= static_cast<uint64_t>(utc)) {
+        if (pending && utc >= 0 && offer.entry.expires_at <= static_cast<uint64_t>(utc)) {
             offer.phase = OutboxPhase::Update;
         } else if (offer.phase == OutboxPhase::Connecting) {
             const Connection& conn = net.connections_[offer.connection];
@@ -99,8 +99,8 @@ void poll_outbox(Networker& net, Clock::time_point now) {
                     continue;
                 }
                 uint64_t seconds = static_cast<uint64_t>(utc);
-                if (offer.expires_at > seconds) {
-                    update.retry_at = std::min(seconds + OFFER_RETRY_DELAY, offer.expires_at);
+                if (offer.entry.expires_at > seconds) {
+                    update.retry_at = std::min(seconds + OFFER_RETRY_DELAY, offer.entry.expires_at);
                 }
             }
 
@@ -165,23 +165,11 @@ void receive_outbox(Networker& net, const Msg& msg) {
         memcpy(&offer.entry, entry, sizeof(offer.entry));
         entry += sizeof(offer.entry);
 
-        const auto& packet = offer.entry;
-        const Key* peer = nullptr;
-        if (packet.packet_size == VOUCHER_SUBMISSION_SIZE) {
-            VoucherSubmission voucher;
-            if (parse_voucher_submission(&voucher, packet.packet, packet.packet_size) > 0) {
-                offer.expires_at = voucher.voucher.expires_at;
-                peer = account_peer(net, voucher.voucher.recipient);
-            }
-        } else if (packet.packet_size == INBOX_INVITATION_SIZE || packet.packet_size == INBOX_REPLY_SIZE) {
-            InboxRecord record;
-            if (parse_inbox_record(&record, packet.packet, packet.packet_size) == packet.packet_size) {
-                offer.expires_at = record.invitation.expires_at;
-                peer = account_peer(net, record.contact_permission.giver);
-            }
-        }
+        const Key* peer = account_peer(net, offer.entry.recipient);
         if (peer) {
             offer.peer = *peer;
+        } else if (offer.entry.local_recipient) {
+            offer.peer = net.identity_.pub;
         }
     }
     outbox.cursor = page.next;

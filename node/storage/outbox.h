@@ -8,5 +8,5 @@
 
 BlobReply handle_voucher_batch(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
 BlobReply queue_inbox_message(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
-BlobReply pull_outbox(LMDB* db, BufferStore* buffers, const Msg& msg);
+BlobReply pull_outbox(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers, const Msg& msg);
 BlobReply update_outbox(LMDB* db, const Msg& msg);

@@ -8,6 +8,7 @@ Storage handles durable queues, permissions, and files.
 
 A node trusts configured peer keys and can dial peers with a configured address.
 Account routes identify the peer that receives messages for an account.
+With no configured route, delivery to an enrolled local account uses an internal socket pair and the same peer handlers.
 The handshake derives session keys and verifies that the remote node has the expected identity.
 Each connection can carry requests in both directions.
 

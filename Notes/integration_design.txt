@@ -660,8 +660,7 @@ OPEN WORK AND DECISIONS
     Before public HTTP exposure, review header deadlines, slow-transfer limits, and connection exhaustion under load.
     Decide which blobs should be readable with only the owner key and label, and how to bound that traffic.
     Define mutation replay rules, concurrent replacements, and recreation after deletion.
-    Exercise node restarts during outbox delivery and redemption.
-    Verify delivery between accounts on the same node.
+    Test receiver restart during package redemption.
     Finish cancellation on revocation and define the ready voucher retention and package deletion policies.
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
@@ -670,7 +669,8 @@ OPEN WORK AND DECISIONS
 
 VALIDATION AND REFERENCES
     The Linux suite passed 72 tests at the HTTPS checkpoint.
-    The native executable test covers two-node invitation delivery, voucher redemption, and package download.
+    The native executable test covers invitation delivery and voucher redemption on one node and across two nodes.
+    It restarts the sender after the voucher is queued and verifies delivery resumes.
     It also covers HTTPS certificate and hostname verification, static-file boundaries, and a multi-chunk blob upload and download.
     The client reply test covers two replies for one feed, re-fetch deduplication, and expiry during the recipient-list fetch.
     These checks cover the node paths and client operations separately.
@@ -683,6 +683,6 @@ VALIDATION AND REFERENCES
     Voucher readiness: node/peer/redemptions.cpp:26 and node/storage/voucher_ready.cpp:104.
     Client inbox reply pass: client/src/inbox/inbox_reply_pass.c:106.
     Client ready voucher pass: client/src/inbox/voucher_page_pass.c:180.
-    Executable tests: node/tests/http_actor.cpp:656 and node/tests/http_actor.cpp:821.
+    Executable tests: node/tests/http_actor.cpp:656 and node/tests/http_actor.cpp:842.
     Client reply test: client/tests/recipient_save.c:535.
     Wire, storage, and testing details: Docs/client, Docs/node, and Docs/testing.md.
