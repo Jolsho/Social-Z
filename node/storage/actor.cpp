@@ -76,7 +76,7 @@ StorageActor::~StorageActor() {
 }
 
 void StorageActor::poll_loop() {
-    time_t last_inbox_sweep = -1;
+    time_t last_sweep = -1;
     while (!should_shutdown()) {
         poll_actor(chans_, events_, in_msgs_, free_out_msgs_, 200);
         if (events_->size < 0) {
@@ -91,9 +91,10 @@ void StorageActor::poll_loop() {
         expire_blobs(blobs_, buffers_, free_out_msgs_);
 
         time_t now = time(nullptr);
-        if (now >= 0 && now != last_inbox_sweep) {
+        if (now >= 0 && now != last_sweep) {
             expire_inbox_blocks(inbox_, buffers_, now);
-            last_inbox_sweep = now;
+            expire_voucher_receipts(db_, now);
+            last_sweep = now;
         }
         update_actor(chans_, &in_msgs_->cursor_, &free_out_msgs_->cursor_);
         // The network actor can send the current chunk while FS fills the spare.

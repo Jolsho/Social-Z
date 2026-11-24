@@ -149,7 +149,7 @@ if(BUILD_TESTING AND FS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(sz_fs_blob_test tests/fs_blob.cpp)
     target_include_directories(sz_fs_blob_test PRIVATE storage utils/include)
     target_compile_options(sz_fs_blob_test PRIVATE -UNDEBUG)
-    target_link_libraries(sz_fs_blob_test PRIVATE node common Threads::Threads)
+    target_link_libraries(sz_fs_blob_test PRIVATE node common liblmdb Threads::Threads)
     add_test(NAME node.fs_blob COMMAND sz_fs_blob_test)
     set_tests_properties(node.fs_blob PROPERTIES LABELS node TIMEOUT 20)
 

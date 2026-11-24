@@ -6,6 +6,8 @@
 #include "sz_node/fs.h"
 #include "sz_node/sz.h"
 #include "accounts.h"
+#include "vouchers.h"
+#include "sz_node/utils/db.h"
 #include "sz_common/buffers.h"
 #include "sz_common/crypto.h"
 #include "sz_common/hash.h"
@@ -511,8 +513,36 @@ static void check_incoming_offer(
     std::swap(voucher, ready);
     submit(VOUCHER_OFFER_SAVED);
     update_hashes(REQUEST_VOUCHER_INBOX_ACK, &digest, 1, FS_VOUCHER_INBOX_ACK);
+    // A replay acknowledges the old voucher without taking the slot just freed by ACK.
+    submit(VOUCHER_OFFER_SAVED);
     voucher = ready;
     submit(VOUCHER_OFFER_SAVED);
+}
+
+static void check_receipt_expiry(const char* root, const Key& owner) {
+    auto path = std::filesystem::path(root) / "fs/lmdb";
+    LMDB* db = new_lmdb(path.c_str(), 0);
+    assert(db);
+
+    const HashT digest{{0x53}};
+    const auto old = voucher_receipt_key(41, owner, digest);
+    const auto due = voucher_receipt_key(42, owner, digest);
+    const auto live = voucher_receipt_key(43, owner, digest);
+    MDB_txn* txn = start_txn(db);
+    assert(txn);
+    for (const auto* key : {&old, &due, &live}) {
+        assert(put(db, key->data(), key->size(), key->data(), 0, txn) == 0);
+    }
+    assert(mdb_txn_commit(txn) == 0);
+
+    expire_voucher_receipts(db, 42);
+    txn = start_rd_txn(db);
+    assert(txn);
+    assert(exists(db, old.data(), old.size(), txn) == MDB_NOTFOUND);
+    assert(exists(db, due.data(), due.size(), txn) == MDB_NOTFOUND);
+    assert(exists(db, live.data(), live.size(), txn) == 0);
+    mdb_txn_abort(txn);
+    close_lmdb(db);
 }
 
 int main() {
@@ -638,5 +668,6 @@ int main() {
 
         check_incoming_offer(test, keys, other, store, bytes, true);
     }
+    check_receipt_expiry(root, other.pub);
     std::filesystem::remove_all(root);
 }

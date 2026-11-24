@@ -818,8 +818,8 @@ static void check_queued_invitation(uint16_t source, uint16_t destination,
     assert(settled);
 }
 
-static bool outbox_contains(const std::filesystem::path& directory, const Key& owner,
-                            const HashT& packet_hash) {
+static bool voucher_queue_contains(const std::filesystem::path& directory, uint8_t prefix,
+                                   const Key& owner, const HashT& packet_hash) {
     MDB_env* env;
     auto path = directory / "fs/lmdb";
     assert(mdb_env_create(&env) == 0 && mdb_env_open(env, path.c_str(), MDB_RDONLY, 0) == 0);
@@ -828,7 +828,7 @@ static bool outbox_contains(const std::filesystem::path& directory, const Key& o
     assert(mdb_txn_begin(env, nullptr, MDB_RDONLY, &txn) == 0);
     assert(mdb_dbi_open(txn, nullptr, 0, &db) == 0);
 
-    uint8_t key[1 + KEY_SIZE + HASH_SIZE]{'O'};
+    uint8_t key[1 + KEY_SIZE + HASH_SIZE]{prefix};
     memcpy(key + 1, owner.b, KEY_SIZE);
     memcpy(key + 1 + KEY_SIZE, packet_hash.b, HASH_SIZE);
     MDB_val id{sizeof(key), key}, value;
@@ -936,14 +936,27 @@ static void check_native_delivery(const char* executable, const char* root, cons
         assert(waitpid(bob_process, &status, WUNTRACED) == bob_process && WIFSTOPPED(status));
     }
 
-    auto queued = post_social_bytes(alice_http, {reinterpret_cast<const char*>(batch), sizeof(batch)});
-    VoucherBatchStatus queued_status;
-    assert(parse_voucher_batch_response(&queued_status, reinterpret_cast<const uint8_t*>(queued.data()),
-                                        queued.size()) == 0 && queued_status == VOUCHER_BATCH_QUEUED);
+    auto queue_offer = [&](uint16_t port) {
+        auto queued = post_social_bytes(port, {reinterpret_cast<const char*>(batch), sizeof(batch)});
+        VoucherBatchStatus status;
+        const auto* bytes = reinterpret_cast<const uint8_t*>(queued.data());
+        assert(parse_voucher_batch_response(&status, bytes, queued.size()) == 0 &&
+               status == VOUCHER_BATCH_QUEUED);
+    };
+    auto outbox_pending = [&] {
+        return voucher_queue_contains(source_dir, 'O', author.pub, packet_hash);
+    };
+    auto wait_for_outbox = [&] {
+        for (int attempt = 0; attempt < 150 && outbox_pending(); ++attempt) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        assert(!outbox_pending());
+    };
+    queue_offer(alice_http);
 
     if (!shared_node) {
         stop_node_process(alice_process);
-        assert(outbox_contains(source_dir, author.pub, packet_hash));
+        assert(outbox_pending());
         alice_process = launch_node(executable, alice_config, alice_http);
         assert(kill(bob_process, SIGCONT) == 0);
     }
@@ -976,11 +989,18 @@ static void check_native_delivery(const char* executable, const char* root, cons
     check_download(bob_http, reader.pub, voucher_hash, ciphertext);
     if (shared_node) {
         check_download(alice_http, author.pub, source_label, ciphertext);
+        assert(post_hash_batch(bob_http, reader, REQUEST_VOUCHER_INBOX_ACK, {&voucher_hash, 1}) ==
+               HASH_BATCH_APPLIED);
+        stop_node_process(bob_process);
+        bob_process = launch_node(executable, bob_config, bob_http);
+
+        // The receipt still rejects re-queuing when the same signed offer returns after restart.
+        queue_offer(bob_http);
+        wait_for_outbox();
+        assert(!voucher_queue_contains(recipient_dir, 'I', reader.pub, packet_hash));
+        assert(!voucher_queue_contains(recipient_dir, 'R', reader.pub, voucher_hash));
     } else {
-        for (int attempt = 0; attempt < 150 && outbox_contains(source_dir, author.pub, packet_hash); ++attempt) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-        assert(!outbox_contains(source_dir, author.pub, packet_hash));
+        wait_for_outbox();
         stop_node_process(alice_process);
     }
     stop_node_process(bob_process);

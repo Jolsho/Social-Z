@@ -443,7 +443,7 @@ AGREED: PERMISSIONS AND VOUCHERS
     A trusted peer can present the signed voucher to its source without the recipient client online.
     The source checks signature, expiry, source peer, and package metadata.
     It allows one active read per voucher.
-    There is no spent-voucher registry.
+    The recipient node remembers acknowledged voucher digests until signed expiry.
     The receiver tracks pending and ready deliveries and reuses verified packages where possible.
     Revocation must survive restart.
     It stops new admission and is checked again before recipient storage commits a transfer.
@@ -484,6 +484,9 @@ AGREED: INCOMING FEED DELIVERY
     The ready pass preserves each feed's delivery order.
     After feed writes succeed, send one signed VOUCHER_INBOX_ACK for the confirmed voucher hashes.
     ACK removes those ready records from the recipient's queue.
+    In the same write it records a receipt for each voucher that can still be offered.
+    A replay of an acknowledged voucher gets SAVED and consumes no queue slot.
+    Storage sweeps expired receipts in bounded passes.
     Package deletion is a separate operation.
     A failed write stops the pass.
     Retry confirmed acknowledgements and keep the staged feed write for retry.
@@ -675,8 +678,8 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    Save a receipt keyed by voucher digest with the feed append before acknowledging the voucher.
-    Use the receipt for replay checks across pages. A deliberate repost uses a fresh voucher.
+    Save a client receipt keyed by voucher digest with the feed append before acknowledging the voucher.
+    Use it to handle a crash before ACK or after a page rollover. A deliberate repost uses a fresh voucher.
     For recipient deletion, save the feed removal before deleting its package copy.
     For sender deletion, cancel unsent offers and active redemptions for the source label.
     A recipient that receives cancellation discards its incomplete file. The final chunk may already have reached it.

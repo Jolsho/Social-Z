@@ -53,6 +53,10 @@ static VoucherOfferStatus save_voucher_offer(
         auto ready = voucher_queue_key('R', voucher.recipient, signed_voucher);
         result = exists(db, ready.data(), ready.size(), txn);
     }
+    if (result == MDB_NOTFOUND) {
+        auto receipt = voucher_receipt_key(voucher.expires_at, voucher.recipient, signed_voucher);
+        result = exists(db, receipt.data(), receipt.size(), txn);
+    }
     if (result != MDB_NOTFOUND) {
         mdb_txn_abort(txn);
         return result == 0 ? VOUCHER_OFFER_SAVED : VOUCHER_OFFER_RETRY;
@@ -109,7 +113,14 @@ int load_admitted_voucher(LMDB* db, const FSVoucherID& id, Voucher& voucher) {
             parse_voucher_submission(&offer, bytes + KEY_SIZE, VOUCHER_SUBMISSION_SIZE) > 0) {
             result = check_offer_permissions(db, txn, offer);
             if (result == 0) {
-                voucher = offer.voucher;
+                HashT digest = hash_voucher(&offer.voucher);
+                auto receipt = voucher_receipt_key(offer.voucher.expires_at, id.recipient, digest);
+                int acknowledged = exists(db, receipt.data(), receipt.size(), txn);
+                if (acknowledged == MDB_NOTFOUND) {
+                    voucher = offer.voucher;
+                } else {
+                    result = acknowledged == 0 ? MDB_NOTFOUND : acknowledged;
+                }
             }
         } else {
             result = MDB_CORRUPTED;

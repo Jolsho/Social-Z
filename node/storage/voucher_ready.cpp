@@ -219,6 +219,30 @@ BlobReply get_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStor
     return {reply ? FS_BLOB_REPLY : FS_BLOB_FAILED, reply};
 }
 
+static int acknowledge_voucher(LMDB* db, MDB_txn* txn, const Key& owner, const HashT& digest, uint64_t now) {
+    auto ready = voucher_queue_key('R', owner, digest);
+    MDB_val key{ready.size(), ready.data()}, value;
+    int status = mdb_get(txn, db->dbi_, &key, &value);
+    if (status != 0) {
+        return status == MDB_NOTFOUND ? 0 : status;
+    }
+
+    Voucher voucher;
+    const auto* bytes = static_cast<const uint8_t*>(value.mv_data);
+    if (value.mv_size != RECORD_SIZE ||
+        unmarshal_voucher(bytes + RECORD_SIZE - VOUCHER_SIZE, VOUCHER_SIZE, &voucher) != VOUCHER_SIZE) {
+        return MDB_CORRUPTED;
+    }
+
+    // Reclaim the ready slot and keep just the receipt key while this voucher can be offered again.
+    status = del(db, ready.data(), ready.size(), txn);
+    if (status == 0 && voucher.expires_at > now) {
+        auto receipt = voucher_receipt_key(voucher.expires_at, owner, digest);
+        status = put(db, receipt.data(), receipt.size(), receipt.data(), 0, txn);
+    }
+    return status;
+}
+
 BlobReply ack_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStore* buffers,
                              const Msg& msg) {
     const Vec* input = msg.data;
@@ -237,16 +261,14 @@ BlobReply ack_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStor
     batch.capacity = PERMISSION_BATCH_MAX_COUNT;
     HashBatchStatus result = HASH_BATCH_REJECTED;
     MDB_txn* txn;
-    if (parse_request(&request, input->b, input->len) == 0 && request.kind == REQUEST_VOUCHER_INBOX_ACK &&
+    time_t now = time(nullptr);
+    if (now >= 0 && parse_request(&request, input->b, input->len) == 0 &&
+        request.kind == REQUEST_VOUCHER_INBOX_ACK &&
         batch.count && accounts.by_key.contains(batch.owner) && valid_hash_batch_request(&request) &&
         mdb_txn_begin(db->env_, nullptr, 0, &txn) == 0) {
         int status = 0;
         for (uint32_t i = 0; i < batch.count && status == 0; ++i) {
-            auto key = voucher_queue_key('R', batch.owner, hashes[i]);
-            status = del(db, key.data(), key.size(), txn);
-            if (status == MDB_NOTFOUND) {
-                status = 0;
-            }
+            status = acknowledge_voucher(db, txn, batch.owner, hashes[i], now);
         }
         if (status != 0) {
             mdb_txn_abort(txn);
@@ -257,4 +279,44 @@ BlobReply ack_ready_vouchers(LMDB* db, const LocalAccounts& accounts, BufferStor
 
     vec_grow_by(reply, marshal_hash_batch_response(reply->b, REQUEST_VOUCHER_INBOX_ACK, result));
     return {FS_BLOB_REPLY, reply};
+}
+
+void expire_voucher_receipts(LMDB* db, uint64_t now) {
+    MDB_txn* txn;
+    if (mdb_txn_begin(db->env_, nullptr, 0, &txn) != 0) {
+        return;
+    }
+
+    MDB_cursor* cursor;
+    int status = mdb_cursor_open(txn, db->dbi_, &cursor);
+    size_t removed = 0;
+    if (status == 0) {
+        uint8_t prefix = VOUCHER_RECEIPT_PREFIX;
+        MDB_val key{1, &prefix}, value;
+        status = mdb_cursor_get(cursor, &key, &value, MDB_SET_RANGE);
+        for (size_t scanned = 0; status == 0 && scanned < 64; ++scanned) {
+            const auto* bytes = static_cast<const uint8_t*>(key.mv_data);
+            if (bytes[0] != prefix) {
+                break;
+            }
+            if (key.mv_size == VoucherReceiptKey{}.size()) {
+                if (read_u64(bytes + 1) > now) {
+                    break;
+                }
+                status = mdb_cursor_del(cursor, 0);
+                if (status != 0) {
+                    break;
+                }
+                ++removed;
+            }
+            status = mdb_cursor_get(cursor, &key, &value, MDB_NEXT);
+        }
+        mdb_cursor_close(cursor);
+    }
+
+    if (removed && (status == 0 || status == MDB_NOTFOUND)) {
+        mdb_txn_commit(txn);
+    } else {
+        mdb_txn_abort(txn);
+    }
 }

@@ -128,7 +128,7 @@ typedef enum HashBatchStatus {
 // APPLIED confirms the whole batch; REJECTED means no changes were applied.
 // Duplicate registrations and revocations of absent hashes are successful no-ops.
 // VOUCHER_INBOX_ACK uses hash_voucher() IDs; absent/expired/already acknowledged IDs are no-ops.
-// The node checks the owner and removes only ready entries, durably, before APPLIED.
+// APPLIED confirms durable ready-entry removal and records live voucher acknowledgments.
 size_t marshal_hash_batch_response(
     uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
 );
