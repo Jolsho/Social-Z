@@ -92,6 +92,19 @@ target_compile_definitions(sz_lifecycle_test PRIVATE
 sz_add_test(client login login.c ${client_sources})
 target_link_libraries(sz_login_test PRIVATE blake3 sodium)
 
+if(TARGET sz_http_actor_test AND TARGET sz_exec)
+    # Reuse the Linux node fixture and its common library without building the renderer.
+    set(node_login_sources ${client_sources})
+    list(FILTER node_login_sources INCLUDE REGEX "^[.][.]/src/")
+    target_sources(sz_http_actor_test PRIVATE
+        ${node_login_sources} node_login.c response_host.c storage_host.c)
+    target_include_directories(sz_http_actor_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR} ../src ../include)
+    target_compile_definitions(sz_http_actor_test PRIVATE SZ_TEST_CLIENT_LOGIN)
+    add_test(NAME client.node_login COMMAND sz_http_actor_test --client-login $<TARGET_FILE:sz_exec>)
+    set_tests_properties(client.node_login PROPERTIES LABELS "client;node" TIMEOUT 15)
+endif()
+
 sz_add_test(client request_lifecycle request_lifecycle.c ${client_sources})
 target_link_libraries(sz_request_lifecycle_test PRIVATE blake3 sodium)
 

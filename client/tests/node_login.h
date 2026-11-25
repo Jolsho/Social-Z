@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 Jolsho
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+#pragma once
+
+#include "sz_common/codec.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef size_t (*TestPostSocial)(
+    uint16_t port, const uint8_t* request, size_t size, uint8_t* reply, size_t capacity
+);
+void check_client_node_login(uint16_t port, const KeyPair* owner, TestPostSocial post_social);
+
+#ifdef __cplusplus
+}
+#endif

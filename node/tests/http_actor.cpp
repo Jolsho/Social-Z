@@ -42,6 +42,10 @@
 #include <thread>
 #include <unistd.h>
 
+#ifdef SZ_TEST_CLIENT_LOGIN
+#include "node_login.h"
+#endif
+
 static int connect_http(uint16_t port, int receive_buffer = 0) {
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     assert(fd >= 0);
@@ -611,6 +615,39 @@ static void stop_node_process(pid_t child) {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+#ifdef SZ_TEST_CLIENT_LOGIN
+static size_t post_login_request(uint16_t port, const uint8_t* request, size_t size,
+                                 uint8_t* reply, size_t capacity) {
+    int fd = connect_http(port);
+    std::string header = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
+    header += std::to_string(size) + "\r\n\r\n";
+    send_request(fd, header);
+    send_request(fd, {reinterpret_cast<const char*>(request), size});
+
+    std::string response = read_response(fd);
+    assert(response.starts_with("HTTP/1.1 200 OK\r\n"));
+    size_t boundary = response.find("\r\n\r\n");
+    assert(boundary != std::string::npos);
+    std::string_view body = std::string_view(response).substr(boundary + 4);
+    assert(body.size() <= capacity);
+    memcpy(reply, body.data(), body.size());
+    return body.size();
+}
+
+static void check_login_process(const char* executable, const char* data_dir, const KeyPair& owner) {
+    auto path = std::filesystem::path(data_dir) / "socialz.conf";
+    std::ofstream config(path);
+    config << "http_port = 0\npeer_port = 0\ndata_dir = " << data_dir << '\n';
+    config.close();
+    assert(config && fs_enroll_account(data_dir, "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
+
+    uint16_t port;
+    pid_t process = launch_node(executable, path, port);
+    check_client_node_login(port, &owner, post_login_request);
+    stop_node_process(process);
+}
+#endif
+
 static void make_test_certificate(const std::filesystem::path& cert_path,
                                   const std::filesystem::path& key_path) {
     EVP_PKEY* key = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", "prime256v1");
@@ -1136,6 +1173,13 @@ int main(int argc, char** argv) {
     assert(mkdtemp(data_dir) && sodium_init() >= 0);
     KeyPair owner{};
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
+#ifdef SZ_TEST_CLIENT_LOGIN
+    if (argc == 3 && std::string_view(argv[1]) == "--client-login") {
+        check_login_process(argv[2], data_dir, owner);
+        std::filesystem::remove_all(data_dir);
+        return 0;
+    }
+#endif
     if (argc == 2) {
         check_executable(argv[1], data_dir, owner);
         check_native_delivery(argv[1], data_dir, owner, false);
