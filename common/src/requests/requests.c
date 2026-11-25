@@ -385,6 +385,21 @@ int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t 
     return 0;
 }
 
+size_t marshal_blob_delete_response(uint8_t out[BLOB_DELETE_RESPONSE_SIZE]) {
+    write_uint(out, 1, 2);
+    write_uint(out + 2, REQUEST_BLOB_DELETE, 2);
+    write_uint(out + 4, 0, 2);
+    return BLOB_DELETE_RESPONSE_SIZE;
+}
+
+int parse_blob_delete_response(const uint8_t* bytes, size_t size) {
+    if (!bytes || size != BLOB_DELETE_RESPONSE_SIZE || read_uint(bytes, 2) != 1 ||
+        read_uint(bytes + 2, 2) != REQUEST_BLOB_DELETE || read_uint(bytes + 4, 2) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 size_t marshal_hash_batch_response(
     uint8_t out[HASH_BATCH_RESPONSE_SIZE], RequestKind kind, HashBatchStatus status
 ) {

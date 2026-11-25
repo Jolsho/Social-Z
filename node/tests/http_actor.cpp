@@ -282,9 +282,16 @@ static void check_upload(uint16_t port, const std::filesystem::path& store, cons
     assert(read_response(post_blob_request(port, erase, 0, "x")).starts_with("HTTP/1.1 400 "));
     check_download(port, owner.pub, label, bytes);
 
-    constexpr std::string_view deleted = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
-    assert(read_response(post_blob_request(port, erase)) == deleted);
-    assert(read_response(post_blob_request(port, erase)) == deleted);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::string deleted = read_response(post_blob_request(port, erase));
+        assert(deleted.starts_with("HTTP/1.1 200 OK\r\n"));
+        size_t body = deleted.find("\r\n\r\n");
+        assert(body != std::string::npos);
+        body += 4;
+        assert(parse_blob_delete_response(
+            reinterpret_cast<const uint8_t*>(deleted.data() + body), deleted.size() - body
+        ) == 0);
+    }
     auto missing = get_blob(port, owner.pub, label);
     assert(missing.size() == BLOB_GET_RESPONSE_SIZE);
     BlobGetStatus get_status;

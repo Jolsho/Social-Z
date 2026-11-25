@@ -53,7 +53,6 @@ int inbox_submit(
     InboxSubmitCallback ready, void* context, ContextID* id
 );
 
-int inbox_send_request(struct Client* cli, ContextID id);
 int inbox_page_handle_response(
     struct Client* cli, ContextID id, uint8_t* bytes, uint64_t size, uint64_t* consumed
 );

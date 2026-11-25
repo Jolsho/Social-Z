@@ -65,6 +65,7 @@ AGREED: REQUESTS AND BLOB AUTHORITY
     Verify the exact length and signed hash before storage; discard staging on rejection/interruption.
     Reply is version:u16, kind:u16, status:u16; status is STORED=0 or REJECTED=1.
     STORED confirms storage, while request_end only completes the outgoing body.
+    A successful DELETE replies with version:u16=1, kind:u16=BLOB_DELETE, status:u16=0, even if the label was already absent.
     An absent GET returns version:u16=1, kind:u16=BLOB_GET, status:u16=NOT_FOUND(1).
     The shared protocol and client also support PENDING(2) for an in-progress fetch.
     The node currently returns NOT_FOUND on a miss.
@@ -686,7 +687,8 @@ OPEN WORK AND DECISIONS
 
 
 NEXT: STORAGE AND DELETION PER POST
-    For recipient deletion, save the feed removal before deleting its package copy.
+    Delete the recipient's package copy by its per-post label.
+    On a confirmed remote NOT_FOUND when opening the post, remove the stale feed entry and save the page.
 
 
 VALIDATION AND REFERENCES

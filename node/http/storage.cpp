@@ -95,19 +95,14 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         connection.response = http_response::NOT_FOUND;
         return;
     }
-    if (connection.blob.kind == REQUEST_BLOB_DELETE) {
-        if (msg.code == FS_BLOB_REPLY && !msg.data) {
-            connection.response = http_response::NO_CONTENT;
-        } else {
-            connection.response =
-                msg.code == FS_BLOB_DENIED ? http_response::FORBIDDEN : http_response::FAILED;
-        }
-        return;
-    }
 
-    bool get = connection.blob.kind == REQUEST_BLOB_GET;
+    RequestKind kind = connection.blob.kind;
+    bool get = kind == REQUEST_BLOB_GET;
+    bool deleting = kind == REQUEST_BLOB_DELETE;
     size_t metadata_size = get ? BLOB_GET_RESPONSE_SIZE : BLOB_PUT_RESPONSE_SIZE;
-    if (connection.blob.kind == REQUEST_ACCOUNT) {
+    if (deleting) {
+        metadata_size = BLOB_DELETE_RESPONSE_SIZE;
+    } else if (kind == REQUEST_ACCOUNT) {
         metadata_size = ACCOUNT_RESPONSE_SIZE;
     } else if (connection.blob.kind == REQUEST_QUEUE_VOUCHERS) {
         metadata_size = VOUCHER_BATCH_RESPONSE_SIZE;
@@ -117,7 +112,6 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         metadata_size = HASH_BATCH_RESPONSE_SIZE;
     }
     uint64_t length = metadata_size;
-    RequestKind kind = connection.blob.kind;
     bool inbox_page = kind == REQUEST_INBOX_GET || kind == REQUEST_VOUCHER_INBOX_GET;
     if (inbox_page) {
         InboxResponse inbox;
@@ -139,6 +133,12 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         }
         length = BLOB_GET_HEADER_SIZE + size;
         metadata_size = 0; // The shared GET header stays in the first FS chunk.
+    } else if (deleting) {
+        if (msg.code != FS_BLOB_REPLY || msg.data) {
+            connection.response =
+                msg.code == FS_BLOB_DENIED ? http_response::FORBIDDEN : http_response::FAILED;
+            return;
+        }
     } else if (msg.code != FS_BLOB_REPLY || !msg.data || msg.data->len != metadata_size) {
         connection.response = http_response::FAILED;
         return;
@@ -153,7 +153,9 @@ static void prepare_blob_response(HttpConnection& connection, Msg& msg, bool dow
         return;
     }
 
-    if (metadata_size) {
+    if (deleting) {
+        marshal_blob_delete_response(reinterpret_cast<uint8_t*>(bytes.data() + header));
+    } else if (metadata_size) {
         memcpy(bytes.data() + header, msg.data->b, metadata_size);
     }
     connection.response = {bytes.data(), static_cast<size_t>(header) + metadata_size};

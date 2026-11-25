@@ -43,11 +43,6 @@ CleanupResult inbox_page_cleanup(struct Client* cli, ContextID id) {
     return CLEANUP_DONE;
 }
 
-int inbox_send_request(struct Client* cli, ContextID id) {
-    networker_stop_sending(&cli->net, id);
-    return context_send_request(&cli->net, id);
-}
-
 int inbox_get_page(
     struct Client* cli, uint64_t before_block_id, uint32_t byte_limit,
     InboxPageCallback ready, void* context, ContextID* id

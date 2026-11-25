@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: LGPL-3.0-or-later
  */
 
+#include "client.h"
 #include "networking/dispatch.h"
+#include "networking/context.h"
+#include "blob/blob_delete.h"
 #include "blob/blob_get.h"
 #include "package/package_load.h"
 #include "blob/blob_put.h"
@@ -21,7 +24,17 @@
 #include "inbox/voucher_recovery.h"
 #include "feed/feed_post_save.h"
 
+static int send_buffered_request(struct Client* cli, ContextID id) {
+    networker_stop_sending(&cli->net, id);
+    return context_send_request(&cli->net, id);
+}
+
 const HandlerEntry handlers[HANDLER_ID_CAP] = {
+    [HANDLER_ID_BLOB_DELETE] = {
+        .parse_response = blob_delete_handle_response,
+        .cleanup = blob_delete_cleanup,
+        .sender = send_buffered_request,
+    },
     [HANDLER_ID_VOUCHER_RECOVERY] = {
         .parse_response = voucher_recovery_response,
         .cleanup = voucher_recovery_cleanup,
@@ -30,12 +43,12 @@ const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_INBOX_SUBMIT] = {
         .parse_response = inbox_submit_handle_response,
         .cleanup = inbox_submit_cleanup,
-        .sender = inbox_send_request,
+        .sender = send_buffered_request,
     },
     [HANDLER_ID_VOUCHER_ACK] = {
         .parse_response = voucher_ack_handle_response,
         .cleanup = voucher_ack_cleanup,
-        .sender = inbox_send_request,
+        .sender = send_buffered_request,
     },
     [HANDLER_ID_FEED_POST] = {
         .parse_response = feed_post_handle_response,
@@ -45,12 +58,12 @@ const HandlerEntry handlers[HANDLER_ID_CAP] = {
     [HANDLER_ID_VOUCHER_PAGE] = {
         .parse_response = voucher_page_handle_response,
         .cleanup = voucher_page_cleanup,
-        .sender = inbox_send_request,
+        .sender = send_buffered_request,
     },
     [HANDLER_ID_INBOX_PAGE] = {
         .parse_response = inbox_page_handle_response,
         .cleanup = inbox_page_cleanup,
-        .sender = inbox_send_request,
+        .sender = send_buffered_request,
     },
     [HANDLER_ID_VOUCHER_QUEUE] = {
         .parse_response = vouchers_queue_handle_response,

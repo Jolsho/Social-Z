@@ -55,7 +55,7 @@ set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_ex
     ../src/feed/feed.c ../src/feed/feed_page.c ../src/feed/feed_create.c
     ../src/feed/feed_directory.c ../src/feed/feed_directory_requests.c
     ../src/account/account_put.c ../src/account/login.c
-    ../src/blob/blob_get.c ../src/blob/blob_put.c ../src/feed/post_publish.c
+    ../src/blob/blob_get.c ../src/blob/blob_put.c ../src/blob/blob_delete.c ../src/feed/post_publish.c
     ../src/networking/dispatch.c
     ../src/package/package_load.c ../src/crypto/encrypted_blob_reader.c
     ../src/blob/encrypted_blob_load.c ../src/feed/feed_page_requests.c ../src/feed/feed_page_codec.c
@@ -100,6 +100,9 @@ target_link_libraries(sz_blob_get_test PRIVATE blake3 sodium)
 
 sz_add_test(client blob_put blob_put.c ${client_sources})
 target_link_libraries(sz_blob_put_test PRIVATE blake3 sodium)
+
+sz_add_test(client blob_delete blob_delete.c ${client_sources})
+target_link_libraries(sz_blob_delete_test PRIVATE blake3 sodium)
 
 sz_add_test(client account_put account_put.c ${client_sources})
 target_link_libraries(sz_account_put_test PRIVATE blake3 sodium)

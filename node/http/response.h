@@ -12,8 +12,6 @@ namespace http_response {
 
 inline constexpr std::string_view OK =
     "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\nok\n";
-inline constexpr std::string_view NO_CONTENT =
-    "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n";
 inline constexpr std::string_view NOT_FOUND =
     "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 inline constexpr std::string_view BAD_REQUEST =

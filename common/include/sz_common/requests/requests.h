@@ -29,6 +29,7 @@ extern "C" {
 #define BLOB_DELETE_REQUEST_SIZE (BLOB_GET_REQUEST_SIZE + SIGNATURE_SIZE)
 #define BLOB_PUT_REQUEST_SIZE (BLOB_DELETE_REQUEST_SIZE + HASH_SIZE + 8)
 #define BLOB_PUT_RESPONSE_SIZE 6
+#define BLOB_DELETE_RESPONSE_SIZE 6
 #define BLOB_GET_RESPONSE_SIZE 6
 #define BLOB_GET_HEADER_SIZE (BLOB_GET_RESPONSE_SIZE + HASH_SIZE + 8)
 #define HASH_BATCH_RESPONSE_SIZE 6
@@ -118,6 +119,11 @@ int parse_blob_get_header(HashT* hash, uint64_t* size, const uint8_t* bytes, siz
 size_t marshal_blob_put_response(uint8_t out[BLOB_PUT_RESPONSE_SIZE], BlobPutStatus status);
 // Reject unknown status, prefix, truncation, or trailing bytes; leave status unchanged on error.
 int parse_blob_put_response(BlobPutStatus* status, const uint8_t* bytes, size_t size);
+
+// Reply: version:u16=1, kind:u16=BLOB_DELETE, status:u16=0, all big-endian.
+// Confirms the owner-scoped label is absent, including a retry after an earlier deletion.
+size_t marshal_blob_delete_response(uint8_t out[BLOB_DELETE_RESPONSE_SIZE]);
+int parse_blob_delete_response(const uint8_t* bytes, size_t size);
 
 typedef enum HashBatchStatus {
     HASH_BATCH_APPLIED = 0,
