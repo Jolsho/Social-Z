@@ -697,7 +697,8 @@ VALIDATION AND REFERENCES
     The client reply test covers two replies for one feed, re-fetch deduplication, and expiry during the recipient-list fetch.
     These checks cover the node paths and client operations separately.
     A headless host test logs the C client into a running node through /social.
-    The package and delivery workflows still need the same end-to-end coverage.
+    It also verifies opening a stored post and reading the package again from the local cache.
+    Publication, delivery, and deletion still need end-to-end client coverage.
 
     Startup and config: node/main.cpp:63 and Docs/node/README.md.
     TLS and static file sending: node/http/server.cpp:217 and node/http/transport.cpp:72.

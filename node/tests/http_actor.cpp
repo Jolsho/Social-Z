@@ -42,7 +42,7 @@
 #include <thread>
 #include <unistd.h>
 
-#ifdef SZ_TEST_CLIENT_LOGIN
+#ifdef SZ_TEST_CLIENT
 #include "node_login.h"
 #endif
 
@@ -615,9 +615,9 @@ static void stop_node_process(pid_t child) {
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
-#ifdef SZ_TEST_CLIENT_LOGIN
-static size_t post_login_request(uint16_t port, const uint8_t* request, size_t size,
-                                 uint8_t* reply, size_t capacity) {
+#ifdef SZ_TEST_CLIENT
+static size_t post_client_request(uint16_t port, const uint8_t* request, size_t size,
+                                  uint8_t* reply, size_t capacity) {
     int fd = connect_http(port);
     std::string header = "POST /social HTTP/1.1\r\nHost: localhost\r\nContent-Length: ";
     header += std::to_string(size) + "\r\n\r\n";
@@ -634,17 +634,29 @@ static size_t post_login_request(uint16_t port, const uint8_t* request, size_t s
     return body.size();
 }
 
-static void check_login_process(const char* executable, const char* data_dir, const KeyPair& owner) {
+static void check_client_process(
+    const char* executable, const char* data_dir, const KeyPair& owner, bool package
+) {
     auto path = std::filesystem::path(data_dir) / "socialz.conf";
     std::ofstream config(path);
     config << "http_port = 0\npeer_port = 0\ndata_dir = " << data_dir << '\n';
     config.close();
     assert(config && fs_enroll_account(data_dir, "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
 
+    int cache_directory = -1;
+    if (package) {
+        auto cache = std::filesystem::path(data_dir) / "client-cache";
+        assert(std::filesystem::create_directory(cache));
+        cache_directory = open(cache.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        assert(cache_directory >= 0);
+    }
     uint16_t port;
     pid_t process = launch_node(executable, path, port);
-    check_client_node_login(port, &owner, post_login_request);
+    check_client_node(port, &owner, post_client_request, cache_directory);
     stop_node_process(process);
+    if (cache_directory >= 0) {
+        assert(close(cache_directory) == 0);
+    }
 }
 #endif
 
@@ -1173,9 +1185,10 @@ int main(int argc, char** argv) {
     assert(mkdtemp(data_dir) && sodium_init() >= 0);
     KeyPair owner{};
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
-#ifdef SZ_TEST_CLIENT_LOGIN
-    if (argc == 3 && std::string_view(argv[1]) == "--client-login") {
-        check_login_process(argv[2], data_dir, owner);
+#ifdef SZ_TEST_CLIENT
+    std::string_view mode = argc == 3 ? argv[1] : "";
+    if (mode == "--client-login" || mode == "--client-package") {
+        check_client_process(argv[2], data_dir, owner, mode == "--client-package");
         std::filesystem::remove_all(data_dir);
         return 0;
     }

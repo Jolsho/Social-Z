@@ -54,6 +54,8 @@ Wrong passwords and identity mismatches preserve pre-existing output values.
 The native node executable test covers enrollment and account lookup, plus inbox and voucher delivery between two Linux node processes.
 The `client.node_login` test runs in the same Linux build.
 It uses a test host to send real client requests to `/social` and verifies login and feed-directory loading.
+The `client.node_package` test also loads a feed page and opens a package.
+It verifies the payload after a download and on reopening from a temporary file cache.
 
 The owner-update test checks exact wire bytes and independent signature and locator preimages.
 It rejects truncated or trailing data, unknown identifiers, and revision overflow.
