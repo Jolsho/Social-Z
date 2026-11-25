@@ -40,7 +40,7 @@ set(client_sources ../src/contacts/pending_contacts.c ../src/contacts/contact_ex
     ../src/inbox/inbox.c ../src/inbox/inbox_requests.c ../src/inbox/inbox_submit.c ../src/inbox/inbox_reply_pass.c
     ../../common/src/codec/inbox.c ../../common/src/requests/inbox.c
     ../src/feed/voucher_queue.c ../src/feed/voucher.c ../src/feed/voucher_receive.c
-    ../src/feed/feed_post_save.c
+    ../src/feed/feed_post_save.c ../src/feed/post_open.c
     ../../common/src/requests/voucher_batch.c
     ../src/feed/recipient_page.c ../src/feed/recipient_page_requests.c
     ../src/feed/recipient_save.c ../src/feed/invitation.c ../../common/src/codec/invitation.c

@@ -4,12 +4,17 @@
  */
 
 #include "client.h"
+#include "blob/blob_delete.h"
+#include "feed/feed_page_codec.h"
+#include "feed/feed_page_requests.h"
+#include "feed/post_open.h"
 #include "networking/context.h"
 #include "sz_client/limits.h"
 #include "package/package_load.h"
 #include "networking/dispatch.h"
 #include "package/package_codec.h"
 #include "crypto/encrypted_blob.h"
+#include "sz_common/crypto.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -23,8 +28,9 @@ typedef struct TestFile {
 
 static struct {
     TestFile files[FS_SESSION_CAP], cached;
-    HashT hash;
+    HashT hash, get_label;
     FileCall pending, fail;
+    StorageResult failure;
     StorageID id;
     Buffer* buffer;
     uint8_t* reply;
@@ -33,6 +39,12 @@ static struct {
     size_t read_bytes, reads;
     size_t requests, pauses, resumes, aborts, commits;
     bool paused, reject_close, reject_begin, short_read;
+    RequestKind request_kind;
+    BlobRequest page_put;
+    ContextID awaiting_put_reply;
+    uint8_t upload[FEED_PAGE_HEADER_SIZE + 2 * POST_SIZE +
+                   ENCRYPTED_BLOB_HEADER_SIZE + ENCRYPTED_CHUNK_OVERHEAD];
+    size_t uploaded;
 } host;
 
 static StorageID output;
@@ -112,20 +124,48 @@ int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
     (void)id;
     host.requests++;
+    host.request_kind = 0;
     return host.reject_begin ? CLIENT_ERR : CLIENT_OK;
 }
 
 int request_write(struct Client* cli, ContextID id, Buffer* buffer) {
-    Request request;
-    assert(parse_request(&request, buffer->b, buffer->size) == 0);
-    assert(request.kind == REQUEST_BLOB_GET);
-    assert(hash_is_equal(&request.data.blob.label, &package_label));
+    if (host.request_kind == REQUEST_BLOB_PUT) {
+        assert(buffer->size <= sizeof(host.upload) - host.uploaded);
+        memcpy(host.upload + host.uploaded, buffer->b, buffer->size);
+        host.uploaded += buffer->size;
+    } else {
+        Request request;
+        assert(parse_request(&request, buffer->b, buffer->size) == 0);
+        host.request_kind = request.kind;
+        if (request.kind == REQUEST_BLOB_GET) {
+            assert(hash_is_equal(&request.data.blob.label, &host.get_label));
+        } else {
+            assert(verify_blob_request_signature(&request));
+            assert(memcmp(request.data.blob.owner.b, cli->keys.pub.b, KEY_SIZE) == 0);
+            if (request.kind == REQUEST_BLOB_DELETE) {
+                assert(hash_is_equal(&request.data.blob.label, &package_label));
+            } else {
+                assert(request.kind == REQUEST_BLOB_PUT);
+                host.page_put = request.data.blob;
+                host.uploaded = 0;
+            }
+        }
+    }
     client_return_buffer(cli, buffer);
     return CLIENT_OK;
 }
 
 int request_end(struct Client* cli, ContextID id) {
-    if (host.reply) {
+    if (host.request_kind == REQUEST_BLOB_PUT) {
+        assert(host.uploaded == host.page_put.ciphertext_size);
+        host.awaiting_put_reply = id;
+    } else if (host.request_kind == REQUEST_BLOB_DELETE) {
+        uint8_t reply[BLOB_DELETE_RESPONSE_SIZE];
+        marshal_blob_delete_response(reply);
+        uint64_t consumed;
+        assert(client_parse_response(cli, id, reply, sizeof(reply), &consumed) == CLIENT_PARSE_DONE);
+        assert(consumed == sizeof(reply));
+    } else if (host.reply) {
         uint64_t consumed;
         int parsed = client_parse_response(cli, id, host.reply, host.reply_size, &consumed);
         assert(parsed == CLIENT_PARSE_DONE || parsed == CLIENT_NOT_FOUND || parsed == CLIENT_PENDING);
@@ -159,7 +199,7 @@ static void complete(struct Client* cli) {
     StorageID id = host.id;
     Buffer* buffer = host.buffer;
     TestFile* file = &host.files[id];
-    StorageResult status = host.fail == call ? STORAGE_ERROR : STORAGE_OK;
+    StorageResult status = host.fail == call ? host.failure : STORAGE_OK;
     assert(call != FILE_NONE);
     host.pending = FILE_NONE;
     host.buffer = NULL;
@@ -229,6 +269,8 @@ static void drain(struct Client* cli) {
 
 static struct Client* setup(uint64_t budget) {
     memset(&host, 0, sizeof(host));
+    host.get_label = package_label;
+    host.failure = STORAGE_ERROR;
     output = completions = 0;
     downloaded = (PackageFile){0};
     struct Client* cli = init_client(budget);
@@ -913,6 +955,133 @@ static void pending_then_stored(void) {
     destroy(cli);
 }
 
+static void post_opened(struct Client* cli, StorageID file, StorageResult status, void* context) {
+    (void)cli;
+    const PostOpen* operation = context;
+    assert(!operation->request);
+    completions++;
+    output = file;
+    result = status;
+}
+
+static void package_deleted(struct Client* cli, ContextID id, int status, void* context) {
+    (void)cli;
+    (void)id;
+    assert(status == CLIENT_PARSE_DONE);
+    *(bool*)context = true;
+}
+
+static void removed_post_lookup(void) {
+    struct Client* cli = setup(1024);
+    assert(new_keypair(&cli->keys) == 0);
+    cli->logged_in = true;
+    cli->account.data_key = (Key){{4}};
+
+    const HashT feed_id = {{7}}, retained_label = {{0x5b}};
+    Key package_key = {{13}};
+    HashT hash;
+    size_t size;
+    uint8_t* ciphertext_bytes = ciphertext(&package_key, 87, &size, &hash);
+    FeedDirectory directory = {.entries = malloc(sizeof(FeedDirectoryEntry)), .size = 1};
+    assert(directory.entries);
+    directory.entries[0] = (FeedDirectoryEntry){
+        .id = feed_id, .first_page_number = 7, .current_page_number = 8,
+    };
+    assert(feed_collection_load(&cli->feeds, &directory) == FEED_DIRECTORY_OK);
+    Feed* feed = &cli->feeds.items[0];
+    FeedPage page = {0};
+    assert(feed_page_init(&page, 7) == FEED_PAGE_OK);
+    page.next_post_number = 41;
+    uint8_t post[POST_SIZE] = {0};
+    memcpy(post + POST_PACKAGE_HASH_OFFSET, hash.b, HASH_SIZE);
+    memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
+    memcpy(post + POST_PACKAGE_LABEL_OFFSET, package_label.b, HASH_SIZE);
+    assert(feed_page_append_new_post(&page, post) == FEED_PAGE_OK);
+    memcpy(post + POST_PACKAGE_LABEL_OFFSET, retained_label.b, HASH_SIZE);
+    assert(feed_page_append_new_post(&page, post) == FEED_PAGE_OK);
+    assert(feed_store_page(feed, &page) == FEED_PAGE_OK);
+
+    PostOpen operation = {0};
+    host.fail = FILE_OPEN;
+    host.failure = STORAGE_NOT_FOUND;
+    assert(post_open(cli, &operation, &feed_id, 7, 41, &downloaded, post_opened, &operation) == CLIENT_OK);
+    drain(cli);
+    assert(completions == 1 && result == STORAGE_ERROR && !host.requests);
+    assert(feed_find_page(feed, 7)->size == 2);
+    host.fail = FILE_NONE;
+
+    uint8_t unavailable[BLOB_GET_RESPONSE_SIZE];
+    marshal_blob_get_response(unavailable, BLOB_GET_PENDING);
+    host.reply = unavailable;
+    host.reply_size = sizeof(unavailable);
+    assert(post_open(cli, &operation, &feed_id, 7, 41, &downloaded, post_opened, &operation) == CLIENT_OK);
+    drain(cli);
+    assert(completions == 2 && result == STORAGE_PENDING && !host.uploaded);
+    assert(feed_find_page(feed, 7)->size == 2);
+
+    bool deleted = false;
+    ContextID id;
+    assert(blob_delete(cli, &package_label, package_deleted, &deleted, &id) == CLIENT_OK);
+    client_poll(cli);
+    assert(deleted);
+    marshal_blob_get_response(unavailable, BLOB_GET_NOT_FOUND);
+
+    for (int attempt = 0; attempt < 2; attempt++) {
+        assert(post_open(cli, &operation, &feed_id, 7, 41, &downloaded, post_opened, &operation)
+               == CLIENT_OK);
+        drain(cli);
+        for (size_t turns = 0; !host.awaiting_put_reply; turns++) {
+            assert(turns < 10);
+            client_poll(cli);
+        }
+        assert(host.awaiting_put_reply == operation.request);
+        assert(feed_find_page(feed, 7)->size == 2 && completions == (size_t)(2 + attempt));
+
+        HashT page_label;
+        feed_page_label(&page_label, &feed_id, 7);
+        assert(hash_is_equal(&host.page_put.label, &page_label));
+        uint8_t reply[BLOB_PUT_RESPONSE_SIZE];
+        marshal_blob_put_response(reply, attempt ? BLOB_PUT_STORED : BLOB_PUT_REJECTED);
+        uint64_t consumed;
+        assert(client_parse_response(cli, operation.request, reply, sizeof(reply), &consumed)
+               == (attempt ? CLIENT_PARSE_DONE : CLIENT_ERR));
+        host.awaiting_put_reply = 0;
+        assert(result == (attempt ? STORAGE_NOT_FOUND : STORAGE_ERROR) && !output);
+    }
+
+    // Both the live replacement and the encrypted upload contain only the surviving entry.
+    const FeedPage* saved = feed_find_page(feed, 7);
+    assert(saved->size == 1 && saved->next_post_number == 43 && post_get_number(saved->posts) == 42);
+    assert(feed->current_page_number == 8);
+    BlobCrypt crypt = {0};
+    assert(decrypt_blob_header(&crypt, host.upload, ENCRYPTED_BLOB_HEADER_SIZE, &cli->account.data_key) == 0);
+    uint32_t chunk_size = (uint32_t)(host.uploaded - ENCRYPTED_BLOB_HEADER_SIZE);
+    Buffer plaintext = {host.upload + ENCRYPTED_BLOB_HEADER_SIZE, chunk_size, chunk_size};
+    assert(decrypt_blob_chunk(&crypt, &plaintext, true) == 0);
+    assert(parse_feed_page(&page, plaintext.b, plaintext.size, &feed_id) == FEED_PAGE_OK);
+    assert(page.size == 1 && page.page_number == 7 && page.next_post_number == 43);
+    assert(memcmp(page.posts, saved->posts, POST_SIZE) == 0);
+    feed_page_destroy(&page);
+    assert(post_open(cli, &operation, &feed_id, 7, 41, &downloaded, post_opened, &operation)
+           == CLIENT_NOT_FOUND);
+
+    host.get_label = retained_label;
+    host.reply_size = BLOB_GET_HEADER_SIZE + size;
+    host.reply = malloc(host.reply_size);
+    assert(host.reply);
+    marshal_blob_get_header(host.reply, &hash, size);
+    memcpy(host.reply + BLOB_GET_HEADER_SIZE, ciphertext_bytes, size);
+    assert(post_open(cli, &operation, &feed_id, 7, 42, &downloaded, post_opened, &operation) == CLIENT_OK);
+    drain(cli);
+    assert(completions == 5 && result == STORAGE_OK && output == downloaded.file);
+    assert(downloaded.blob_count == 1 && downloaded.created_at == 42);
+    package_file_close(cli, &downloaded, ready, NULL);
+    drain(cli);
+    free(ciphertext_bytes);
+    free(host.reply);
+    destroy(cli);
+}
+
 int main(void) {
     download(false);
     download(true);
@@ -920,6 +1089,7 @@ int main(void) {
     unavailable_package(BLOB_GET_NOT_FOUND);
     unavailable_package(BLOB_GET_PENDING);
     pending_then_stored();
+    removed_post_lookup();
     lost_cache_and_immediate_reply();
     package_access(true, 0);
     package_access(false, 0);

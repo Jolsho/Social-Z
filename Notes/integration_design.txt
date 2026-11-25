@@ -152,6 +152,8 @@ AGREED: FEEDS AND PACKAGES
     Save references before their content, preserving feed IDs and package hashes across restart.
     In-memory retry state is optional; no durable client operation log or finalize protocol is planned.
     Repair dangling references later on explicit unavailability, not temporary transport failures.
+    Delete a recipient's package copy by its per-post label.
+    When opening a post gets a confirmed node miss, save the page without that entry before updating the live feed.
     Each page contains packed fixed-size post metadata.
     A feed entry stores the originator, package hash, package key, post number, and package label, using 136 bytes.
     Creation time and blob count belong to the package header and become available when it is loaded.
@@ -684,11 +686,6 @@ OPEN WORK AND DECISIONS
     Wire the manual invite acceptance action and inbox and ready-voucher polling into the host.
     Decide how navigation loads missing feed pages, and finish recipient-page rollover and lookup indexes.
     Define user-facing registration, username policy, account recovery, and the first package blob's text and attachment format.
-
-
-NEXT: STORAGE AND DELETION PER POST
-    Delete the recipient's package copy by its per-post label.
-    On a confirmed remote NOT_FOUND when opening the post, remove the stale feed entry and save the page.
 
 
 VALIDATION AND REFERENCES

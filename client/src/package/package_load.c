@@ -112,7 +112,8 @@ static void package_file_ready_callback(struct Client* cli, StorageID id, void* 
         }
     }
     if (session->result != STORAGE_OK) {
-        load->result = session->result;
+        // Only a parsed node reply can confirm the package is absent.
+        load->result = session->result == STORAGE_NOT_FOUND ? STORAGE_ERROR : session->result;
         if (session->state == FS_FINISHED) {
             finish_package_load(cli, id, load);
         } else {
