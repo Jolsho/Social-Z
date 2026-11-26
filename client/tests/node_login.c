@@ -5,6 +5,7 @@
 
 #include "node_login.h"
 #include "account/account.h"
+#include "blob/blob_delete.h"
 #include "blob/blob_put.h"
 #include "client.h"
 #include "feed/feed_directory_requests.h"
@@ -21,10 +22,12 @@ static struct {
     uint8_t body[1024];
     size_t size;
     bool ended;
+    bool expect_missing;
 } host;
 
 static uint8_t post_payload[] = "A package stored on the node.";
 static const uint64_t post_page = 3;
+static const HashT package_labels[] = {{{31}}, {{32}}};
 
 int request_begin(struct Client* cli, ContextID id) {
     (void)cli;
@@ -81,6 +84,8 @@ static size_t drive(struct Client* cli, uint16_t port, TestPostSocial post_socia
         ContextID id = host.id;
         host.id = 0;
         requests++;
+        int terminal = host.expect_missing ? CLIENT_NOT_FOUND : CLIENT_PARSE_DONE;
+        host.expect_missing = false;
 
         // Deliver only the HTTP body, in slices borrowed by the client parser.
         assert(size && size <= sizeof(reply));
@@ -90,18 +95,17 @@ static size_t drive(struct Client* cli, uint16_t port, TestPostSocial post_socia
             int result = client_parse_response(cli, id, reply + offset, take, &consumed);
             assert(consumed == take);
             offset += take;
-            assert(result == (offset < size ? CLIENT_OK : CLIENT_PARSE_DONE));
+            assert(result == (offset < size ? CLIENT_OK : terminal));
         }
     }
     assert(0 && "client did not finish the test requests");
     return 0;
 }
 
-static void store_post(
-    struct Client* cli, const HashT* feed_id, uint16_t port, TestPostSocial post_social
+static void store_posts(
+    struct Client* cli, const HashT* feed_id, size_t count, uint16_t port, TestPostSocial post_social
 ) {
     const Key package_key = {{23}};
-    const HashT label = {{31}};
     PackageBlob blob = {.size = sizeof(post_payload) - 1, .bytes = post_payload};
     Package package = {.created_at = 42, .blobs = &blob, .blob_count = 1, .size = blob.size};
     PackageMarshaler marshal = {0};
@@ -113,17 +117,20 @@ static void store_post(
     HashT hash;
     ContextID id;
     assert(blob_encrypt_in_place(&ciphertext, &package_key, &hash) == CLIENT_OK);
-    assert(blob_put(cli, &label, ciphertext.b, ciphertext.size, &hash, &id) == CLIENT_OK);
-    assert(drive(cli, port, post_social) == 1);
 
     uint8_t post[POST_SIZE] = {0};
     memcpy(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE);
     memcpy(post + POST_PACKAGE_HASH_OFFSET, hash.b, HASH_SIZE);
     memcpy(post + POST_PACKAGE_KEY_OFFSET, package_key.b, KEY_SIZE);
-    memcpy(post + POST_PACKAGE_LABEL_OFFSET, label.b, HASH_SIZE);
     FeedPage page = {0};
     assert(feed_page_init(&page, post_page) == FEED_PAGE_OK);
-    assert(feed_page_append_new_post(&page, post) == FEED_PAGE_OK);
+    for (size_t i = 0; i < count; i++) {
+        const HashT* label = &package_labels[i];
+        assert(blob_put(cli, label, ciphertext.b, ciphertext.size, &hash, &id) == CLIENT_OK);
+        assert(drive(cli, port, post_social) == 1);
+        memcpy(post + POST_PACKAGE_LABEL_OFFSET, label->b, HASH_SIZE);
+        assert(feed_page_append_new_post(&page, post) == FEED_PAGE_OK);
+    }
     assert(feed_page_put(cli, feed_id, &page, &id) == CLIENT_OK);
     assert(drive(cli, port, post_social) == 1);
     feed_page_destroy(&page);
@@ -140,43 +147,100 @@ static void package_file_ready(struct Client* cli, StorageID file, void* context
     post_opened(cli, file, cli->fs.sessions[file].result, context);
 }
 
-static void check_post(
-    struct Client* cli, const HashT* feed_id, uint16_t port, TestPostSocial post_social
+static void read_post(
+    struct Client* cli, const HashT* feed_id, uint64_t number, size_t requests,
+    uint16_t port, TestPostSocial post_social
 ) {
-    Feed* feed = feed_collection_find(&cli->feeds, feed_id);
+    PostOpen open = {0};
+    PackageFile package = {0};
+    bool completed = false;
+    assert(post_open(
+        cli, &open, feed_id, post_page, number, &package, post_opened, &completed
+    ) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == requests && completed);
+    assert(package.blob_count == 1 && package.created_at == 42);
+    assert(package.blobs[0].size == sizeof(post_payload) - 1);
+
+    uint8_t bytes[sizeof(post_payload) - 1];
+    Buffer payload = {bytes, sizeof(bytes), sizeof(bytes)};
+    completed = false;
+    assert(package_file_read(
+        cli, &package, 0, 0, &payload, package_file_ready, &completed
+    ) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == 0 && completed);
+    assert(payload.size == sizeof(bytes) && memcmp(payload.b, post_payload, sizeof(bytes)) == 0);
+
+    completed = false;
+    package_file_close(cli, &package, package_file_ready, &completed);
+    assert(drive(cli, port, post_social) == 0 && completed);
+}
+
+static void package_deleted(struct Client* cli, ContextID id, int result, void* context) {
+    (void)cli;
+    (void)id;
+    bool* completed = context;
+    assert(result == CLIENT_PARSE_DONE && !*completed);
+    *completed = true;
+}
+
+static void post_missing(struct Client* cli, StorageID file, StorageResult result, void* context) {
+    (void)cli;
+    bool* completed = context;
+    assert(!file && result == STORAGE_NOT_FOUND && !*completed);
+    *completed = true;
+}
+
+static void check_post_deletion(
+    struct Client* cli, Feed* feed, uint16_t port, TestPostSocial post_social
+) {
+    const FeedPage* page = feed_find_page(feed, post_page);
+    assert(page && page->size == 2);
+
+    HashT deleted_label, first_hash, second_hash;
+    post_get_package_label(page->posts, &deleted_label);
+    post_get_package_hash(page->posts, &first_hash);
+    post_get_package_hash(page->posts + POST_SIZE, &second_hash);
+    assert(hash_is_equal(&first_hash, &second_hash));
+
+    bool completed = false;
     ContextID id;
-    assert(feed && feed_page_get(
-        cli, &cli->keys.pub, &cli->account.data_key, post_page, feed, &id
+    assert(blob_delete(cli, &deleted_label, package_deleted, &completed, &id) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == 1 && completed);
+    assert(page->size == 2);
+
+    // No package has been opened yet, so this lookup must reach the node.
+    PostOpen open = {0};
+    PackageFile package = {0};
+    completed = false;
+    host.expect_missing = true;
+    assert(post_open(
+        cli, &open, &feed->id, post_page, 0, &package, post_missing, &completed
+    ) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == 2 && completed); // Missing GET followed by page PUT.
+    assert(!package.file && !package.blobs);
+    page = feed_find_page(feed, post_page);
+    assert(page && page->size == 1 && post_get_number(page->posts) == 1);
+
+    // Read into a separate feed object so the assertions use what the node actually saved.
+    Feed reloaded = {.id = feed->id};
+    assert(feed_page_get(
+        cli, &cli->keys.pub, &cli->account.data_key, post_page, &reloaded, &id
     ) == CLIENT_OK);
     assert(drive(cli, port, post_social) == 1);
-    const FeedPage* page = feed_find_page(feed, post_page);
-    assert(page && page->size == 1);
+    page = feed_find_page(&reloaded, post_page);
+    assert(page && page->size == 1 && page->next_post_number == 2);
+    assert(post_get_number(page->posts) == 1);
+    HashT label;
+    post_get_package_label(page->posts, &label);
+    assert(hash_is_equal(&label, &package_labels[1]));
+    feed_destroy(&reloaded);
 
-    // The first open downloads and commits plaintext. The second uses the same cached file.
-    for (int attempt = 0; attempt < 2; attempt++) {
-        PostOpen open = {0};
-        PackageFile package = {0};
-        bool completed = false;
-        assert(post_open(cli, &open, feed_id, post_page, 0, &package, post_opened, &completed) == CLIENT_OK);
-        assert(drive(cli, port, post_social) == (attempt == 0 ? 1u : 0u) && completed);
-        assert(package.blob_count == 1 && package.created_at == 42);
-        assert(package.blobs[0].size == sizeof(post_payload) - 1);
-
-        uint8_t bytes[sizeof(post_payload) - 1];
-        Buffer payload = {bytes, sizeof(bytes), sizeof(bytes)};
-        completed = false;
-        assert(package_file_read(cli, &package, 0, 0, &payload, package_file_ready, &completed) == CLIENT_OK);
-        assert(drive(cli, port, post_social) == 0 && completed);
-        assert(payload.size == sizeof(bytes) && memcmp(payload.b, post_payload, sizeof(bytes)) == 0);
-
-        completed = false;
-        package_file_close(cli, &package, package_file_ready, &completed);
-        assert(drive(cli, port, post_social) == 0 && completed);
-    }
+    read_post(cli, &feed->id, 1, 1, port, post_social);
 }
 
 void check_client_node(
-    uint16_t port, const KeyPair* owner, TestPostSocial post_social, int cache_directory
+    uint16_t port, const KeyPair* owner, TestPostSocial post_social,
+    NodeClientTest test, int cache_directory
 ) {
     static const uint8_t password[] = "client node login test";
     const HashT feed_id = {{7}};
@@ -204,8 +268,8 @@ void check_client_node(
     FeedDirectory directory = {.entries = &entry, .size = 1};
     assert(feed_directory_put(fixture, &directory, &id) == CLIENT_OK);
     assert(drive(fixture, port, post_social) == 1);
-    if (cache_directory >= 0) {
-        store_post(fixture, &feed_id, port, post_social);
+    if (test != TEST_NODE_LOGIN) {
+        store_posts(fixture, &feed_id, test == TEST_NODE_DELETE ? 2 : 1, port, post_social);
     }
     destroy_client(fixture);
 
@@ -226,9 +290,22 @@ void check_client_node(
     const FeedDirectoryEntry* loaded = &cli->feeds.directory.entries[0];
     assert(hash_is_equal(&loaded->id, &feed_id));
     assert(loaded->first_page_number == 2 && loaded->current_page_number == post_page);
-    if (cache_directory >= 0) {
+    if (test != TEST_NODE_LOGIN) {
         test_storage_use_directory(cache_directory);
-        check_post(cli, &feed_id, port, post_social);
+        Feed* feed = feed_collection_find(&cli->feeds, &feed_id);
+        assert(feed && feed_page_get(
+            cli, &cli->keys.pub, &cli->account.data_key, post_page, feed, &id
+        ) == CLIENT_OK);
+        assert(drive(cli, port, post_social) == 1);
+        if (test == TEST_NODE_DELETE) {
+            check_post_deletion(cli, feed, port, post_social);
+        } else {
+            const FeedPage* page = feed_find_page(feed, post_page);
+            assert(page && page->size == 1);
+            // The first open downloads the package. The second uses the cached file.
+            read_post(cli, &feed_id, 0, 1, port, post_social);
+            read_post(cli, &feed_id, 0, 0, port, post_social);
+        }
         test_storage_use_directory(-1);
     }
     destroy_client(cli);

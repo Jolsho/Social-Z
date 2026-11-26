@@ -56,6 +56,8 @@ The `client.node_login` test runs in the same Linux build.
 It uses a test host to send real client requests to `/social` and verifies login and feed-directory loading.
 The `client.node_package` test also loads a feed page and opens a package.
 It verifies the payload after a download and on reopening from a temporary file cache.
+The `client.node_delete` test deletes one of two labels for the same package bytes.
+It verifies that a confirmed miss removes the stale feed entry and the other copy still opens.
 
 The owner-update test checks exact wire bytes and independent signature and locator preimages.
 It rejects truncated or trailing data, unknown identifiers, and revision overflow.
@@ -74,7 +76,7 @@ It checks borrowed and aliased input, empty pages, and a full page containing 60
 It covers the full u32 blob-count range and rejects zero counts.
 It checks that metadata storage is wiped before growth, replacement, and destruction.
 A full-page append leaves the page unchanged.
-Feed encryption, publication, and node retrieval are not exercised yet.
+The headless tests exercise encrypted feed uploads and node retrieval.
 
 The client blob-crypto test checks the general in-place record helper.
 It compares overlapping encryption with independent libsodium output.

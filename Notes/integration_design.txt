@@ -698,7 +698,8 @@ VALIDATION AND REFERENCES
     These checks cover the node paths and client operations separately.
     A headless host test logs the C client into a running node through /social.
     It also verifies opening a stored post and reading the package again from the local cache.
-    Publication, delivery, and deletion still need end-to-end client coverage.
+    A deletion test verifies that a confirmed miss removes only the deleted post from the stored feed.
+    Publication and delivery still need end-to-end client coverage.
 
     Startup and config: node/main.cpp:63 and Docs/node/README.md.
     TLS and static file sending: node/http/server.cpp:217 and node/http/transport.cpp:72.

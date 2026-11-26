@@ -635,7 +635,7 @@ static size_t post_client_request(uint16_t port, const uint8_t* request, size_t 
 }
 
 static void check_client_process(
-    const char* executable, const char* data_dir, const KeyPair& owner, bool package
+    const char* executable, const char* data_dir, const KeyPair& owner, NodeClientTest test
 ) {
     auto path = std::filesystem::path(data_dir) / "socialz.conf";
     std::ofstream config(path);
@@ -644,7 +644,7 @@ static void check_client_process(
     assert(config && fs_enroll_account(data_dir, "alice", &owner.pub) == FS_ACCOUNT_ENROLLED);
 
     int cache_directory = -1;
-    if (package) {
+    if (test != TEST_NODE_LOGIN) {
         auto cache = std::filesystem::path(data_dir) / "client-cache";
         assert(std::filesystem::create_directory(cache));
         cache_directory = open(cache.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -652,7 +652,7 @@ static void check_client_process(
     }
     uint16_t port;
     pid_t process = launch_node(executable, path, port);
-    check_client_node(port, &owner, post_client_request, cache_directory);
+    check_client_node(port, &owner, post_client_request, test, cache_directory);
     stop_node_process(process);
     if (cache_directory >= 0) {
         assert(close(cache_directory) == 0);
@@ -1186,9 +1186,12 @@ int main(int argc, char** argv) {
     KeyPair owner{};
     assert(crypto_sign_keypair(owner.pub.b, owner.priv.b) == 0);
 #ifdef SZ_TEST_CLIENT
-    std::string_view mode = argc == 3 ? argv[1] : "";
-    if (mode == "--client-login" || mode == "--client-package") {
-        check_client_process(argv[2], data_dir, owner, mode == "--client-package");
+    if (argc == 3) {
+        std::string_view mode = argv[1];
+        assert(mode == "--client-login" || mode == "--client-package" || mode == "--client-delete");
+        NodeClientTest test = mode == "--client-login" ? TEST_NODE_LOGIN :
+            mode == "--client-package" ? TEST_NODE_PACKAGE : TEST_NODE_DELETE;
+        check_client_process(argv[2], data_dir, owner, test);
         std::filesystem::remove_all(data_dir);
         return 0;
     }

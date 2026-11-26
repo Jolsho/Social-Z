@@ -103,7 +103,9 @@ if(TARGET sz_http_actor_test AND TARGET sz_exec)
     target_compile_definitions(sz_http_actor_test PRIVATE SZ_TEST_CLIENT)
     add_test(NAME client.node_login COMMAND sz_http_actor_test --client-login $<TARGET_FILE:sz_exec>)
     add_test(NAME client.node_package COMMAND sz_http_actor_test --client-package $<TARGET_FILE:sz_exec>)
-    set_tests_properties(client.node_login client.node_package PROPERTIES LABELS "client;node" TIMEOUT 15)
+    add_test(NAME client.node_delete COMMAND sz_http_actor_test --client-delete $<TARGET_FILE:sz_exec>)
+    set_tests_properties(client.node_login client.node_package client.node_delete
+        PROPERTIES LABELS "client;node" TIMEOUT 15)
 endif()
 
 sz_add_test(client request_lifecycle request_lifecycle.c ${client_sources})

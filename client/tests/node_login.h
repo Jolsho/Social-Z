@@ -14,9 +14,15 @@ extern "C" {
 typedef size_t (*TestPostSocial)(
     uint16_t port, const uint8_t* request, size_t size, uint8_t* reply, size_t capacity
 );
-// A nonnegative cache directory descriptor also enables the package read case.
+typedef enum NodeClientTest {
+    TEST_NODE_LOGIN,
+    TEST_NODE_PACKAGE,
+    TEST_NODE_DELETE,
+} NodeClientTest;
+
 void check_client_node(
-    uint16_t port, const KeyPair* owner, TestPostSocial post_social, int cache_directory
+    uint16_t port, const KeyPair* owner, TestPostSocial post_social,
+    NodeClientTest test, int cache_directory
 );
 
 #ifdef __cplusplus
