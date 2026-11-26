@@ -58,6 +58,7 @@ The `client.node_package` test also loads a feed page and opens a package.
 It verifies the payload after a download and on reopening from a temporary file cache.
 The `client.node_delete` test deletes one of two labels for the same package bytes.
 It verifies that a confirmed miss removes the stale feed entry and the other copy still opens.
+The `client.node_publish` test prepares a plaintext package file, publishes it through the client, and reads it back from the node.
 
 The owner-update test checks exact wire bytes and independent signature and locator preimages.
 It rejects truncated or trailing data, unknown identifiers, and revision overflow.

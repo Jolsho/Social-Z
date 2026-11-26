@@ -97,14 +97,17 @@ if(TARGET sz_http_actor_test AND TARGET sz_exec)
     set(node_client_sources ${client_sources})
     list(FILTER node_client_sources INCLUDE REGEX "^[.][.]/src/")
     target_sources(sz_http_actor_test PRIVATE
-        ${node_client_sources} node_login.c node_storage.c response_host.c)
+        ${node_client_sources} ../src/package/package_prepare.c
+        node_login.c node_storage.c response_host.c)
     target_include_directories(sz_http_actor_test PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR} ../src ../include)
     target_compile_definitions(sz_http_actor_test PRIVATE SZ_TEST_CLIENT)
     add_test(NAME client.node_login COMMAND sz_http_actor_test --client-login $<TARGET_FILE:sz_exec>)
     add_test(NAME client.node_package COMMAND sz_http_actor_test --client-package $<TARGET_FILE:sz_exec>)
     add_test(NAME client.node_delete COMMAND sz_http_actor_test --client-delete $<TARGET_FILE:sz_exec>)
-    set_tests_properties(client.node_login client.node_package client.node_delete
+    add_test(NAME client.node_publish COMMAND sz_http_actor_test --client-publish $<TARGET_FILE:sz_exec>)
+    set_tests_properties(
+        client.node_login client.node_package client.node_delete client.node_publish
         PROPERTIES LABELS "client;node" TIMEOUT 15)
 endif()
 

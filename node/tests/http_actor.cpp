@@ -1188,9 +1188,16 @@ int main(int argc, char** argv) {
 #ifdef SZ_TEST_CLIENT
     if (argc == 3) {
         std::string_view mode = argv[1];
-        assert(mode == "--client-login" || mode == "--client-package" || mode == "--client-delete");
-        NodeClientTest test = mode == "--client-login" ? TEST_NODE_LOGIN :
-            mode == "--client-package" ? TEST_NODE_PACKAGE : TEST_NODE_DELETE;
+        NodeClientTest test = TEST_NODE_LOGIN;
+        if (mode == "--client-package") {
+            test = TEST_NODE_PACKAGE;
+        } else if (mode == "--client-delete") {
+            test = TEST_NODE_DELETE;
+        } else if (mode == "--client-publish") {
+            test = TEST_NODE_PUBLISH;
+        } else {
+            assert(mode == "--client-login");
+        }
         check_client_process(argv[2], data_dir, owner, test);
         std::filesystem::remove_all(data_dir);
         return 0;

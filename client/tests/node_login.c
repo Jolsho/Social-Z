@@ -11,8 +11,10 @@
 #include "feed/feed_directory_requests.h"
 #include "feed/feed_page_requests.h"
 #include "feed/post_open.h"
+#include "feed/post_publish.h"
 #include "package/package_codec.h"
 #include "package/package_load.h"
+#include "package/package_prepare.h"
 #include "sz_common/hash.h"
 #include <assert.h>
 #include <sodium.h>
@@ -102,18 +104,21 @@ static size_t drive(struct Client* cli, uint16_t port, TestPostSocial post_socia
     return 0;
 }
 
+static size_t marshal_test_package(uint8_t* bytes, size_t capacity) {
+    PackageBlob blob = {.size = sizeof(post_payload) - 1, .bytes = post_payload};
+    Package package = {.created_at = 42, .blobs = &blob, .blob_count = 1, .size = blob.size};
+    PackageMarshaler marshal = {0};
+    size_t size;
+    assert(marshal_package(&marshal, &package, bytes, capacity, &size) == PACKAGE_DONE);
+    return size;
+}
+
 static void store_posts(
     struct Client* cli, const HashT* feed_id, size_t count, uint16_t port, TestPostSocial post_social
 ) {
     const Key package_key = {{23}};
-    PackageBlob blob = {.size = sizeof(post_payload) - 1, .bytes = post_payload};
-    Package package = {.created_at = 42, .blobs = &blob, .blob_count = 1, .size = blob.size};
-    PackageMarshaler marshal = {0};
     uint8_t bytes[256];
-    size_t size;
-    assert(marshal_package(&marshal, &package, bytes, sizeof(bytes), &size) == PACKAGE_DONE);
-
-    Buffer ciphertext = {bytes, sizeof(bytes), (uint32_t)size};
+    Buffer ciphertext = {bytes, sizeof(bytes), (uint32_t)marshal_test_package(bytes, sizeof(bytes))};
     HashT hash;
     ContextID id;
     assert(blob_encrypt_in_place(&ciphertext, &package_key, &hash) == CLIENT_OK);
@@ -238,6 +243,67 @@ static void check_post_deletion(
     read_post(cli, &feed->id, 1, 1, port, post_social);
 }
 
+static void post_published(struct Client* cli, PostPublication* publication, int result, void* context) {
+    (void)cli;
+    bool* completed = context;
+    assert(result == CLIENT_PARSE_DONE && publication->phase == POST_PUBLISH_DONE && !*completed);
+    *completed = true;
+}
+
+static void check_post_publication(
+    struct Client* cli, Feed* feed, uint16_t port, TestPostSocial post_social
+) {
+    const FeedPage* page = feed_find_page(feed, post_page);
+    assert(page && page->size == 0);
+
+    uint8_t bytes[256];
+    Buffer plaintext = {bytes, sizeof(bytes), (uint32_t)marshal_test_package(bytes, sizeof(bytes))};
+    bool completed = false;
+    StorageID source = filesystem_open(&cli->fs, STORAGE_CREATE, NULL, package_file_ready, &completed);
+    assert(source && drive(cli, port, post_social) == 0 && completed);
+
+    completed = false;
+    filesystem_write(&cli->fs, source, &plaintext);
+    assert(drive(cli, port, post_social) == 0 && completed);
+    completed = false;
+    filesystem_seal(&cli->fs, source);
+    assert(drive(cli, port, post_social) == 0 && completed);
+
+    const Key key = {{23}};
+    StorageID prepared;
+    completed = false;
+    assert(package_prepare(cli, source, &key, package_file_ready, &completed, &prepared) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == 0 && completed);
+    assert(cli->fs.sessions[source].state == FS_FREE);
+
+    uint8_t post[POST_SIZE] = {0};
+    memcpy(post + POST_ORIGIN_OFFSET, cli->keys.pub.b, KEY_SIZE);
+    memcpy(post + POST_PACKAGE_HASH_OFFSET, cli->fs.sessions[prepared].name.b, HASH_SIZE);
+    memcpy(post + POST_PACKAGE_KEY_OFFSET, key.b, KEY_SIZE);
+    PostPublication publication = {0};
+    completed = false;
+    assert(post_publish(
+        cli, &publication, prepared, &feed->id, post, post_published, &completed
+    ) == CLIENT_OK);
+    assert(page->size == 0);
+    assert(drive(cli, port, post_social) == 2 && completed);
+    page = feed_find_page(feed, post_page);
+    assert(page->size == 1 && page->next_post_number == 1);
+    post_publish_destroy(cli, &publication);
+
+    completed = false;
+    filesystem_close(&cli->fs, prepared);
+    assert(drive(cli, port, post_social) == 0 && completed);
+
+    // Refetch the stored page and open the post using the label assigned during publication.
+    ContextID id;
+    assert(feed_page_get(
+        cli, &cli->keys.pub, &cli->account.data_key, post_page, feed, &id
+    ) == CLIENT_OK);
+    assert(drive(cli, port, post_social) == 1);
+    read_post(cli, &feed->id, 0, 1, port, post_social);
+}
+
 void check_client_node(
     uint16_t port, const KeyPair* owner, TestPostSocial post_social,
     NodeClientTest test, int cache_directory
@@ -268,7 +334,12 @@ void check_client_node(
     FeedDirectory directory = {.entries = &entry, .size = 1};
     assert(feed_directory_put(fixture, &directory, &id) == CLIENT_OK);
     assert(drive(fixture, port, post_social) == 1);
-    if (test != TEST_NODE_LOGIN) {
+    if (test == TEST_NODE_PUBLISH) {
+        // Give the logged-in publisher an empty page to load before its first post.
+        FeedPage page = {.page_number = post_page};
+        assert(feed_page_put(fixture, &feed_id, &page, &id) == CLIENT_OK);
+        assert(drive(fixture, port, post_social) == 1);
+    } else if (test != TEST_NODE_LOGIN) {
         store_posts(fixture, &feed_id, test == TEST_NODE_DELETE ? 2 : 1, port, post_social);
     }
     destroy_client(fixture);
@@ -299,6 +370,8 @@ void check_client_node(
         assert(drive(cli, port, post_social) == 1);
         if (test == TEST_NODE_DELETE) {
             check_post_deletion(cli, feed, port, post_social);
+        } else if (test == TEST_NODE_PUBLISH) {
+            check_post_publication(cli, feed, port, post_social);
         } else {
             const FeedPage* page = feed_find_page(feed, post_page);
             assert(page && page->size == 1);

@@ -18,6 +18,7 @@ typedef enum NodeClientTest {
     TEST_NODE_LOGIN,
     TEST_NODE_PACKAGE,
     TEST_NODE_DELETE,
+    TEST_NODE_PUBLISH,
 } NodeClientTest;
 
 void check_client_node(
