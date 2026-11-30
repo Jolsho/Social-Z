@@ -1,9 +1,0 @@
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "*.cpp")
-
-add_executable(rpc ${SOURCES})
-
-target_include_directories(rpc
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src
-        ${CMAKE_SOURCE_DIR}/include
-)
