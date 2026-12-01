@@ -51,7 +51,7 @@ The documentation uses short explanations and links to the relevant source files
 Each documentation directory follows the corresponding source directory.
 Component pages explain the intended design and list unfinished work in TODO sections.
 
-The [Notes](Notes) directory is kept for personal thoughts, sketches, and exploratory designs.
+The [Notes](Docs/Notes) directory is kept for personal thoughts, sketches, and exploratory designs.
 It includes the existing licensing, modeling, and ledger notes.
 
 ## Contributing

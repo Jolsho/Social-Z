@@ -41,7 +41,7 @@ Each documentation directory corresponds to a source directory in the project.
 README.md gives the general picture of that directory.
 The other files describe its main components.
 
-[Notes](../Notes) is kept separately for personal thoughts, sketches, and exploratory designs.
+[Notes](Notes) is kept for personal thoughts, sketches, and exploratory designs.
 Those files can describe possibilities beyond the current implementation.
 
 ## How the pieces fit

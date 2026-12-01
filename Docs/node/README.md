@@ -33,7 +33,7 @@ It can also serve a website from a directory.
 ### ledger
 
 The existing ledger code contains state trees and commitment proofs.
-The [ledger notes](../../Notes/node/ledger.txt) describe its planned rewrite.
+The [ledger notes](../Notes/node/ledger.txt) describe its planned rewrite.
 
 ### [Runtime, utilities, and logging](actors.md)
 
